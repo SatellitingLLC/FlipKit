@@ -1,0 +1,175 @@
+import "server-only";
+import { z } from "zod";
+import { conditionGradeMeta } from "@/features/condition/types";
+import type { InventoryItem } from "@/features/inventory/types";
+import {
+  MIN_DESCRIPTION_LENGTH,
+  defaultListingPackage,
+  listingPriceForItem,
+  truncateTitle,
+} from "@/features/listings/generation";
+import type { ListingDraft, ListingGenerationProvider } from "@/features/listings/types";
+import { callOpenAiJson, type OpenAiConfig } from "./openai-client";
+
+const listingResponseSchema = z.object({
+  title: z.string().min(1).max(160),
+  description: z.string().min(1).max(12000),
+  categoryPath: z.string().max(240),
+  categoryId: z.string().max(24),
+  conditionDescription: z.string().max(1200),
+  itemSpecifics: z
+    .array(
+      z.object({ name: z.string().min(1).max(65), value: z.string().min(1).max(300) }),
+    )
+    .max(25),
+  keywords: z.array(z.string().max(60)).max(20),
+  shippingStrategy: z.enum(["buyer_pays", "free_shipping"]),
+  returns: z.string().max(1000),
+});
+
+const JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "title",
+    "description",
+    "categoryPath",
+    "categoryId",
+    "conditionDescription",
+    "itemSpecifics",
+    "keywords",
+    "shippingStrategy",
+    "returns",
+  ],
+  properties: {
+    title: { type: "string" },
+    description: { type: "string" },
+    categoryPath: { type: "string" },
+    categoryId: { type: "string" },
+    conditionDescription: { type: "string" },
+    itemSpecifics: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "value"],
+        properties: { name: { type: "string" }, value: { type: "string" } },
+      },
+    },
+    keywords: { type: "array", items: { type: "string" } },
+    shippingStrategy: { type: "string", enum: ["buyer_pays", "free_shipping"] },
+    returns: { type: "string" },
+  },
+} as const;
+
+export class OpenAiListingProvider implements ListingGenerationProvider {
+  readonly id = "openai";
+  readonly label = "OpenAI listing writer";
+  readonly demo = false;
+
+  constructor(private readonly config: OpenAiConfig) {}
+
+  async generate(item: InventoryItem): Promise<ListingDraft> {
+    const grade = conditionGradeMeta[item.conditionGrade];
+    const priceCents = listingPriceForItem(item);
+    const shipping = item.shipping;
+    const packageInfo = defaultListingPackage(item);
+
+    const listingContext = {
+      title: item.title,
+      brand: item.brand,
+      model: item.model,
+      category: item.category,
+      description: item.description,
+      condition: {
+        grade: item.conditionGrade,
+        gradeLabel: grade.label,
+        score: item.conditionScore,
+        summary: item.conditionSummary,
+        notes: item.conditionNotes,
+        defects: item.defects,
+      },
+      attributes: item.aiAnalysis?.attributes ?? {},
+      keywords: item.aiAnalysis?.keywords ?? [],
+      price: (priceCents / 100).toFixed(2),
+      shipping: shipping
+        ? {
+            package: shipping.package,
+            recommendedService: shipping.recommendedServiceId,
+            estimatedCost: (shipping.recommendedCostCents / 100).toFixed(2),
+            freeShippingSuggested: shipping.freeShippingSuggested,
+          }
+        : null,
+    };
+
+    const raw = await callOpenAiJson<unknown>({
+      config: this.config,
+      model: this.config.textModel,
+      jsonSchema: {
+        name: "flipkit_listing_draft",
+        schema: JSON_SCHEMA as unknown as Record<string, unknown>,
+      },
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are FlipKit's listing copywriter for independent resellers. Write accurate, scannable marketplace listings using only the facts provided. Do not invent measurements, authenticity, testing, or accessories. Return only the requested JSON.",
+        },
+        {
+          role: "user",
+          content: [
+            "Create a marketplace-ready listing draft from this inventory record.",
+            "Title: 80 characters max, front-load brand/model/type/key attributes, no ALL CAPS or promotional fluff.",
+            "Description: plain text with short paragraphs and clear CONDITION, DETAILS, SHIPPING, and RETURNS sections. Be honest about flaws.",
+            "categoryId: numeric eBay category ID only if you are confident; otherwise return an empty string.",
+            "shippingStrategy: use free_shipping only when the shipping data suggests it, otherwise buyer_pays.",
+            JSON.stringify(listingContext, null, 2),
+          ].join("\n\n"),
+        },
+      ],
+    });
+
+    const parsed = listingResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new Error("The AI listing response did not match the expected format.");
+    }
+    const data = parsed.data;
+    const now = new Date().toISOString();
+    const title = truncateTitle(data.title);
+    const description = data.description.trim();
+    const categoryId = /^\d+$/.test(data.categoryId.trim()) ? data.categoryId.trim() : "";
+    const specifics = data.itemSpecifics
+      .map((s) => ({ name: s.name.trim(), value: s.value.trim() }))
+      .filter((s) => s.name && s.value);
+
+    return {
+      source: "openai",
+      demo: false,
+      generatedAt: now,
+      updatedAt: now,
+      title,
+      description,
+      categoryPath: data.categoryPath.trim() || item.category,
+      categoryId,
+      conditionGrade: item.conditionGrade,
+      conditionDescription: data.conditionDescription.trim(),
+      priceCents,
+      currency: "USD",
+      quantity: Math.max(1, item.quantity || 1),
+      itemSpecifics: specifics,
+      keywords: data.keywords.map((k) => k.trim()).filter(Boolean),
+      shippingStrategy: data.shippingStrategy,
+      shippingCostCents: shipping?.recommendedCostCents ?? 0,
+      returns:
+        data.returns.trim() ||
+        "30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.",
+      package: packageInfo,
+      status:
+        title.length > 0 && description.length >= MIN_DESCRIPTION_LENGTH
+          ? "ready"
+          : "draft",
+      disclaimer:
+        "Draft written by AI from your inventory record. Verify every claim, measurement, and policy before publishing.",
+    };
+  }
+}
