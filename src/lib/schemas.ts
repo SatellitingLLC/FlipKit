@@ -11,7 +11,7 @@ export const conditionGradeSchema = z.enum(conditionGrades);
 export const inventoryStatusSchema = z.enum(inventoryStatuses);
 
 export const analysisSchema = z.object({
-  source: z.enum(["demo", "openai"]),
+  source: z.enum(["demo", "opencode", "openrouter", "openai"]),
   demo: z.boolean(),
   generatedAt: isoDateString,
   profileId: z.string().min(1),
@@ -144,7 +144,7 @@ export const listingPackageSchema = z.object({
 });
 
 export const listingDraftSchema = z.object({
-  source: z.enum(["demo", "openai", "manual"]),
+  source: z.enum(["demo", "opencode", "openrouter", "openai", "manual"]),
   demo: z.boolean(),
   generatedAt: isoDateString,
   updatedAt: isoDateString,
@@ -267,6 +267,150 @@ export const generateListingRequestSchema = z.object({
 export const publishRequestSchema = z.object({
   itemId: z.string().min(1),
   listing: listingDraftSchema,
+});
+
+// ---- eBay inventory workspace ---------------------------------------------
+
+export const ebayListingSummarySchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  priceCents: z.number().int().nonnegative(),
+  currency: z.string(),
+  quantity: z.number().int().nonnegative(),
+  quantityAvailable: z.number().int().nonnegative().nullable(),
+  quantitySold: z.number().int().nonnegative().nullable(),
+  imageUrl: z.string().nullable(),
+  listingUrl: z.string().nullable(),
+  format: z.enum(["fixed_price", "auction", "unknown"]),
+  startTime: z.string().nullable(),
+  endTime: z.string().nullable(),
+  timeLeft: z.string().nullable(),
+  sku: z.string().nullable(),
+  origin: z.enum(["flipkit", "external"]),
+  management: z.enum(["inventory_api", "trading_api", "demo"]),
+  status: z.enum(["active", "ended"]),
+  categoryId: z.string().nullable(),
+  categoryName: z.string().nullable(),
+  watchCount: z.number().int().nonnegative().nullable(),
+});
+
+export const ebayListingDetailSchema = ebayListingSummarySchema.extend({
+  description: z.string(),
+  condition: z.string().nullable(),
+  conditionId: z.number().int().nullable(),
+  conditionDescription: z.string().nullable(),
+  itemSpecifics: z.array(listingSpecificSchema).max(45),
+  imageUrls: z.array(z.string()).max(24),
+  categoryPath: z.string().nullable(),
+  hasVariations: z.boolean(),
+});
+
+export const ebayListingsResultSchema = z.object({
+  listings: z.array(ebayListingSummarySchema),
+  total: z.number().int().nonnegative(),
+  source: z.enum(["demo", "ebay"]),
+  demo: z.boolean(),
+  fetchedAt: isoDateString,
+  note: z.string(),
+});
+
+export const ebayListingPatchSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(1, "Title is required.")
+      .max(80, "eBay titles are limited to 80 characters.")
+      .optional(),
+    description: z
+      .string()
+      .trim()
+      .min(1, "Description cannot be empty.")
+      .max(18000)
+      .optional(),
+    priceCents: z
+      .number()
+      .int()
+      .positive("Price must be greater than $0.")
+      .max(100_000_000)
+      .optional(),
+    conditionDescription: z.string().trim().max(1000).optional(),
+    itemSpecifics: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1).max(65),
+          value: z.string().trim().min(1).max(300),
+        }),
+      )
+      .max(30)
+      .optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, "No changes to apply.");
+
+export const ebayReviseRequestSchema = z.object({
+  patch: ebayListingPatchSchema,
+});
+
+export const ebayEndResultSchema = z.object({
+  listingId: z.string(),
+  endedAt: isoDateString,
+  demo: z.boolean(),
+  message: z.string(),
+});
+
+export const ebayEditChangeSchema = z.object({
+  field: z.enum([
+    "title",
+    "description",
+    "price",
+    "conditionDescription",
+    "itemSpecifics",
+    "keywords",
+  ]),
+  label: z.string(),
+  before: z.string(),
+  after: z.string(),
+  reason: z.string(),
+});
+
+export const ebayDraftPricingSchema = z.object({
+  currentCents: z.number().int().nonnegative(),
+  recommendedCents: z.number().int().nonnegative(),
+  quickSaleCents: z.number().int().nonnegative(),
+  highCents: z.number().int().nonnegative(),
+  suggestedPriceCents: z.number().int().nonnegative(),
+  researchSource: z.enum(["demo", "ebay_browse"]),
+  compCount: z.number().int().nonnegative(),
+  conditionMultiplier: z.number(),
+  rationale: z.array(z.string()),
+});
+
+export const ebayAiEditDraftSchema = z.object({
+  listingId: z.string(),
+  generatedAt: isoDateString,
+  source: z.enum(["demo", "opencode", "openrouter", "openai", "manual"]),
+  demo: z.boolean(),
+  modelLabel: z.string(),
+  current: z.object({
+    title: z.string(),
+    priceCents: z.number().int().nonnegative(),
+    description: z.string(),
+    conditionDescription: z.string(),
+    itemSpecifics: z.array(listingSpecificSchema),
+  }),
+  proposed: z.object({
+    title: z.string().max(80),
+    priceCents: z.number().int().nonnegative(),
+    description: z.string(),
+    conditionDescription: z.string().max(1000),
+    itemSpecifics: z.array(listingSpecificSchema).max(30),
+    keywords: z.array(z.string()).max(20),
+  }),
+  changes: z.array(ebayEditChangeSchema),
+  pricing: ebayDraftPricingSchema.nullable(),
+  summary: z.string(),
+  warnings: z.array(z.string()),
+  disclaimer: z.string(),
 });
 
 export const itemDetailsPatchSchema = z.object({

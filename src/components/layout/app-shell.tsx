@@ -9,6 +9,7 @@ import {
   PackageOpen,
   Settings2,
   Sparkles,
+  Store,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -17,7 +18,7 @@ import { useFlipKit } from "@/components/providers/workspace-provider";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
-  href: "/" | "/inventory" | "/settings";
+  href: "/" | "/inventory" | "/ebay" | "/settings";
   label: string;
   icon: LucideIcon;
 };
@@ -25,6 +26,7 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Home", icon: House },
   { href: "/inventory", label: "Inventory", icon: PackageOpen },
+  { href: "/ebay", label: "eBay", icon: Store },
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
 
@@ -72,7 +74,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           Resale desk
         </p>
         <nav className="relative mt-3 flex flex-col gap-1" aria-label="Primary">
-          {NAV_ITEMS.slice(0, 2).map((item) => {
+          {NAV_ITEMS.slice(0, 3).map((item) => {
             const active = isActivePath(pathname, item.href);
             const Icon = item.icon;
             return (
@@ -208,7 +210,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Mobile primary"
         className="glass safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line/70 lg:hidden"
       >
-        <div className="mx-auto grid h-[62px] max-w-lg grid-cols-4 items-center px-3">
+        <div className="mx-auto grid h-[62px] max-w-xl grid-cols-5 items-center px-2">
           {NAV_ITEMS.slice(0, 2).map((item) => {
             const active = isActivePath(pathname, item.href);
             const Icon = item.icon;

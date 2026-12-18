@@ -7,42 +7,65 @@ import type { MarketplaceAdapter } from "@/features/marketplace/types";
 import { demoMarketplaceAdapter } from "@/features/marketplace/demo-adapter";
 import type { MarketResearchProvider } from "@/features/research/types";
 import { demoResearchProvider } from "@/features/research/demo-provider";
-import { getAppMode, getEbayConfig, getOpenAiConfig } from "@/lib/config/server";
+import {
+  getAiGatewayConfig,
+  getAppMode,
+  getEbayConfig,
+  resolveAiProviderId,
+  type AiProviderId,
+} from "@/lib/config/server";
 import { ProviderNotConfiguredError } from "@/lib/errors";
-import { OpenAiAnalysisProvider } from "./ai/openai-analysis-provider";
-import { OpenAiListingProvider } from "./ai/openai-listing-provider";
+import type { ListingRevisionProvider } from "@/features/ebay/types";
+import { GatewayAnalysisProvider } from "./ai/gateway-analysis-provider";
+import { GatewayListingProvider } from "./ai/gateway-listing-provider";
 import { EbayBrowseResearchProvider } from "./ebay/research-provider";
 import { EbayMarketplaceAdapter } from "./ebay/marketplace-adapter";
+import {
+  DemoListingRevisionProvider,
+  GatewayListingRevisionProvider,
+} from "./ebay/revision-provider";
+import type { EbayServerConfig } from "./ebay/client";
 
 function envChoice(name: string): string | undefined {
   const value = process.env[name];
   return value && value.trim() ? value.trim() : undefined;
 }
 
+function aiNotConfiguredMessage(
+  kind: "analysis" | "listing",
+  provider: AiProviderId,
+): string {
+  const envKey = provider === "opencode" ? "OPENCODE_API_KEY" : "OPENROUTER_API_KEY";
+  const flag = kind === "analysis" ? "AI_PROVIDER" : "LISTING_PROVIDER";
+  const route =
+    provider === "opencode"
+      ? "OpenCode Console (local-development route)"
+      : "OpenRouter (production route)";
+  return `${route} is not configured for ${kind === "analysis" ? "AI photo analysis" : "listing generation"}. Add ${envKey} on the server or set ${flag}=demo explicitly.`;
+}
+
 export function resolveAiProvider(): AiAnalysisProvider {
-  if (getAppMode() === "local" || envChoice("AI_PROVIDER") === "demo") {
-    return demoAiAnalysisProvider;
-  }
-  const config = getOpenAiConfig();
+  const resolved = resolveAiProviderId("analysis");
+  if (resolved.provider === "demo") return demoAiAnalysisProvider;
+  const config = getAiGatewayConfig(resolved.provider);
   if (!config) {
     throw new ProviderNotConfiguredError(
-      "Live AI analysis is not configured. Add OPENAI_API_KEY on the server or set AI_PROVIDER=demo explicitly.",
+      aiNotConfiguredMessage("analysis", resolved.provider),
     );
   }
-  return new OpenAiAnalysisProvider(config);
+  return new GatewayAnalysisProvider(config);
 }
 
 export function resolveListingProvider(): ListingGenerationProvider {
-  if (getAppMode() === "local" || envChoice("LISTING_PROVIDER") === "demo") {
-    return demoListingGenerationProvider;
-  }
-  const config = getOpenAiConfig();
+  const resolved = resolveAiProviderId("listing");
+  if (resolved.provider === "demo") return demoListingGenerationProvider;
+  const config = getAiGatewayConfig(resolved.provider);
   if (!config) {
     throw new ProviderNotConfiguredError(
-      "Live AI listing generation is not configured. Add OPENAI_API_KEY on the server or set LISTING_PROVIDER=demo explicitly.",
+      aiNotConfiguredMessage("listing", resolved.provider),
     );
   }
-  return new OpenAiListingProvider(config);
+  return new GatewayListingProvider(config);
 }
 
 export function resolveResearchProvider(): MarketResearchProvider {
@@ -69,4 +92,41 @@ export function resolveMarketplaceAdapter(): MarketplaceAdapter {
     );
   }
   return new EbayMarketplaceAdapter(config);
+}
+
+/** AI provider for refreshing existing eBay listings (same routing as the listing writer). */
+export function resolveListingRevisionProvider(): ListingRevisionProvider {
+  const resolved = resolveAiProviderId("listing");
+  if (resolved.provider === "demo") return new DemoListingRevisionProvider();
+  const config = getAiGatewayConfig(resolved.provider);
+  if (!config) {
+    throw new ProviderNotConfiguredError(
+      aiNotConfiguredMessage("listing", resolved.provider),
+    );
+  }
+  return new GatewayListingRevisionProvider(config);
+}
+
+/** Live eBay listing-management configuration; gated to connected mode with a server-verified user. */
+export function resolveEbayListingConfig(): EbayServerConfig {
+  if (getAppMode() !== "connected") {
+    throw new ProviderNotConfiguredError(
+      "Live eBay listing sync is available in connected mode. The local workspace uses clearly labeled demo eBay listings.",
+    );
+  }
+  if (envChoice("MARKETPLACE_PROVIDER") === "demo") {
+    throw new ProviderNotConfiguredError(
+      "Marketplace provider is set to demo (MARKETPLACE_PROVIDER=demo). Remove that override and configure eBay to use live listing management.",
+    );
+  }
+  const config = getEbayConfig();
+  if (!config.listingManagementConfigured) {
+    const missing = ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_REFRESH_TOKEN"].filter(
+      (name) => !envChoice(name),
+    );
+    throw new ProviderNotConfiguredError(
+      `Live eBay listing management is not configured. Add the missing server settings: ${missing.join(", ")}. Your refresh token needs Sell Inventory and Trading API scopes.`,
+    );
+  }
+  return config;
 }

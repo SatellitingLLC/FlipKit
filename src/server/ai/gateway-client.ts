@@ -1,12 +1,8 @@
 import "server-only";
+import type { AiGatewayConfig } from "@/lib/config/server";
 import { ProviderRequestError } from "@/lib/errors";
 
-export type OpenAiConfig = {
-  apiKey: string;
-  baseUrl: string;
-  visionModel: string;
-  textModel: string;
-};
+export type AiGatewayClientConfig = AiGatewayConfig;
 
 type ChatContentPart =
   | { type: "text"; text: string }
@@ -23,11 +19,12 @@ type JsonSchemaSpec = {
 };
 
 /**
- * Calls an OpenAI-compatible Chat Completions endpoint with structured JSON output.
- * Configured via server-only environment variables; never imported by browser code.
+ * Calls an OpenAI-compatible Chat Completions endpoint (OpenCode Console locally,
+ * OpenRouter in production) with strict JSON-schema output. Server-only: keys never
+ * reach the browser, and provider-specific headers are added here.
  */
-export async function callOpenAiJson<T>(options: {
-  config: OpenAiConfig;
+export async function callAiGatewayJson<T>(options: {
+  config: AiGatewayConfig;
   model: string;
   messages: ChatMessage[];
   jsonSchema: JsonSchemaSpec;
@@ -40,6 +37,7 @@ export async function callOpenAiJson<T>(options: {
       headers: {
         Authorization: `Bearer ${config.apiKey}`,
         "Content-Type": "application/json",
+        ...config.extraHeaders,
       },
       body: JSON.stringify({
         model,
@@ -53,13 +51,13 @@ export async function callOpenAiJson<T>(options: {
           },
         },
       }),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(75_000),
       cache: "no-store",
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : "network error";
     throw new ProviderRequestError(
-      `Could not reach the AI provider: ${reason}`,
+      `Could not reach ${config.label}: ${reason}`,
       502,
       error,
     );
@@ -68,20 +66,26 @@ export async function callOpenAiJson<T>(options: {
   const bodyText = await response.text();
   if (!response.ok) {
     const detail = extractErrorMessage(bodyText);
+    if (response.status === 402) {
+      throw new ProviderRequestError(
+        `${config.label} reports insufficient credit for this request. Add credits or check your plan.`,
+        502,
+      );
+    }
     if (response.status === 401 || response.status === 403) {
       throw new ProviderRequestError(
-        "The AI provider rejected the configured credentials. Check OPENAI_API_KEY and model access.",
+        `${config.label} rejected the configured credentials or model access. Check ${config.keyEnvVar} and that ${model} is available to your workspace.`,
         502,
       );
     }
     if (response.status === 429) {
       throw new ProviderRequestError(
-        "The AI provider rate-limited this request. Try again shortly.",
+        `${config.label} rate-limited this request. Try again shortly.`,
         429,
       );
     }
     throw new ProviderRequestError(
-      `AI provider request failed (${response.status})${detail ? `: ${detail}` : "."}`,
+      `${config.label} request failed (${response.status})${detail ? `: ${detail}` : "."}`,
       502,
     );
   }
@@ -91,7 +95,7 @@ export async function callOpenAiJson<T>(options: {
     parsed = JSON.parse(bodyText);
   } catch (error) {
     throw new ProviderRequestError(
-      "The AI provider returned an unreadable response.",
+      `${config.label} returned an unreadable response.`,
       502,
       error,
     );
@@ -99,13 +103,13 @@ export async function callOpenAiJson<T>(options: {
 
   const content = extractMessageContent(parsed);
   if (!content) {
-    throw new ProviderRequestError("The AI provider returned an empty response.", 502);
+    throw new ProviderRequestError(`${config.label} returned an empty response.`, 502);
   }
   try {
     return JSON.parse(stripCodeFence(content)) as T;
   } catch (error) {
     throw new ProviderRequestError(
-      "The AI provider returned malformed JSON.",
+      `${config.label} returned malformed JSON.`,
       502,
       error,
     );

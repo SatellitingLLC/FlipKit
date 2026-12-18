@@ -1,13 +1,14 @@
 import "server-only";
 import { z } from "zod";
-import { conditionGrades, clampConditionScore } from "@/features/condition/types";
+import { clampConditionScore, conditionGrades } from "@/features/condition/types";
 import type {
   AiAnalysis,
   AiAnalysisProvider,
   AnalysisInput,
 } from "@/features/analysis/types";
+import type { AiGatewayConfig } from "@/lib/config/server";
 import { clampUnit } from "@/lib/math";
-import { callOpenAiJson, type OpenAiConfig } from "./openai-client";
+import { callAiGatewayJson, type AiGatewayClientConfig } from "./gateway-client";
 
 const analysisResponseSchema = z.object({
   title: z.string().min(1).max(140),
@@ -90,12 +91,15 @@ const JSON_SCHEMA = {
   },
 } as const;
 
-export class OpenAiAnalysisProvider implements AiAnalysisProvider {
-  readonly id = "openai";
-  readonly label = "OpenAI vision analysis";
+export class GatewayAnalysisProvider implements AiAnalysisProvider {
+  readonly id: string;
+  readonly label: string;
   readonly demo = false;
 
-  constructor(private readonly config: OpenAiConfig) {}
+  constructor(private readonly config: AiGatewayConfig) {
+    this.id = config.provider;
+    this.label = `${config.label} vision analysis`;
+  }
 
   async analyze(input: AnalysisInput): Promise<AiAnalysis> {
     if (input.images.length === 0) {
@@ -111,8 +115,8 @@ export class OpenAiAnalysisProvider implements AiAnalysisProvider {
       "Return a concise, accurate title under 80 characters, a 2–4 paragraph description, visible condition issues and positives, item specifics, and search keywords.",
     ].join("\n");
 
-    const raw = await callOpenAiJson<unknown>({
-      config: this.config,
+    const raw = await callAiGatewayJson<unknown>({
+      config: this.config as AiGatewayClientConfig,
       model: this.config.visionModel,
       jsonSchema: {
         name: "flipkit_item_analysis",
@@ -153,10 +157,10 @@ export class OpenAiAnalysisProvider implements AiAnalysisProvider {
     const now = new Date().toISOString();
 
     return {
-      source: "openai",
+      source: this.config.provider,
       demo: false,
       generatedAt: now,
-      profileId: "openai",
+      profileId: this.config.provider,
       identification: {
         title: data.title.trim().slice(0, 80),
         brand: data.brand.trim(),
@@ -179,8 +183,7 @@ export class OpenAiAnalysisProvider implements AiAnalysisProvider {
       attributes,
       keywords: data.keywords.map((k) => k.trim()).filter(Boolean),
       photoNotes: data.photoNotes.map((n) => n.trim()).filter(Boolean),
-      disclaimer:
-        "AI-generated analysis. Verify identity, authenticity, measurements, and condition against the physical item before listing.",
+      disclaimer: `AI-generated analysis via ${this.config.label}. Verify identity, authenticity, measurements, and condition against the physical item before listing.`,
     };
   }
 }

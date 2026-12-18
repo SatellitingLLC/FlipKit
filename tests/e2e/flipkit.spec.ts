@@ -403,4 +403,118 @@ test.describe("FlipKit local workspace", () => {
     ).toBeVisible();
     await expect(cards(page)).toHaveCount(2, { timeout: 15_000 });
   });
+
+  test("eBay workspace: every active listing, AI refresh review/apply, manual edit, and confirmed end", async ({
+    page,
+    isMobile,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+
+    await page.goto("/");
+    await navTo(page, "eBay", isMobile);
+    await expect(page).toHaveURL(/\/ebay$/);
+    await expect(
+      page.getByRole("heading", { name: "eBay listings", level: 1 }),
+    ).toBeVisible();
+    await expect(vis(page.getByTestId("ebay-source-badge"))).toHaveText("Demo account");
+    await expect(vis(page.getByText("Demo eBay seller account"))).toBeVisible();
+
+    const ebayCards = () => vis(page.getByTestId("ebay-listing-card"));
+    await expect(ebayCards()).toHaveCount(4, { timeout: 15_000 });
+    await expect(ebayCards().filter({ hasText: "Imported from eBay" })).toHaveCount(3);
+    await expect(ebayCards().filter({ hasText: "Created with FlipKit" })).toHaveCount(1);
+
+    // Search and origin filters cover both imported and FlipKit-created listings.
+    const search = vis(page.getByTestId("ebay-search"));
+    await search.fill("lamp");
+    await expect(ebayCards()).toHaveCount(1);
+    await search.fill("");
+    await expect(ebayCards()).toHaveCount(4);
+    await vis(page.getByRole("button", { name: /^Imported/ })).click();
+    await expect(ebayCards()).toHaveCount(3);
+    await vis(page.getByRole("button", { name: /^FlipKit/ })).click();
+    await expect(ebayCards()).toHaveCount(1);
+    await expect(ebayCards().first()).toContainText("Sony WH-1000XM4");
+    await vis(page.getByRole("button", { name: /^All/ })).click();
+    await expect(ebayCards()).toHaveCount(4);
+
+    // AI refresh on an imported listing: review before/after changes, edit, and apply.
+    await ebayCards()
+      .filter({ hasText: "Mid Century Ceramic Table Lamp Working" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("ebay-detail-title")).toHaveText(
+      "Mid Century Ceramic Table Lamp Working",
+    );
+    await dialog.getByTestId("generate-ai-refresh").click();
+    await expect(dialog.getByTestId("draft-changes")).toBeVisible();
+    await expect(dialog.getByTestId("change-title")).toBeVisible();
+    await expect(dialog.getByTestId("change-price")).toBeVisible();
+    await expect(dialog.getByTestId("draft-pricing")).toContainText(
+      "FlipKit price formula",
+    );
+    await expect(
+      dialog.getByText("Demo refresh draft — review before applying"),
+    ).toBeVisible();
+
+    const editedTitle = "Mid-Century Ceramic Table Lamp — Linen Shade, Tested Working";
+    await dialog.getByTestId("ebay-draft-title").fill(editedTitle);
+    await dialog.getByTestId("apply-draft").click();
+    await expect(toast(page, "Demo listing updated")).toBeVisible();
+    await expect(dialog.getByTestId("ebay-detail-title")).toHaveText(editedTitle);
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(ebayCards().filter({ hasText: editedTitle })).toHaveCount(1);
+
+    // Manual edit on the FlipKit-created listing.
+    await ebayCards().filter({ hasText: "Sony WH-1000XM4" }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("Created with FlipKit")).toBeVisible();
+    await dialog.getByTestId("manual-edit").click();
+    await expect(dialog.getByTestId("ebay-draft-title")).toHaveValue(
+      "Sony WH-1000XM4 Wireless Noise-Canceling Headphones",
+    );
+    const editedSonyTitle = "Sony WH-1000XM4 Wireless Headphones — Black with Case";
+    await dialog.getByTestId("ebay-draft-title").fill(editedSonyTitle);
+    await dialog.getByTestId("apply-draft").click();
+    await expect(toast(page, "Demo listing updated")).toBeVisible();
+    await expect(dialog.getByTestId("ebay-detail-title")).toHaveText(editedSonyTitle);
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await expect(dialog).toBeHidden();
+
+    // Changes persist across reloads in the local demo eBay seller account.
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "eBay listings", level: 1 }),
+    ).toBeVisible();
+    await expect(ebayCards()).toHaveCount(4, { timeout: 15_000 });
+    await expect(ebayCards().filter({ hasText: editedTitle })).toHaveCount(1);
+    await expect(ebayCards().filter({ hasText: editedSonyTitle })).toHaveCount(1);
+
+    // Ending requires explicit confirmation; cancel is safe, confirming removes the listing.
+    await ebayCards()
+      .filter({ hasText: "Nikon FG 20 Camera Body Only Untested" })
+      .click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId("end-listing").click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm.getByText("End this demo listing?")).toBeVisible();
+    await confirm.getByRole("button", { name: "Keep listing" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByTestId("end-listing").click();
+    await confirm.getByRole("button", { name: "End demo listing" }).click();
+    await expect(toast(page, "Demo listing ended")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(ebayCards()).toHaveCount(3, { timeout: 10_000 });
+    await expect(ebayCards().filter({ hasText: "Nikon FG 20" })).toHaveCount(0);
+
+    await page.reload();
+    await expect(ebayCards()).toHaveCount(3, { timeout: 15_000 });
+    await expect(vis(page.getByText("Demo eBay seller account"))).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
 });

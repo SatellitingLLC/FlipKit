@@ -7,7 +7,7 @@ export async function GET() {
   return jsonOk({
     status: "ok",
     app: "FlipKit",
-    version: "0.1.0",
+    version: "0.2.0",
     mode: getAppMode(),
     timestamp: new Date().toISOString(),
   });

@@ -1,0 +1,254 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDemoEbaySeeds } from "@/features/ebay/demo-data";
+import { draftPricingFromRecommendation } from "@/features/ebay/edit-draft";
+import type {
+  ListingRevisionInput,
+  ListingRevisionProvider,
+  ListingRevisionProposal,
+} from "@/features/ebay/types";
+import type { AiGatewayConfig } from "@/lib/config/server";
+import {
+  buildDemoResearch,
+  demoResearchProvider,
+} from "@/features/research/demo-provider";
+import { calculatePricing } from "@/features/research/pricing";
+import { generateEbayListingEditDraft } from "@/server/ebay/ai-edit-service";
+import {
+  DemoListingRevisionProvider,
+  GatewayListingRevisionProvider,
+} from "@/server/ebay/revision-provider";
+
+const NOW = new Date("2026-12-18T12:00:00.000Z");
+const seeds = createDemoEbaySeeds(NOW);
+const lamp = seeds.find((seed) => seed.detail.id === "204800000102")!.detail;
+
+const proposal: ListingRevisionProposal = {
+  title: "Mid-Century Ceramic Table Lamp with Linen Shade — Working, Tested",
+  description:
+    "Warm ceramic table lamp with linen shade.\n\nCONDITION\nWorking with a small chip on the rear base.\n\nDETAILS\nCeramic base, linen shade.\n\nSHIPPING\nDouble-boxed with tracking.\n\nRETURNS\n30-day returns.",
+  conditionDescription: "Working; small glaze chip on the back of the base.",
+  itemSpecifics: [
+    { name: "Type", value: "Table lamp" },
+    { name: "Style", value: "Mid-century modern" },
+    { name: "Material", value: "Ceramic, linen" },
+    { name: "Type", value: "Duplicate should be dropped" },
+  ],
+  keywords: ["mid century lamp", "ceramic lamp", "mid century lamp"],
+  summary: "Clarified condition and added structured details.",
+};
+
+function fakeRevisionProvider(
+  overrides: Partial<ListingRevisionProvider> = {},
+): ListingRevisionProvider {
+  return {
+    id: "opencode",
+    label: "OpenCode Console listing refresh",
+    demo: false,
+    revise: vi.fn(async () => proposal),
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("AI listing refresh service", () => {
+  it("combines provider copy, FlipKit pricing formula, before/after changes, and source metadata", async () => {
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: lamp,
+      revision,
+      research: demoResearchProvider,
+      now: NOW,
+    });
+
+    expect(revision.revise).toHaveBeenCalledTimes(1);
+    const passed = (revision.revise as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as ListingRevisionInput;
+    expect(passed.pricing?.researchSource).toBe("demo");
+    expect(passed.pricing?.recommendedCents).toBeGreaterThan(0);
+    expect(passed.listing.id).toBe(lamp.id);
+
+    expect(draft).toMatchObject({
+      listingId: lamp.id,
+      source: "opencode",
+      demo: false,
+      modelLabel: "OpenCode Console listing refresh",
+      generatedAt: NOW.toISOString(),
+      warnings: [],
+    });
+    expect(draft.disclaimer).toContain("applying revises your live eBay listing");
+    expect(draft.summary).toBe("Clarified condition and added structured details.");
+    expect(draft.pricing).toMatchObject({
+      currentCents: 7200,
+      researchSource: "demo",
+      suggestedPriceCents: draft.proposed.priceCents,
+    });
+    expect(draft.proposed.priceCents).toBe(draft.pricing?.recommendedCents);
+    expect(draft.proposed.itemSpecifics).toEqual([
+      { name: "Type", value: "Table lamp" },
+      { name: "Style", value: "Mid-century modern" },
+      { name: "Material", value: "Ceramic, linen" },
+    ]);
+    expect(draft.changes.map((change) => change.field)).toEqual(
+      expect.arrayContaining([
+        "title",
+        "description",
+        "conditionDescription",
+        "itemSpecifics",
+        "price",
+        "keywords",
+      ]),
+    );
+    expect(draft.current.priceCents).toBe(7200);
+    expect(draft.proposed.title.length).toBeLessThanOrEqual(80);
+  });
+
+  it("keeps the current price and records a warning when market research is unavailable", async () => {
+    const failingResearch = {
+      id: "ebay_browse",
+      label: "eBay Browse API",
+      demo: false,
+      research: vi.fn(async () => {
+        throw new Error("eBay research credentials missing");
+      }),
+    };
+    const draft = await generateEbayListingEditDraft({
+      listing: lamp,
+      revision: fakeRevisionProvider(),
+      research: failingResearch,
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.proposed.priceCents).toBe(7200);
+    expect(draft.warnings.join(" ")).toContain("eBay research credentials missing");
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    expect(draft.source).toBe("opencode");
+  });
+
+  it("marks demo-mode revisions clearly and never mislabels them as live AI", async () => {
+    const draft = await generateEbayListingEditDraft({
+      listing: lamp,
+      revision: new DemoListingRevisionProvider(),
+      research: demoResearchProvider,
+      now: NOW,
+    });
+    expect(draft).toMatchObject({
+      source: "demo",
+      demo: true,
+      modelLabel: "Demo refresh writer",
+    });
+    expect(draft.disclaimer).toContain("No live AI model was called");
+    expect(draft.proposed.description).toContain("CONDITION");
+    expect(draft.pricing?.researchSource).toBe("demo");
+  });
+});
+
+describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
+  const config: AiGatewayConfig = {
+    provider: "openrouter",
+    label: "OpenRouter",
+    keyEnvVar: "OPENROUTER_API_KEY",
+    apiKey: "sk-or-v1-test-refresh-secret",
+    baseUrl: "https://openrouter.ai/api/v1",
+    visionModel: "openai/gpt-6-luna",
+    textModel: "openai/gpt-6-luna",
+    extraHeaders: { "X-OpenRouter-Title": "FlipKit" },
+    role: "production",
+  };
+
+  it("requests structured JSON with the listing + pricing context and normalizes the response", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string>; body: string }> =
+      [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers: Record<string, string> = {};
+        new Headers(init?.headers).forEach((value, key) => {
+          headers[key.toLowerCase()] = value;
+        });
+        calls.push({
+          url: String(input),
+          headers,
+          body: typeof init?.body === "string" ? init.body : "",
+        });
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    ...proposal,
+                    title: `Mid-Century Ceramic Table Lamp ${"with linen shade and extras ".repeat(3)}`,
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const research = buildDemoResearch(
+      { query: lamp.title, category: lamp.categoryPath ?? "", conditionGrade: "good" },
+      NOW,
+    );
+    const pricing = calculatePricing({
+      research,
+      conditionGrade: "good",
+      costBasisCents: 0,
+      now: NOW,
+    });
+    const provider = new GatewayListingRevisionProvider(config);
+    expect(provider).toMatchObject({
+      id: "openrouter",
+      demo: false,
+      label: "OpenRouter listing refresh",
+    });
+    const result = await provider.revise({
+      listing: lamp,
+      pricing: draftPricingFromRecommendation(lamp, research, pricing),
+    });
+    expect(result.title.length).toBeLessThanOrEqual(80);
+    expect(result.itemSpecifics).toEqual([
+      { name: "Type", value: "Table lamp" },
+      { name: "Style", value: "Mid-century modern" },
+      { name: "Material", value: "Ceramic, linen" },
+    ]);
+    expect(result.keywords).toEqual(["mid century lamp", "ceramic lamp"]);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(calls[0]!.headers.authorization).toBe("Bearer sk-or-v1-test-refresh-secret");
+    const request = JSON.parse(calls[0]!.body);
+    expect(request.model).toBe("openai/gpt-6-luna");
+    expect(request.response_format.json_schema.name).toBe("flipkit_ebay_listing_refresh");
+    expect(request.response_format.json_schema.strict).toBe(true);
+    expect(request.messages[1].content).toContain(
+      "Mid Century Ceramic Table Lamp Working",
+    );
+    expect(request.messages[1].content).toContain("formulaSuggestedPrice");
+    expect(request.messages[1].content).toContain("Do not contradict it");
+  });
+
+  it("rejects schema-invalid model output", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              choices: [{ message: { content: JSON.stringify({ title: "" }) } }],
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const provider = new GatewayListingRevisionProvider(config);
+    await expect(provider.revise({ listing: lamp, pricing: null })).rejects.toThrow(
+      "did not match the expected format",
+    );
+  });
+});

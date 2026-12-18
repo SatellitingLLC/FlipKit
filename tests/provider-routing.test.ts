@@ -1,0 +1,144 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { ProviderNotConfiguredError } from "@/lib/errors";
+import {
+  resolveAiProvider,
+  resolveEbayListingConfig,
+  resolveListingRevisionProvider,
+} from "@/server/providers";
+
+const ENV_KEYS = [
+  "APP_MODE",
+  "AI_PROVIDER",
+  "LISTING_PROVIDER",
+  "OPENCODE_API_KEY",
+  "OPENROUTER_API_KEY",
+  "MARKETPLACE_PROVIDER",
+  "EBAY_ENVIRONMENT",
+  "EBAY_CLIENT_ID",
+  "EBAY_CLIENT_SECRET",
+  "EBAY_REFRESH_TOKEN",
+  "EBAY_FULFILLMENT_POLICY_ID",
+  "EBAY_PAYMENT_POLICY_ID",
+  "EBAY_RETURN_POLICY_ID",
+  "EBAY_MERCHANT_LOCATION_KEY",
+  "EBAY_MARKETPLACE_ID",
+  "EBAY_TRADING_COMPATIBILITY_LEVEL",
+] as const;
+
+const saved = new Map<string, string | undefined>();
+
+beforeAll(() => {
+  for (const key of ENV_KEYS) saved.set(key, process.env[key]);
+});
+
+beforeEach(() => {
+  for (const key of ENV_KEYS) delete process.env[key];
+  vi.stubEnv("NODE_ENV", "development");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const key of ENV_KEYS) {
+    const value = saved.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+afterAll(() => {
+  for (const key of ENV_KEYS) {
+    const value = saved.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+describe("server AI provider resolution", () => {
+  it("resolves OpenCode Console locally when its key is set and demo otherwise", () => {
+    expect(resolveAiProvider().id).toBe("demo");
+    expect(resolveListingRevisionProvider().id).toBe("demo");
+
+    process.env.OPENCODE_API_KEY = "oc_sk_local_provider";
+    const analysis = resolveAiProvider();
+    expect(analysis.id).toBe("opencode");
+    expect(analysis.demo).toBe(false);
+    const revision = resolveListingRevisionProvider();
+    expect(revision.id).toBe("opencode");
+    expect(revision.label).toContain("OpenCode Console");
+  });
+
+  it("routes connected production to OpenRouter and refuses to silently fall back to demo", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    process.env.APP_MODE = "connected";
+    process.env.OPENCODE_API_KEY = "oc_sk_dev_only";
+
+    expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveAiProvider()).toThrow("Add OPENROUTER_API_KEY");
+    expect(() => resolveListingRevisionProvider()).toThrow("LISTING_PROVIDER=demo");
+
+    process.env.OPENROUTER_API_KEY = "sk-or-v1-production_provider";
+    expect(resolveAiProvider().id).toBe("openrouter");
+    const revision = resolveListingRevisionProvider();
+    expect(revision.id).toBe("openrouter");
+    expect(revision.label).toBe("OpenRouter listing refresh");
+  });
+
+  it("honors explicit demo overrides for analysis, listing, and revision providers", () => {
+    process.env.APP_MODE = "connected";
+    process.env.AI_PROVIDER = "demo";
+    process.env.LISTING_PROVIDER = "demo";
+    expect(resolveAiProvider().id).toBe("demo");
+    expect(resolveListingRevisionProvider().id).toBe("demo");
+    expect(resolveListingRevisionProvider().demo).toBe(true);
+  });
+});
+
+describe("live eBay listing-management config resolution", () => {
+  it("is limited to connected mode and accepts listing credentials without publishing policies", () => {
+    expect(() => resolveEbayListingConfig()).toThrow("connected mode");
+
+    process.env.APP_MODE = "connected";
+    process.env.EBAY_CLIENT_ID = "client-id";
+    process.env.EBAY_CLIENT_SECRET = "client-secret";
+    process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    process.env.EBAY_ENVIRONMENT = "sandbox";
+    process.env.EBAY_TRADING_COMPATIBILITY_LEVEL = "1400";
+
+    const config = resolveEbayListingConfig();
+    expect(config).toMatchObject({
+      environment: "sandbox",
+      clientId: "client-id",
+      clientSecret: "client-secret",
+      refreshToken: "refresh-token",
+      tradingCompatibilityLevel: "1400",
+      listingManagementConfigured: true,
+    });
+  });
+
+  it("reports exactly which listing credentials are missing", () => {
+    process.env.APP_MODE = "connected";
+    process.env.EBAY_CLIENT_ID = "client-id";
+    process.env.EBAY_CLIENT_SECRET = "client-secret";
+
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_REFRESH_TOKEN");
+  });
+
+  it("blocks live listing management when the marketplace provider is explicitly demo", () => {
+    process.env.APP_MODE = "connected";
+    process.env.MARKETPLACE_PROVIDER = "demo";
+    process.env.EBAY_CLIENT_ID = "client-id";
+    process.env.EBAY_CLIENT_SECRET = "client-secret";
+    process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+
+    expect(() => resolveEbayListingConfig()).toThrow("MARKETPLACE_PROVIDER=demo");
+  });
+});

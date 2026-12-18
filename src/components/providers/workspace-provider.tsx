@@ -30,6 +30,9 @@ import type { MarketResearchProvider } from "@/features/research/types";
 import { LocalSettingsRepository } from "@/features/settings/local-repository";
 import { SupabaseSettingsRepository } from "@/features/settings/supabase-repository";
 import type { SettingsRepository } from "@/features/settings/types";
+import { DemoEbayGateway } from "@/features/ebay/demo-gateway";
+import { RemoteEbayGateway } from "@/features/ebay/remote-gateway";
+import type { EbayInventoryGateway } from "@/features/ebay/types";
 import type { PublicConfig } from "@/lib/config/types";
 import { getLocalDatabase } from "@/lib/db/dexie";
 import { LOCAL_USER_ID } from "@/lib/ids";
@@ -45,11 +48,38 @@ export type FlipKitWorkspace = {
   research: MarketResearchProvider;
   listing: ListingGenerationProvider;
   marketplace: MarketplaceAdapter;
+  ebay: EbayInventoryGateway;
   resetLocalData: (() => Promise<void>) | null;
   loadSamples: (() => Promise<SampleLoadResult>) | null;
 };
 
 const WorkspaceContext = createContext<FlipKitWorkspace | null>(null);
+
+function clientProviders(config: PublicConfig) {
+  const ai =
+    config.providers.ai.id === "demo"
+      ? demoAiAnalysisProvider
+      : new RemoteAiAnalysisProvider({
+          id: config.providers.ai.id,
+          label: config.providers.ai.label,
+        });
+  const research =
+    config.providers.research.id === "demo"
+      ? demoResearchProvider
+      : new RemoteMarketResearchProvider();
+  const listing =
+    config.providers.listing.id === "demo"
+      ? demoListingGenerationProvider
+      : new RemoteListingProvider({
+          id: config.providers.listing.id,
+          label: config.providers.listing.label,
+        });
+  const marketplace =
+    config.providers.marketplace.id === "demo"
+      ? demoMarketplaceAdapter
+      : new RemoteMarketplaceAdapter();
+  return { ai, research, listing, marketplace };
+}
 
 function buildLocalWorkspace(config: PublicConfig): FlipKitWorkspace {
   const db = getLocalDatabase();
@@ -57,16 +87,15 @@ function buildLocalWorkspace(config: PublicConfig): FlipKitWorkspace {
   const inventory = new LocalInventoryRepository(db);
   const photos = new LocalPhotoRepository(db);
   const settings = new LocalSettingsRepository(db);
+  const ebay = new DemoEbayGateway();
   return {
     userId,
     config,
     inventory,
     photos,
     settings,
-    ai: demoAiAnalysisProvider,
-    research: demoResearchProvider,
-    listing: demoListingGenerationProvider,
-    marketplace: demoMarketplaceAdapter,
+    ...clientProviders(config),
+    ebay,
     resetLocalData: async () => {
       const items = await inventory.list(userId);
       for (const item of items) {
@@ -74,6 +103,7 @@ function buildLocalWorkspace(config: PublicConfig): FlipKitWorkspace {
       }
       await inventory.clear(userId);
       await settings.reset(userId);
+      ebay.reset();
     },
     loadSamples: () =>
       loadSampleInventory({
@@ -93,35 +123,17 @@ function buildConnectedWorkspace(
   const inventory = new SupabaseInventoryRepository(supabase);
   const photos = new SupabasePhotoRepository(supabase);
   const settings = new SupabaseSettingsRepository(supabase);
-  const ai =
-    config.providers.ai.id === "demo"
-      ? demoAiAnalysisProvider
-      : new RemoteAiAnalysisProvider({
-          id: config.providers.ai.id,
-          label: config.providers.ai.label,
-        });
-  const research =
-    config.providers.research.id === "demo"
-      ? demoResearchProvider
-      : new RemoteMarketResearchProvider();
-  const listing =
-    config.providers.listing.id === "demo"
-      ? demoListingGenerationProvider
-      : new RemoteListingProvider();
-  const marketplace =
-    config.providers.marketplace.id === "demo"
-      ? demoMarketplaceAdapter
-      : new RemoteMarketplaceAdapter();
   return {
     userId,
     config,
     inventory,
     photos,
     settings,
-    ai,
-    research,
-    listing,
-    marketplace,
+    ...clientProviders(config),
+    ebay:
+      config.providers.marketplace.id === "demo"
+        ? new DemoEbayGateway()
+        : new RemoteEbayGateway(),
     resetLocalData: null,
     loadSamples: null,
   };

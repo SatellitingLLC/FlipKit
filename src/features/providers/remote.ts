@@ -13,7 +13,7 @@ import {
   marketplacePublicationSchema,
 } from "@/lib/schemas";
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+export async function postJson<T>(path: string, body: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -49,8 +49,8 @@ export class RemoteAiAnalysisProvider implements AiAnalysisProvider {
   readonly demo = false;
 
   constructor(options?: { id?: string; label?: string }) {
-    this.id = options?.id ?? "openai";
-    this.label = options?.label ?? "OpenAI vision analysis";
+    this.id = options?.id ?? "opencode";
+    this.label = options?.label ?? "AI vision analysis";
   }
 
   async analyze(input: AnalysisInput) {
@@ -71,9 +71,14 @@ export class RemoteMarketResearchProvider implements MarketResearchProvider {
 }
 
 export class RemoteListingProvider implements ListingGenerationProvider {
-  readonly id = "openai";
-  readonly label = "OpenAI listing writer";
+  readonly id: string;
+  readonly label: string;
   readonly demo = false;
+
+  constructor(options?: { id?: string; label?: string }) {
+    this.id = options?.id ?? "opencode";
+    this.label = options?.label ?? "AI listing writer";
+  }
 
   async generate(item: InventoryItem): Promise<ListingDraft> {
     const data = await postJson<{ listing: unknown }>("/api/listings/generate", { item });

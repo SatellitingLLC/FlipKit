@@ -206,7 +206,8 @@ export default function SettingsPage() {
     try {
       await resetLocalData();
       toast.success("Local workspace reset", {
-        description: "All local inventory, photos, drafts, and settings were removed.",
+        description:
+          "All local inventory, photos, drafts, settings, and demo eBay changes were removed.",
       });
       router.replace("/");
     } catch (error) {
@@ -232,6 +233,8 @@ export default function SettingsPage() {
   }
 
   const isLocal = config.mode === "local";
+  const localLiveAi =
+    isLocal && (!config.providers.ai.demo || !config.providers.listing.demo);
 
   return (
     <div className="mx-auto w-full max-w-[1040px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-10">
@@ -266,7 +269,9 @@ export default function SettingsPage() {
               </div>
               <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-paper/65">
                 {isLocal
-                  ? "Inventory, photos, drafts, and settings live in this browser via IndexedDB (Dexie). AI analysis, comps, and publishing are clearly labeled demo providers; photo enhancement runs locally with Sharp."
+                  ? localLiveAi
+                    ? "Inventory, photos, drafts, and settings live in this browser via IndexedDB (Dexie). AI analysis and listing copy use the server-configured OpenCode Console key for local testing; comps, eBay listing management, and publishing stay clearly labeled demo providers. Photo enhancement runs locally with Sharp."
+                    : "Inventory, photos, drafts, and settings live in this browser via IndexedDB (Dexie). AI analysis, comps, and publishing are clearly labeled demo providers; photo enhancement runs locally with Sharp."
                   : "Inventory and photos are stored in Supabase with row-level security. AI, research, and publishing use server-side providers according to your environment configuration."}
               </p>
             </div>
@@ -504,9 +509,9 @@ export default function SettingsPage() {
               </Notice>
             ) : (
               <Notice tone="info" compact>
-                Demo providers are deterministic development stand-ins. Switch to
-                connected mode and add server credentials when you are ready to go live —
-                see the README for setup.
+                {localLiveAi
+                  ? "Local testing is calling OpenCode Console for AI through server-side routes. Demo providers remain deterministic stand-ins and are labeled as such. Switch to connected mode with OpenRouter for production."
+                  : "Demo providers are deterministic development stand-ins. Add OPENCODE_API_KEY on the server to test live AI locally, or switch to connected mode with OpenRouter for production — see the README for setup."}
               </Notice>
             )}
           </CardContent>
@@ -567,7 +572,8 @@ export default function SettingsPage() {
               </div>
               <p className="mt-3 text-xs leading-relaxed text-muted">
                 Deletes every local inventory item, photo, analysis, draft, listing, and
-                setting stored in this browser. This cannot be undone.
+                setting stored in this browser, and restores the demo eBay listings. This
+                cannot be undone.
               </p>
               <AlertDialog>
                 <AlertDialogTrigger asChild>
@@ -634,8 +640,10 @@ export default function SettingsPage() {
           <BadgeCheck className="size-4 text-success" />
           Demo outputs are labeled on every screen.
           <span className="text-line-strong">•</span>
-          <Check className="size-3.5 text-success" /> No external calls are made in local
-          mode except local image processing.
+          <Check className="size-3.5 text-success" />{" "}
+          {localLiveAi
+            ? "AI requests use OpenCode Console via server routes; eBay stays demo."
+            : "No external calls are made in local mode except local image processing."}
           <span className="text-line-strong">•</span>
           <RefreshCw className="size-3.5" /> Reload-safe IndexedDB persistence.
         </div>

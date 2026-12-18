@@ -1,6 +1,7 @@
 import type { ConditionGrade } from "@/features/condition/types";
 
-export type AnalysisSource = "demo" | "openai";
+/** `openai` is retained only so items saved by older builds still validate. */
+export type AnalysisSource = "demo" | "opencode" | "openrouter" | "openai";
 
 export type AnalysisCondition = {
   grade: ConditionGrade;

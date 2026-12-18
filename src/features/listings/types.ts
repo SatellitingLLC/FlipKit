@@ -2,7 +2,8 @@ import type { ConditionGrade } from "@/features/condition/types";
 
 export const listingStatuses = ["draft", "ready"] as const;
 export type ListingStatus = (typeof listingStatuses)[number];
-export type ListingSource = "demo" | "openai" | "manual";
+/** `openai` is retained only so drafts saved by older builds still validate. */
+export type ListingSource = "demo" | "opencode" | "openrouter" | "openai" | "manual";
 export type ShippingStrategy = "buyer_pays" | "free_shipping";
 
 export type ListingSpecific = {

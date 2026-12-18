@@ -35,6 +35,9 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       APP_MODE: "local",
+      // Keep E2E deterministic even if a local .env holds an OpenCode Console key.
+      AI_PROVIDER: "demo",
+      LISTING_PROVIDER: "demo",
     },
   },
 });

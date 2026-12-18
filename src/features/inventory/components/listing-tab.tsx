@@ -428,9 +428,13 @@ export function ListingTab({
   const publication = item.publication;
   const demoLiveBadge = listing.demo
     ? "Demo draft"
-    : listing.source === "openai"
-      ? "AI draft"
-      : "Manual draft";
+    : listing.source === "manual"
+      ? "Manual draft"
+      : listing.source === "opencode"
+        ? "OpenCode draft"
+        : listing.source === "openrouter"
+          ? "OpenRouter draft"
+          : "AI draft";
 
   return (
     <div className="space-y-5">

@@ -9,7 +9,8 @@ import {
   truncateTitle,
 } from "@/features/listings/generation";
 import type { ListingDraft, ListingGenerationProvider } from "@/features/listings/types";
-import { callOpenAiJson, type OpenAiConfig } from "./openai-client";
+import type { AiGatewayConfig } from "@/lib/config/server";
+import { callAiGatewayJson, type AiGatewayClientConfig } from "./gateway-client";
 
 const listingResponseSchema = z.object({
   title: z.string().min(1).max(160),
@@ -57,17 +58,23 @@ const JSON_SCHEMA = {
       },
     },
     keywords: { type: "array", items: { type: "string" } },
-    shippingStrategy: { type: "string", enum: ["buyer_pays", "free_shipping"] },
+    shippingStrategy: {
+      type: "string",
+      enum: ["buyer_pays", "free_shipping"],
+    },
     returns: { type: "string" },
   },
 } as const;
 
-export class OpenAiListingProvider implements ListingGenerationProvider {
-  readonly id = "openai";
-  readonly label = "OpenAI listing writer";
+export class GatewayListingProvider implements ListingGenerationProvider {
+  readonly id: string;
+  readonly label: string;
   readonly demo = false;
 
-  constructor(private readonly config: OpenAiConfig) {}
+  constructor(private readonly config: AiGatewayConfig) {
+    this.id = config.provider;
+    this.label = `${config.label} listing writer`;
+  }
 
   async generate(item: InventoryItem): Promise<ListingDraft> {
     const grade = conditionGradeMeta[item.conditionGrade];
@@ -102,8 +109,8 @@ export class OpenAiListingProvider implements ListingGenerationProvider {
         : null,
     };
 
-    const raw = await callOpenAiJson<unknown>({
-      config: this.config,
+    const raw = await callAiGatewayJson<unknown>({
+      config: this.config as AiGatewayClientConfig,
       model: this.config.textModel,
       jsonSchema: {
         name: "flipkit_listing_draft",
@@ -143,7 +150,7 @@ export class OpenAiListingProvider implements ListingGenerationProvider {
       .filter((s) => s.name && s.value);
 
     return {
-      source: "openai",
+      source: this.config.provider,
       demo: false,
       generatedAt: now,
       updatedAt: now,
@@ -168,8 +175,7 @@ export class OpenAiListingProvider implements ListingGenerationProvider {
         title.length > 0 && description.length >= MIN_DESCRIPTION_LENGTH
           ? "ready"
           : "draft",
-      disclaimer:
-        "Draft written by AI from your inventory record. Verify every claim, measurement, and policy before publishing.",
+      disclaimer: `Draft written by ${this.config.label} (${this.config.textModel}) from your inventory record. Verify every claim, measurement, and policy before publishing.`,
     };
   }
 }

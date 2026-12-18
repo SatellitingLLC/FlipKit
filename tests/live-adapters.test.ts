@@ -5,8 +5,6 @@ import {
   type SampleSeed,
 } from "@/features/demo/sample-inventory";
 import { AppError, ProviderRequestError } from "@/lib/errors";
-import { OpenAiAnalysisProvider } from "@/server/ai/openai-analysis-provider";
-import { OpenAiListingProvider } from "@/server/ai/openai-listing-provider";
 import type { EbayServerConfig } from "@/server/ebay/client";
 import { EbayMarketplaceAdapter } from "@/server/ebay/marketplace-adapter";
 import { EbayBrowseResearchProvider } from "@/server/ebay/research-provider";
@@ -74,199 +72,6 @@ const cameraSeed: SampleSeed = {
   daysAgo: 1,
 };
 
-function chatResponse(payload: unknown): MockResponse {
-  return {
-    status: 200,
-    body: { choices: [{ message: { content: JSON.stringify(payload) } }] },
-  };
-}
-
-const openAiConfig = {
-  apiKey: "sk-test-openai-secret",
-  baseUrl: "https://ai.example.test/v1",
-  visionModel: "vision-test-model",
-  textModel: "text-test-model",
-};
-
-describe("OpenAI adapters (mocked HTTP, no live credentials)", () => {
-  it("calls the vision model with a strict JSON schema and maps the analysis response", async () => {
-    const { calls } = stubFetch(() =>
-      chatResponse({
-        title: "Nikon FG-20 35mm Film Camera",
-        brand: "Nikon",
-        model: "FG-20",
-        category: "Cameras & Photo > Film Cameras",
-        confidence: 1.4,
-        description: "A clean film camera with a 50mm lens.",
-        condition: {
-          grade: "like_new",
-          score: 11,
-          confidence: 0.82,
-          summary: "Light wear only.",
-          defects: ["Minor base scuff"],
-          positives: ["Clean glass"],
-          recommendations: ["Photograph the lens"],
-        },
-        attributes: [
-          { name: "Brand", value: "Nikon" },
-          { name: "Color", value: "Black" },
-          { name: "Brand", value: "Duplicate ignored" },
-        ],
-        keywords: ["nikon fg-20", "film camera"],
-        photoNotes: ["Lens is clearly visible"],
-      }),
-    );
-    const provider = new OpenAiAnalysisProvider(openAiConfig);
-    const analysis = await provider.analyze({
-      hint: "Nikon camera",
-      photoCount: 1,
-      images: [{ mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" }],
-    });
-
-    expect(provider.demo).toBe(false);
-    expect(analysis).toMatchObject({
-      source: "openai",
-      demo: false,
-      profileId: "openai",
-      identification: {
-        title: "Nikon FG-20 35mm Film Camera",
-        brand: "Nikon",
-        model: "FG-20",
-        confidence: 1,
-      },
-      condition: { grade: "like_new", score: 10, confidence: 0.82 },
-      attributes: { Brand: "Nikon", Color: "Black" },
-    });
-    expect(analysis.keywords).toContain("film camera");
-    expect(analysis.disclaimer).toContain("Verify identity");
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe("https://ai.example.test/v1/chat/completions");
-    expect(calls[0]?.method).toBe("POST");
-    expect(calls[0]?.headers.authorization).toBe("Bearer sk-test-openai-secret");
-    const request = JSON.parse(calls[0]!.body!);
-    expect(request.model).toBe("vision-test-model");
-    expect(request.response_format).toMatchObject({
-      type: "json_schema",
-      json_schema: { name: "flipkit_item_analysis", strict: true },
-    });
-    expect(request.messages[1].content[1]).toEqual({
-      type: "image_url",
-      image_url: { url: "data:image/jpeg;base64,AAAA", detail: "auto" },
-    });
-  });
-
-  it("requires an image for live vision analysis and never calls the network without one", async () => {
-    const { fn } = stubFetch(() => chatResponse({}));
-    const provider = new OpenAiAnalysisProvider(openAiConfig);
-    await expect(
-      provider.analyze({ hint: "camera", photoCount: 0, images: [] }),
-    ).rejects.toThrow("at least one attached photo");
-    expect(fn).not.toHaveBeenCalled();
-  });
-
-  it("maps auth failures to a safe error without echoing the API key", async () => {
-    stubFetch(() => ({
-      status: 401,
-      body: { error: { message: "Incorrect API key provided: sk-test-openai-secret" } },
-    }));
-    const provider = new OpenAiAnalysisProvider(openAiConfig);
-    const failure = provider.analyze({
-      hint: "camera",
-      photoCount: 1,
-      images: [{ mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" }],
-    });
-    await expect(failure).rejects.toBeInstanceOf(ProviderRequestError);
-    await expect(failure).rejects.toThrow("rejected the configured credentials");
-    await expect(failure).rejects.not.toThrow("sk-test-openai-secret");
-  });
-
-  it("rejects malformed or schema-invalid responses", async () => {
-    stubFetch(() => chatResponse({ title: "", brand: 12 }));
-    const provider = new OpenAiAnalysisProvider(openAiConfig);
-    await expect(
-      provider.analyze({
-        hint: "camera",
-        photoCount: 1,
-        images: [{ mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" }],
-      }),
-    ).rejects.toThrow("did not match the expected format");
-
-    stubFetch(() => ({
-      status: 200,
-      body: { choices: [{ message: { content: "not json" } }] },
-    }));
-    await expect(
-      provider.analyze({
-        hint: "camera",
-        photoCount: 1,
-        images: [{ mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,AAAA" }],
-      }),
-    ).rejects.toThrow("malformed JSON");
-  });
-
-  it("generates a validated listing draft using the text model and item pricing", async () => {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
-    const { calls } = stubFetch(() =>
-      chatResponse({
-        title: `Nikon FG-20 ${"very long descriptive phrase ".repeat(5)}`,
-        description: `${"A well-written listing paragraph with condition and shipping details. ".repeat(4)}`,
-        categoryPath: "Cameras & Photo > Film Cameras",
-        categoryId: "15230",
-        conditionDescription: "Good condition with light wear.",
-        itemSpecifics: [
-          { name: "Brand", value: "Nikon" },
-          { name: "Model", value: "FG-20" },
-        ],
-        keywords: ["nikon fg-20", "film camera"],
-        shippingStrategy: "free_shipping",
-        returns: "30-day returns.",
-      }),
-    );
-    const provider = new OpenAiListingProvider(openAiConfig);
-    const listing = await provider.generate(item);
-
-    expect(provider.demo).toBe(false);
-    expect(listing.source).toBe("openai");
-    expect(listing.demo).toBe(false);
-    expect(listing.title.length).toBeLessThanOrEqual(80);
-    expect(listing.categoryId).toBe("15230");
-    expect(listing.priceCents).toBe(item.listingPriceCents);
-    expect(listing.shippingCostCents).toBe(item.shipping?.recommendedCostCents);
-    expect(listing.itemSpecifics).toEqual([
-      { name: "Brand", value: "Nikon" },
-      { name: "Model", value: "FG-20" },
-    ]);
-    expect(listing.status).toBe("ready");
-    expect(listing.disclaimer).toContain("Draft written by AI");
-
-    expect(calls).toHaveLength(1);
-    const request = JSON.parse(calls[0]!.body!);
-    expect(request.model).toBe("text-test-model");
-    expect(request.response_format.json_schema.name).toBe("flipkit_listing_draft");
-    expect(request.messages[1].content).toContain("Nikon FG-20");
-  });
-
-  it("drops non-numeric category IDs returned by the model", async () => {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
-    stubFetch(() =>
-      chatResponse({
-        title: "Nikon FG-20 Film Camera",
-        description: "A detailed listing description. ".repeat(6),
-        categoryPath: "Cameras",
-        categoryId: "cameras-not-a-number",
-        conditionDescription: "Good.",
-        itemSpecifics: [],
-        keywords: [],
-        shippingStrategy: "buyer_pays",
-        returns: "No returns.",
-      }),
-    );
-    const listing = await new OpenAiListingProvider(openAiConfig).generate(item);
-    expect(listing.categoryId).toBe("");
-  });
-});
-
 function makeEbayConfig(
   clientId: string,
   overrides: Partial<EbayServerConfig> = {},
@@ -281,7 +86,9 @@ function makeEbayConfig(
     returnPolicyId: "ret-1",
     merchantLocationKey: "loc-1",
     marketplaceId: "EBAY_US",
+    tradingCompatibilityLevel: "1323",
     researchConfigured: true,
+    listingManagementConfigured: true,
     publishConfigured: true,
     ...overrides,
   };
