@@ -137,6 +137,18 @@ describe("runtime public configuration", () => {
     expect(getEbayConfig().publishConfigured).toBe(false);
   });
 
+  it("defaults both OpenAI models to gpt-6-luna when overrides are unset", () => {
+    process.env.APP_MODE = "connected";
+    process.env.OPENAI_API_KEY = "sk-test-default-model";
+    const config = getPublicConfig();
+    expect(config.providers.ai.configured).toBe(true);
+    expect(config.providers.listing.configured).toBe(true);
+    expect(config.providers.ai.note).toContain("gpt-6-luna");
+    expect(config.providers.listing.note).toContain("gpt-6-luna");
+    expect(config.providers.ai.note).not.toContain("gpt-4.1-mini");
+    expect(config.providers.listing.note).not.toContain("gpt-4.1-mini");
+  });
+
   it("exposes provider status in connected mode without leaking any secret values", () => {
     configureConnected();
     const config = getPublicConfig();

@@ -91,7 +91,7 @@ SUPABASE_ANON_KEY=YOUR-ANON-OR-PUBLISHABLE-KEY
 
 Then add provider credentials for whichever live services you want:
 
-- **AI analysis + listing writer:** `OPENAI_API_KEY` (and optionally `OPENAI_VISION_MODEL`, `OPENAI_TEXT_MODEL`, `OPENAI_BASE_URL`). Leave `AI_PROVIDER`/`LISTING_PROVIDER` unset (defaults to `openai`) or set them to `demo` to run clearly labeled demo providers inside a connected workspace.
+- **AI analysis + listing writer:** `OPENAI_API_KEY` (and optionally `OPENAI_VISION_MODEL`, `OPENAI_TEXT_MODEL`, `OPENAI_BASE_URL`). Both models default to **`gpt-6-luna`** (image input, structured outputs, 1M context); override them with models available to your OpenAI account if needed. Leave `AI_PROVIDER`/`LISTING_PROVIDER` unset (defaults to `openai`) or set them to `demo` to run clearly labeled demo providers inside a connected workspace.
 - **eBay research:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` (application keyset with Buy API access). `RESEARCH_PROVIDER=ebay_browse` is the default; set `RESEARCH_PROVIDER=demo` to fall back explicitly.
 - **eBay publishing:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN` (user token with Sell Inventory scopes), `EBAY_FULFILLMENT_POLICY_ID`, `EBAY_PAYMENT_POLICY_ID`, `EBAY_RETURN_POLICY_ID`, `EBAY_MERCHANT_LOCATION_KEY`, and optionally `EBAY_MARKETPLACE_ID` (default `EBAY_US`) and `EBAY_ENVIRONMENT` (`production` or `sandbox`). `MARKETPLACE_PROVIDER=ebay` is the default; set `MARKETPLACE_PROVIDER=demo` to simulate publishing in connected mode.
 - Missing credentials do **not** silently fall back. `/api/config` reports the provider as not configured with the missing environment variable names, and the UI disables the action with an explanation.
@@ -121,7 +121,7 @@ Visit `/login`, create an account, confirm your email if required, and sign in. 
 | Pricing, shipping estimates, readiness  | `src/features/research/pricing.ts`, `shipping/service.ts`, `listings/generation.ts` | Unit tests + E2E                                                         |
 | Supabase adapters + SQL migration       | `src/features/*/supabase-repository.ts`, `supabase/migrations/`                     | Type-checked; **not run against a live Supabase project**                |
 | Supabase Auth + proxy gating            | `src/proxy.ts`, `/login`, `/auth/callback`                                          | Built; **not exercised against a real Supabase project**                 |
-| OpenAI analysis + listing adapters      | `src/server/ai/openai-*.ts`                                                         | Mocked HTTP tests; **not called with a real API key**                    |
+| OpenAI analysis + listing adapters      | `src/server/ai/openai-*.ts` (default `gpt-6-luna`)                                  | Mocked HTTP tests; **not called with a real API key**                    |
 | eBay Browse research                    | `src/server/ebay/research-provider.ts`                                              | Mocked HTTP tests; **not called with real eBay credentials**             |
 | eBay Sell publishing                    | `src/server/ebay/marketplace-adapter.ts`                                            | Mocked HTTP tests; **not authenticated against eBay sandbox/production** |
 
@@ -223,7 +223,7 @@ More detail is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Testing
 
-Current verified suite: **58 Vitest unit/integration tests** across 8 files and **6 Playwright E2E runs** (3 end-to-end scenarios × mobile + desktop Chromium).
+Current verified suite: **59 Vitest unit/integration tests** across 8 files and **6 Playwright E2E runs** (3 end-to-end scenarios × mobile + desktop Chromium).
 
 - **Vitest** (Node + `fake-indexeddb`):
   - `tests/pricing.test.ts` — charm pricing, percentiles, quotes, condition multipliers, determinism

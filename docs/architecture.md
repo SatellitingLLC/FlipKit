@@ -116,8 +116,8 @@ Derived JSON documents:
 ### OpenAI (`src/server/ai/`)
 
 - `callOpenAiJson` calls `POST {OPENAI_BASE_URL}/chat/completions` with `response_format: { type: "json_schema", json_schema: { name, strict: true, schema } }`, 60s timeout, bearer key, and maps status/network failures to user-safe `ProviderRequestError` messages (never echoes credentials).
-- Analysis uses `OPENAI_VISION_MODEL`, sends up to 4 image data URLs, requires at least one image, and validates the parsed JSON with Zod before mapping to `AiAnalysis` (`source: "openai"`, `demo: false`).
-- Listing writer uses `OPENAI_TEXT_MODEL`, sends a compact item snapshot, validates with Zod, truncates title to 80 chars, only accepts numeric `categoryId`, and computes price/package from item state rather than trusting the model.
+- Analysis uses `OPENAI_VISION_MODEL` (default `gpt-6-luna`), sends up to 4 image data URLs, requires at least one image, and validates the parsed JSON with Zod before mapping to `AiAnalysis` (`source: "openai"`, `demo: false`).
+- Listing writer uses `OPENAI_TEXT_MODEL` (default `gpt-6-luna`), sends a compact item snapshot, validates with Zod, truncates title to 80 chars, only accepts numeric `categoryId`, and computes price/package from item state rather than trusting the model.
 
 ### eBay (`src/server/ebay/`)
 

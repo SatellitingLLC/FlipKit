@@ -35,8 +35,8 @@ export function getOpenAiConfig(): {
   return {
     apiKey,
     baseUrl: (env("OPENAI_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
-    visionModel: env("OPENAI_VISION_MODEL") ?? "gpt-4.1-mini",
-    textModel: env("OPENAI_TEXT_MODEL") ?? "gpt-4.1-mini",
+    visionModel: env("OPENAI_VISION_MODEL") ?? "gpt-6-luna",
+    textModel: env("OPENAI_TEXT_MODEL") ?? "gpt-6-luna",
   };
 }
 
