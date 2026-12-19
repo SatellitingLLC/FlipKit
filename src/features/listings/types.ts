@@ -45,15 +45,25 @@ export type ListingDraft = {
   disclaimer: string | null;
 };
 
+export type MarketplacePublishClaim = {
+  id: string;
+  claimedAt: string;
+  expiresAt: string;
+};
+
 export type MarketplacePublication = {
   marketplace: "ebay";
   mode: "demo" | "live";
-  status: "demo_only" | "published" | "failed";
+  status: "demo_only" | "published" | "failed" | "ended" | "publishing";
   externalId: string | null;
   listingUrl: string | null;
   publishedAt: string;
   message: string;
   error: string | null;
+  /** Timestamp when a previous live listing was ended/withdrawn. */
+  endedAt?: string | null;
+  /** Present only while an atomic server-side publish claim is held. */
+  publishClaim?: MarketplacePublishClaim | null;
 };
 
 export type ListingReadinessCheck = {

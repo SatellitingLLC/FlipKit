@@ -7,7 +7,7 @@ import type {
 } from "@/features/marketplace/types";
 import { AppError, ProviderRequestError } from "@/lib/errors";
 import type { EbayServerConfig } from "./client";
-import { ebayErrorMessage, ebayFetch, ebayHosts } from "./client";
+import { ebayApiError, ebayFetch, ebayHosts } from "./client";
 
 const CONDITION_MAP: Record<ConditionGrade, string> = {
   new: "NEW",
@@ -20,6 +20,7 @@ const CONDITION_MAP: Record<ConditionGrade, string> = {
 type OfferListResponse = {
   offers?: Array<{
     offerId?: string;
+    sku?: unknown;
     status?: string;
     listing?: { listingId?: string };
     listingPolicies?: {
@@ -94,6 +95,12 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
         503,
       );
     }
+    if (listing.demo || listing.source === "demo") {
+      throw new AppError(
+        "This listing draft is demo-only and cannot be published to live eBay. Create a live listing draft or convert the draft to manual/live content before publishing.",
+        { code: "EBAY_DEMO_DRAFT_LIVE_PUBLISH", status: 400 },
+      );
+    }
     if (!/^\d+$/.test(listing.categoryId)) {
       throw new AppError(
         "A numeric eBay category ID is required before live publishing.",
@@ -146,6 +153,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       );
     }
     const marketplaceId = config.marketplaceId;
+    const secrets = [config.clientSecret, config.refreshToken];
 
     // 1. Look up existing offers before mutating anything on eBay so recovery,
     // refusal, and lookup failures never touch the live inventory item or offer.
@@ -157,14 +165,20 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       tokenKind: "user",
     });
     if (existingRes.status < 200 || existingRes.status >= 300) {
-      throw new ProviderRequestError(
-        `eBay offer lookup failed (${existingRes.status}): ${ebayErrorMessage(existingRes.data, "unexpected response")}`,
-        502,
+      throw ebayApiError(
+        "offer lookup",
+        existingRes.status,
+        existingRes.data,
+        existingRes.retryAfter,
+        secrets,
       );
     }
     let offerId: string | null = null;
     const existing = (existingRes.data ?? {}) as OfferListResponse;
-    const offers = existing.offers ?? [];
+    const offers = (existing.offers ?? []).filter((candidate) => {
+      const candidateSku = nonEmptyString(candidate.sku);
+      return !candidateSku || candidateSku === sku;
+    });
     // Prefer any published offer even if the lookup returns other offers first, so an
     // interrupted attempt is reconciled instead of publishing a duplicate listing.
     const publishedOffers = offers.filter(
@@ -236,9 +250,12 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       body: inventoryItemPayload,
     });
     if (inventoryRes.status < 200 || inventoryRes.status >= 300) {
-      throw new ProviderRequestError(
-        `eBay inventory item failed (${inventoryRes.status}): ${ebayErrorMessage(inventoryRes.data, "unexpected response")}`,
-        502,
+      throw ebayApiError(
+        "inventory item",
+        inventoryRes.status,
+        inventoryRes.data,
+        inventoryRes.retryAfter,
+        secrets,
       );
     }
 
@@ -273,9 +290,12 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
         body: offerPayload,
       });
       if (updateRes.status < 200 || updateRes.status >= 300) {
-        throw new ProviderRequestError(
-          `eBay offer update failed (${updateRes.status}): ${ebayErrorMessage(updateRes.data, "unexpected response")}`,
-          502,
+        throw ebayApiError(
+          "offer update",
+          updateRes.status,
+          updateRes.data,
+          updateRes.retryAfter,
+          secrets,
         );
       }
       offerId = offer.offerId;
@@ -289,9 +309,12 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
         body: offerPayload,
       });
       if (createRes.status < 200 || createRes.status >= 300) {
-        throw new ProviderRequestError(
-          `eBay offer creation failed (${createRes.status}): ${ebayErrorMessage(createRes.data, "unexpected response")}`,
-          502,
+        throw ebayApiError(
+          "offer creation",
+          createRes.status,
+          createRes.data,
+          createRes.retryAfter,
+          secrets,
         );
       }
       const created = (createRes.data ?? {}) as { offerId?: unknown };
@@ -311,9 +334,12 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       tokenKind: "user",
     });
     if (publishRes.status < 200 || publishRes.status >= 300) {
-      throw new ProviderRequestError(
-        `eBay publish failed (${publishRes.status}): ${ebayErrorMessage(publishRes.data, "unexpected response")}`,
-        502,
+      throw ebayApiError(
+        "publish",
+        publishRes.status,
+        publishRes.data,
+        publishRes.retryAfter,
+        secrets,
       );
     }
     const published = (publishRes.data ?? {}) as { listingId?: unknown };

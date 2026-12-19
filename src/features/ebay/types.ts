@@ -150,4 +150,6 @@ export interface EbayInventoryGateway {
   revise(listingId: string, patch: EbayListingPatch): Promise<EbayListingDetail>;
   end(listingId: string): Promise<EbayEndResult>;
   aiEdit(listingId: string): Promise<EbayListingAiEditDraft>;
+  /** Demo gateway only: restores the simulated seller account to seed state. */
+  reset?(): void;
 }

@@ -101,7 +101,7 @@ export function resolveMarketplaceAdapter(): MarketplaceAdapter {
     throw new ProviderNotConfiguredError(
       config.environmentIssue
         ? `eBay publishing is not configured. ${config.environmentIssue}`
-        : "eBay publishing is not configured. Add the required eBay Sell credentials, allowlisted seller user, and policies on the server.",
+        : "eBay publishing is not configured. Add the required eBay Sell credentials, policies, and EBAY_SELLER_USER_IDS allowlist on the server.",
     );
   }
   return new EbayMarketplaceAdapter(config);

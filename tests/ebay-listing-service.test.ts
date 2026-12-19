@@ -8,6 +8,7 @@ import {
   reviseEbayListing,
 } from "@/server/ebay/listing-service";
 import { ebayTradingCall } from "@/server/ebay/trading-client";
+import { EbayRateLimitError } from "@/server/ebay/client";
 
 const NS = "urn:ebay:apis:eBLBaseComponents";
 let uniqueCounter = 0;
@@ -22,7 +23,7 @@ type MockCall = {
   headers: Record<string, string>;
   body: string | null;
 };
-type MockResponse = { status: number; body?: unknown };
+type MockResponse = { status: number; body?: unknown; headers?: Record<string, string> };
 
 function stubFetch(handler: (call: MockCall) => MockResponse) {
   const calls: MockCall[] = [];
@@ -52,7 +53,10 @@ function stubFetch(handler: (call: MockCall) => MockResponse) {
         : typeof mocked.body === "string"
           ? mocked.body
           : JSON.stringify(mocked.body);
-    return new Response(responseBody, { status: mocked.status });
+    return new Response(responseBody, {
+      status: mocked.status,
+      headers: mocked.headers,
+    });
   });
   vi.stubGlobal("fetch", fn);
   return { calls, fn };
@@ -649,6 +653,9 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
     expect(inventoryBody.product.description).toBe(
       "<p>Fresh paragraph one.</p><p>Fresh paragraph two.</p>",
     );
+    expect(JSON.parse(calls[5]!.body!).listingDescription).toBe(
+      "<p>Fresh paragraph one.</p><p>Fresh paragraph two.</p>",
+    );
     expect(inventoryBody.product.aspects).toEqual({
       Brand: ["Nikon"],
       Model: ["FG-20"],
@@ -754,6 +761,108 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
       status: 409,
     });
     expect(calls).toHaveLength(3);
+  });
+
+  it("preserves existing inventory and offer HTML for title/price-only partial edits", async () => {
+    const clientId = unique("revise-html-preserve");
+    const originalInventoryHtml =
+      "<div><p>Original <strong>inventory</strong> HTML &amp; copy</p></div>";
+    const originalOfferHtml =
+      "<div><p>Original <strong>offer</strong> HTML &amp; copy</p></div>";
+    const { calls } = stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      if (isTrading(call) && tradingCallName(call) === "GetItem") {
+        return { status: 200, body: getItemResponse(flipkitItemXml) };
+      }
+      if (call.method === "GET" && call.url.includes("/sell/inventory/v1/offer?")) {
+        return {
+          status: 200,
+          body: {
+            offers: [
+              {
+                offerId: "offer-html",
+                status: "PUBLISHED",
+                sku: "FK-111111",
+                availableQuantity: 1,
+                categoryId: "15230",
+                listing: { listingId: "123456789002" },
+                listingPolicies: {
+                  fulfillmentPolicyId: "offer-ful",
+                  paymentPolicyId: "offer-pay",
+                  returnPolicyId: "offer-ret",
+                },
+                pricingSummary: { price: { value: "185.99", currency: "USD" } },
+                listingDescription: originalOfferHtml,
+                merchantLocationKey: "offer-loc",
+              },
+            ],
+          },
+        };
+      }
+      if (
+        call.method === "GET" &&
+        call.url.includes("/sell/inventory/v1/inventory_item/FK-111111")
+      ) {
+        return {
+          status: 200,
+          body: {
+            sku: "FK-111111",
+            condition: "USED_GOOD",
+            availability: { shipToLocationAvailability: { quantity: 1 } },
+            product: {
+              title: "Nikon FG-20 Film Camera Outfit",
+              description: originalInventoryHtml,
+              aspects: { Brand: ["Nikon"] },
+              imageUrls: ["https://signed.example/photo.jpg"],
+            },
+          },
+        };
+      }
+      if (call.method === "PUT" && call.url.includes("/inventory_item/")) {
+        return { status: 204 };
+      }
+      if (call.method === "PUT" && call.url.endsWith("/offer/offer-html")) {
+        return { status: 204 };
+      }
+      throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
+    });
+
+    await reviseEbayListing(config(clientId), "123456789002", {
+      title: "Title only update",
+      priceCents: 20000,
+    });
+
+    const puts = calls.filter((call) => call.method === "PUT");
+    expect(puts).toHaveLength(2);
+    const inventoryPut = puts.find((call) => call.url.includes("/inventory_item/"));
+    const offerPut = puts.find((call) => call.url.includes("/offer/"));
+    const inventoryBody = JSON.parse(inventoryPut!.body!);
+    const offerBody = JSON.parse(offerPut!.body!);
+    expect(inventoryBody.product.title).toBe("Title only update");
+    expect(inventoryBody.product.description).toBe(originalInventoryHtml);
+    expect(offerBody.listingDescription).toBe(originalOfferHtml);
+    expect(offerBody.pricingSummary.price.value).toBe("200.00");
+    expect(offerBody.listingDescription).not.toContain("200.00");
+  });
+
+  it("handles valid numeric HTML entities and ignores out-of-range code points", async () => {
+    const clientId = unique("entities");
+    const descriptionXml =
+      "<p>Code &#x41; &#x110000; &#999999999; &#xD800; &#x1F600; ok</p>";
+    const itemXml = externalItemXml.replace(
+      /<Description>[\s\S]*?<\/Description>/,
+      `<Description><![CDATA[${descriptionXml}]]></Description>`,
+    );
+    stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      return { status: 200, body: getItemResponse(itemXml) };
+    });
+    const detail = await getEbayListingDetail(config(clientId), "123456789001");
+    expect(detail.description).toContain("Code A");
+    expect(detail.description).toContain("\u{1F600}");
+    expect(detail.description).not.toContain("&#");
   });
 
   it("refuses to revise or end when the published offer belongs to a different listing ID", async () => {
@@ -904,5 +1013,78 @@ describe("eBay Trading API error parsing", () => {
     await expect(
       ebayTradingCall(config(clientId), "ReviseItem", "<ItemID>123456789001</ItemID>"),
     ).rejects.toThrow("eBay ReviseItem failed: Nested long message.");
+  });
+
+  it("refreshes the cached Trading API token and retries once on 401", async () => {
+    const clientId = unique("trading-401");
+    let tokenRequests = 0;
+    const apiTokens: string[] = [];
+    stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) {
+        tokenRequests += 1;
+        return {
+          status: 200,
+          body: { access_token: `trading-token-${tokenRequests}`, expires_in: 7200 },
+        };
+      }
+      apiTokens.push(call.headers["x-ebay-api-iaf-token"] ?? "");
+      if (apiTokens.length === 1) return { status: 401, body: "" };
+      return {
+        status: 200,
+        body: `<?xml version="1.0"?><GetItemResponse xmlns="${NS}"><Ack>Success</Ack></GetItemResponse>`,
+      };
+    });
+    const result = await ebayTradingCall(
+      config(clientId),
+      "GetItem",
+      "<ItemID>123456789001</ItemID>",
+    );
+    expect(result).toMatchObject({ Ack: "Success" });
+    expect(tokenRequests).toBe(2);
+    expect(apiTokens).toEqual(["trading-token-1", "trading-token-2"]);
+  });
+
+  it("preserves 429 status and Retry-After from the Trading API", async () => {
+    const clientId = unique("trading-429");
+    stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      return { status: 429, headers: { "Retry-After": "17" }, body: "" };
+    });
+    const failure = ebayTradingCall(
+      config(clientId),
+      "GetItem",
+      "<ItemID>123456789001</ItemID>",
+    );
+    await expect(failure).rejects.toBeInstanceOf(EbayRateLimitError);
+    await expect(failure).rejects.toMatchObject({
+      status: 429,
+      retryAfter: "17",
+      message: expect.stringContaining("Retry-After: 17"),
+    });
+  });
+
+  it("redacts emails and token markers from Trading API error messages", async () => {
+    const clientId = unique("trading-redact");
+    stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      return {
+        status: 200,
+        body: `<?xml version="1.0"?><ReviseItemResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><ErrorCode>10</ErrorCode><ShortMessage>Contact buyer jane@example.com with Bearer super-secret-token-mark using test-refresh-token.</ShortMessage></Errors></ReviseItemResponse>`,
+      };
+    });
+    const error = await ebayTradingCall(
+      config(clientId),
+      "ReviseItem",
+      "<ItemID>123456789001</ItemID>",
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain("[email redacted]");
+    expect(message).not.toContain("jane@example.com");
+    expect(message).not.toContain("super-secret-token-mark");
+    expect(message).not.toContain("test-refresh-token");
   });
 });

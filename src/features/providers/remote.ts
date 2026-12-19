@@ -1,6 +1,10 @@
 import type { AiAnalysisProvider, AnalysisInput } from "@/features/analysis/types";
 import type { InventoryItem } from "@/features/inventory/types";
-import type { ListingDraft, ListingGenerationProvider } from "@/features/listings/types";
+import type {
+  ListingDraft,
+  ListingGenerationProvider,
+  MarketplacePublication,
+} from "@/features/listings/types";
 import type {
   MarketplaceAdapter,
   MarketplacePublishRequest,
@@ -8,6 +12,7 @@ import type {
 import type { MarketResearchProvider, ResearchInput } from "@/features/research/types";
 import {
   analysisSchema,
+  inventoryItemSchema,
   listingDraftSchema,
   marketResearchSchema,
   marketplacePublicationSchema,
@@ -86,17 +91,38 @@ export class RemoteListingProvider implements ListingGenerationProvider {
   }
 }
 
+export type RemoteMarketplacePublishResult = {
+  publication: MarketplacePublication;
+  item: InventoryItem;
+  alreadyPublished: boolean;
+};
+
 export class RemoteMarketplaceAdapter implements MarketplaceAdapter {
   readonly id = "ebay" as const;
   readonly label = "eBay Sell API";
   readonly mode = "live" as const;
   readonly configured = true;
 
-  async publish(request: MarketplacePublishRequest) {
-    const data = await postJson<{ publication: unknown }>("/api/marketplace/publish", {
+  /** Full authoritative publish response, including the server-persisted inventory item. */
+  async publishWithResult(
+    request: MarketplacePublishRequest,
+  ): Promise<RemoteMarketplacePublishResult> {
+    const data = await postJson<{
+      publication: unknown;
+      item: unknown;
+      alreadyPublished?: unknown;
+    }>("/api/marketplace/publish", {
       itemId: request.item.id,
       listing: request.listing,
     });
-    return marketplacePublicationSchema.parse(data.publication);
+    return {
+      publication: marketplacePublicationSchema.parse(data.publication),
+      item: inventoryItemSchema.parse(data.item),
+      alreadyPublished: data.alreadyPublished === true,
+    };
+  }
+
+  async publish(request: MarketplacePublishRequest) {
+    return (await this.publishWithResult(request)).publication;
   }
 }

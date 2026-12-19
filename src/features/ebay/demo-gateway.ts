@@ -50,7 +50,42 @@ type DemoState = {
   ended: string[];
 };
 
-const STATE_KEY = "flipkit-demo-ebay-v2";
+const LEGACY_STATE_KEY = "flipkit-demo-ebay-v2";
+const FALLBACK_STATE_KEY = "flipkit-demo-ebay-v3:anonymous";
+
+function opaqueHash(input: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/** Builds a collision-resistant, non-reversible storage key that never contains the raw user id. */
+export function demoEbayStorageKey(userId: string): string {
+  const normalized = userId.trim();
+  const digest = [
+    opaqueHash(normalized, 0x811c9dc5),
+    opaqueHash(`${normalized}\u0000a`, 0x9e3779b9),
+    opaqueHash(`${normalized}\u0001b`, 0x85ebca6b),
+    opaqueHash(`${normalized}\u0002c`, 0xc2b2ae35),
+  ].join("");
+  return `flipkit-demo-ebay-v3:${digest}`;
+}
+
+/** Clears demo marketplace state for a user on sign-out or account erasure. */
+export function clearDemoEbayStateForUser(
+  userId: string,
+  storage: DemoKeyValueStorage = defaultStorage(),
+): void {
+  try {
+    storage.removeItem(demoEbayStorageKey(userId));
+    storage.removeItem(LEGACY_STATE_KEY);
+  } catch {
+    // Nothing else to clear when storage is unavailable.
+  }
+}
 
 export function toListingSummary(detail: EbayListingDetail): EbayListingSummary {
   const {
@@ -68,9 +103,10 @@ export function toListingSummary(detail: EbayListingDetail): EbayListingSummary 
 }
 
 /**
- * Local-development marketplace. It simulates an eBay seller account (including
- * listings that were not created in FlipKit) and persists edits/ended listings in
- * localStorage. Everything here is clearly labeled demo data in the UI.
+ * Demo marketplace for deployed preview/testing only. It simulates an eBay seller
+ * account (including listings not created in FlipKit) and persists edits/ended
+ * listings in browser storage scoped to an opaque user id. Everything here is
+ * clearly labeled demo data in the UI and never contacts eBay.
  */
 export class DemoEbayGateway implements EbayInventoryGateway {
   readonly mode = "demo" as const;
@@ -82,10 +118,16 @@ export class DemoEbayGateway implements EbayInventoryGateway {
     storage?: DemoKeyValueStorage;
     now?: () => Date;
     stateKey?: string;
+    userId?: string;
   }) {
-    this.storage = options?.storage ?? defaultStorage();
+    const scoped = Boolean(options?.stateKey || options?.userId?.trim());
+    this.storage = options?.storage ?? (scoped ? defaultStorage() : new MemoryStorage());
     this.now = options?.now ?? (() => new Date());
-    this.stateKey = options?.stateKey ?? STATE_KEY;
+    // Without an explicit user scope, keep state in memory only so two browser users
+    // can never share persisted demo data.
+    this.stateKey =
+      options?.stateKey ??
+      (options?.userId?.trim() ? demoEbayStorageKey(options.userId) : FALLBACK_STATE_KEY);
   }
 
   private seeds() {
@@ -140,7 +182,7 @@ export class DemoEbayGateway implements EbayInventoryGateway {
       source: "demo",
       demo: true,
       fetchedAt: this.now().toISOString(),
-      note: "Demo eBay seller account — includes external listings that were not created in FlipKit. Connect eBay in connected mode to see your real active listings.",
+      note: "Demo eBay seller account — includes external listings that were not created in FlipKit. Disable demo marketplace mode and configure live eBay credentials to see real active listings.",
     };
   }
 

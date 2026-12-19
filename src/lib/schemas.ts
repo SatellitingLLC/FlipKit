@@ -167,15 +167,23 @@ export const listingDraftSchema = z.object({
   disclaimer: z.string().nullable(),
 });
 
+export const marketplacePublishClaimSchema = z.object({
+  id: z.string().min(1),
+  claimedAt: isoDateString,
+  expiresAt: isoDateString,
+});
+
 export const marketplacePublicationSchema = z.object({
   marketplace: z.literal("ebay"),
   mode: z.enum(["demo", "live"]),
-  status: z.enum(["demo_only", "published", "failed"]),
+  status: z.enum(["demo_only", "published", "failed", "ended", "publishing"]),
   externalId: z.string().nullable(),
   listingUrl: z.string().nullable(),
   publishedAt: isoDateString,
   message: z.string(),
   error: z.string().nullable(),
+  endedAt: isoDateString.nullable().optional(),
+  publishClaim: marketplacePublishClaimSchema.nullable().optional(),
 });
 
 export const dimensionsSchema = z.object({
