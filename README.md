@@ -32,7 +32,7 @@ FlipKit is configured through Vercel + Supabase environment variables and tested
 ### Data flows (third-party disclosures)
 
 - **Supabase:** stores account email/session data, inventory items, minimized settings, photo metadata + private photo blobs, and rate-limit counters; access is user-scoped with RLS and signed Storage URLs.
-- **AI (OpenRouter production / OpenCode Console on non-production/preview auto):** sends item hints, listing fields, user-requested analysis text, and up to four compressed photo data URLs to the configured AI provider to produce analysis/drafts. Explicit `demo` providers make no external AI requests.
+- **AI (OpenRouter production / OpenCode Console on non-production/preview auto):** the browser sends only ids/hint/minimal listing context to same-origin routes; the server loads up to four private photos by id, generates bounded thumbnails, and sends item hints/listing fields plus those photo data URLs to the configured AI provider. Explicit `demo` providers make no external AI requests.
 - **eBay (optional):** when enabled, sends OAuth credentials, listing data (title, description, condition, item specifics, price/quantity, policy/location IDs, SKU, category ID), and signed photo URLs to eBay APIs for research, listing sync, revision, AI refresh draft context, and publication. Sandbox credentials avoid touching production eBay; demo providers send nothing to eBay.
 - No analytics, advertising, or other third-party processors are included.
 
@@ -41,8 +41,8 @@ FlipKit is configured through Vercel + Supabase environment variables and tested
 ## Features
 
 - **Inventory and item workspace:** mobile-first dashboard, inventory grid with search/filter/sort, capture upload with client-side image resize/compression, item detail tabs for Analysis, Photos, Research & price, Shipping, and Listing.
-- **AI analysis and listing generation:** identify items, assess condition, and draft listing copy through server-side gateways; drafts are editable and persisted.
-- **Photo enhancement:** server-side Sharp route (`POST /api/images/enhance`, authenticated, per-user rate limited, 4 MB input cap below Vercel's ~4.5 MB payload limit): auto-rotate, exposure/saturation lift, mild sharpening, bounded dimensions, optimized JPEG; originals are kept.
+- **AI analysis and listing generation:** identify items, assess condition, and draft listing copy through server-side gateways; drafts are editable and persisted. `POST /api/ai/analyze` accepts only a strict ids/hint payload (`itemId`, `photoIds` ≤4, `hint` ≤240, `photoCount`) and loads at most four private photos server-side by id (no client data-URL uploads). `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput` DTO (never condition notes, costs, acquisition info, location, raw research, publication, or SKU/userId/status).
+- **Photo enhancement:** server-side Sharp route (`POST /api/images/enhance`, authenticated, per-user rate limited, 3.5 MiB file cap within a 4 MiB request-body cap below Vercel's ~4.5 MB payload limit): auto-rotate, exposure/saturation lift, mild sharpening, bounded dimensions, optimized JPEG; originals are kept.
 - **Pricing, shipping, readiness:** deterministic charm-pricing calculator and carrier planning estimates; listing readiness checks.
 - **eBay listings workspace:** lists every active listing on the seller account through the Trading API `GetMyeBaySelling` (including listings created directly on eBay), labels FlipKit-created `FK-` listings vs imported listings, supports search/filter, AI refresh drafts with before/after review, manual edits, confirmed endings, and persistence.
 - **Marketplace publishing:** live publication through the eBay Sell Inventory API with server-side persistence and interrupted-attempt reconciliation; or clearly labeled demo publishing.
@@ -108,7 +108,7 @@ supabase/migrations/             0001_initial_schema.sql + 0002_audit_hardening.
 - `SettingsRepository` — `get`, `update`, `reset`
 - `AiAnalysisProvider` — `analyze(AnalysisInput) → AiAnalysis`
 - `MarketResearchProvider` — `research(ResearchInput) → MarketResearch`
-- `ListingGenerationProvider` — `generate(InventoryItem) → ListingDraft`
+- `ListingGenerationProvider` — `generate(ListingGenerationInput) → ListingDraft` (minimal allowlisted DTO)
 - `EbayInventoryGateway` — `list`, `get`, `revise`, `end`, `aiEdit` (demo gateway or authenticated API routes)
 - `ListingRevisionProvider` — `revise({ listing, pricing }) → ListingRevisionProposal`
 - `MarketplaceAdapter` — `publish({ item, listing, imageUrls }) → MarketplacePublication`
@@ -128,8 +128,8 @@ Every item, photo, and settings row belongs to a Supabase user (`auth.uid()`), e
 
 - Money is stored as **integer USD cents** everywhere; formatting/parsing lives in `src/lib/format.ts`.
 - Pricing: 25th/50th/75th percentiles of comp prices; recommended = median × condition multiplier, rounded to a `.99` charm price. Fees default to **13.25% + $0.30**. The eBay AI refresh flow reuses the formula for fixed-price USD listings only: non-USD listings/research or empty/unusable research skip formula pricing with a warning and keep the current price.
-- Shipping estimates are deterministic planning formulas (USPS Ground Advantage, Priority Mail, Media Mail, UPS Ground, FedEx Ground), **not carrier rates**.
-- Zod validates API requests, inventory (`title` ≤200, `FK-[A-Z0-9]{6,80}` SKU), listing drafts, eBay revisions/drafts, minimized settings, and forms; AI provider output is normalized/bounded to shared schemas.
+- Shipping estimates are deterministic planning formulas (USPS Ground Advantage, Priority Mail, Media Mail, UPS Ground, FedEx Ground), **not carrier rates**. Live estimates require packed weight and positive box dimensions: missing measurements throw `ValidationError` (400) in `buildPackage`/`recommendShipping`, the pipeline stores `shipping: null` with a warning, and live listing generation fails fast before any AI call unless measurements exist; demo defaults are used only via explicit `allowDemoFallback` for labeled demo providers.
+- Zod validates API requests (`analyzeRequestSchema` ids-only, `generateListingRequestSchema` minimal `ListingGenerationInput`), inventory (`title` ≤200, `FK-[A-Z0-9]{6,80}` SKU), listing drafts, eBay revisions/drafts, minimized settings, and forms; AI provider output is normalized/bounded to shared schemas. Request bodies use bounded readers (`src/server/ai/request-body.ts`) where size caps apply.
 
 ### Security, privacy & operations
 
@@ -157,12 +157,12 @@ Every item, photo, and settings row belongs to a Supabase user (`auth.uid()`), e
 
 ## Testing
 
-Current verified suite: **218 Vitest unit/integration tests** across 27 files. Tests run in Node with mocked HTTP/XML/Supabase; no live credentials are assumed.
+Current verified suite: **286 Vitest unit/integration tests** across 32 files. Tests run in Node with mocked HTTP/XML/Supabase; no live credentials are assumed.
 
-- **Config, routing and security headers:** `tests/server-config.test.ts` (strict enums, Preview `VERCEL_ENV=preview`, Supabase key guard/service-role validation, signup default, secret redaction), `tests/provider-routing.test.ts` (fail-closed AI/eBay resolution, explicit demo overrides, seller allowlist), `tests/security-headers.test.ts` (CSP/HSTS).
-- **Routes and auth:** `tests/auth-callback-route.test.ts`, `tests/auth-redirect.test.ts`, `tests/login-redirect.test.ts`, `tests/proxy-redirect.test.ts` (cookie refresh propagation, same-origin redirects, auth gate), `tests/platform-routes.test.ts` (`/api/config`, `/api/health`), `tests/readiness.test.ts` (`/api/ready`), `tests/rate-limit-routes.test.ts` (429/Retry-After and fail-closed RPC across all four guarded routes).
-- **Account privacy & storage cleanup:** `tests/account-service.test.ts` (storage remove/verify before rows/auth, abort on failure, no cross-user), `tests/account-routes.test.ts` (auth, confirmation, service-role required, audit logs), `tests/inventory-cleanup.test.ts` (Storage objects removed before item row/bulk clear), `tests/photos-repository.test.ts` (signed-URL refresh, cleanup only new objects, opaque filename), `tests/settings-repository.test.ts` (minimized fields, schema validation), `tests/capture-service.test.ts` (in-memory pipeline, rollback), `tests/image-enhance.test.ts` (Sharp output/limits).
-- **AI and eBay adapters:** `tests/ai-gateway.test.ts`, `tests/ebay-demo.test.ts`, `tests/ebay-listing-service.test.ts`, `tests/ebay-ai-edit.test.ts`, `tests/live-adapters.test.ts`, `tests/marketplace-routes.test.ts`, `tests/remote-ebay-gateway.test.ts`, `tests/demo-providers.test.ts`, `tests/pricing.test.ts`, `tests/shipping.test.ts`.
+- **Config, routing and security headers:** `tests/server-config.test.ts` (strict enums, Preview `VERCEL_ENV=preview`, Supabase key guard/service-role validation, signup default, explicit OpenCode session header, secret redaction), `tests/provider-routing.test.ts` (fail-closed AI/eBay resolution, explicit demo overrides, seller allowlist), `tests/security-headers.test.ts` (CSP/HSTS).
+- **Routes and auth:** `tests/auth-callback-route.test.ts`, `tests/auth-redirect.test.ts`, `tests/login-redirect.test.ts`, `tests/proxy-redirect.test.ts` (cookie refresh propagation, same-origin redirects, auth gate), `tests/platform-routes.test.ts` (`/api/config`, `/api/health`), `tests/readiness.test.ts` (`/api/ready`), `tests/rate-limit-routes.test.ts` (429/Retry-After and fail-closed RPC across all four guarded routes), `tests/http-error.test.ts` (Retry-After header propagation), `tests/ai-routes.test.ts` (ids-only analyze, minimal listing DTO, bounded enhance bodies).
+- **Account privacy & storage cleanup:** `tests/account-service.test.ts` (storage remove/verify before rows/auth, abort on failure, no cross-user), `tests/account-routes.test.ts` (auth, confirmation, service-role required, audit logs), `tests/inventory-cleanup.test.ts` (Storage objects removed before item row/bulk clear), `tests/photos-repository.test.ts` (signed-URL refresh, cleanup only new objects, opaque filename), `tests/settings-repository.test.ts` (minimized fields, schema validation), `tests/capture-service.test.ts` (in-memory pipeline, rollback, title clamp, photoIds reanalysis), `tests/image-enhance.test.ts` (Sharp output/limits), `tests/analyze-images.test.ts` (server-side photo loading/thumbnail bounds).
+- **AI and eBay adapters:** `tests/ai-gateway.test.ts`, `tests/ebay-demo.test.ts`, `tests/ebay-listing-service.test.ts`, `tests/ebay-ai-edit.test.ts`, `tests/live-adapters.test.ts`, `tests/marketplace-routes.test.ts`, `tests/remote-ebay-gateway.test.ts`, `tests/remote-marketplace.test.ts`, `tests/ebay-components.test.ts`, `tests/demo-providers.test.ts`, `tests/pricing.test.ts`, `tests/shipping.test.ts` (including live shipping measurement requirements).
 
 ## CI & GitHub workflow
 
@@ -174,6 +174,7 @@ Current verified suite: **218 Vitest unit/integration tests** across 27 files. T
 - **Two migrations must be applied in order via SQL Editor** (`0001`, then `0002`); there are no down migrations and no Supabase CLI config in the repo.
 - **Account privacy controls are API-only** in this baseline (data export and deletion routes); account UI flows and a pre-deletion UI confirmation are not yet wired in the app. `SUPABASE_SERVICE_ROLE_KEY` is required server-side for erasure; without it deletion returns 503 before deleting anything.
 - **Storage path prefix:** newly saved photo filenames are opaque (`{photoId}.{ext}`), but blob paths still begin with `{userId}`; fully removing user UUIDs from paths requires a coordinated RLS/path migration and compatibility window.
+- **Live shipping measurements.** Without packed weight and dimensions, shipping stays `null` with a warning and live listing generation fails fast; there is no silent demo/default package substitution outside explicit demo fallback.
 - **AI refresh vs. publishing.** AI refresh is copy + formula price suggestion for fixed-price USD listings; it does not upload new photos, change category, or rewrite formats. Imported listings use Trading API fields whose acceptance varies by category. Non-USD listings/research skip formula pricing with a warning.
 - **eBay publishing policies.** Fulfillment policy is selected by draft shipping strategy (`buyer_pays` uses `EBAY_FULFILLMENT_POLICY_ID`; `free_shipping` requires optional `EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID` and fails closed with 409 `EBAY_FULFILLMENT_POLICY_UNSUPPORTED`). Payment/return policies come from deployment config; draft shipping cost/return notes are not sent separately — publication messages report applied policy IDs.
 - **Trading API compatibility.** `EBAY_TRADING_COMPATIBILITY_LEVEL` defaults to `1323`; override if your app requires another version. **Research depth:** eBay Browse returns active asking prices, not sold comps; sell-through/days-to-sell exist only for demo comps. **Category IDs:** live publish needs a numeric category ID; no taxonomy autocomplete service is bundled.

@@ -79,7 +79,24 @@ routes.
 - Paid/external-call routes (`/api/ai/analyze`, `/api/listings/generate`,
   `/api/research`, `/api/images/enhance`) enforce per-user limits via the
   `consume_api_rate_limit` RPC and return 429 + `Retry-After`; fail closed if unavailable.
-- `/api/images/enhance` input cap is 4 MB (below Vercel's ~4.5 MB payload limit).
+- Request-body limits use `src/server/ai/request-body.ts` (`readRequestBodyWithLimit`,
+  `parseJsonBodyWithLimit`, `payloadTooLargeError`). `POST /api/ai/analyze` accepts only
+  strict ids/hint (`itemId`, `photoIds` ≤4, `hint` ≤240, `photoCount`) and loads private
+  photos server-side via `src/server/ai/analyze-images.ts`; image data URLs are never
+  accepted from the browser. `POST /api/listings/generate` accepts the minimal
+  `ListingGenerationInput` DTO, excluding conditionNotes, costs, acquisition info,
+  location, raw research, publication, SKU/userId/status.
+- `/api/images/enhance` input cap is 3.5 MiB and request-body cap is 4 MiB
+  (`MAX_ENHANCE_INPUT_BYTES` / `MAX_ENHANCE_REQUEST_BYTES`, message
+  "Maximum size is 3.5 MB."), below Vercel's ~4.5 MB payload limit.
+- Live shipping estimates require packed weight and positive box dimensions:
+  `recommendShipping`/`buildPackage` throw `ValidationError` (400) when missing,
+  `attachShipping` sets `shipping: null`, and the pipeline records a warning. Live
+  listing generation fails fast before an AI call without a package; only explicit
+  `allowDemoFallback` may use demo defaults (for labeled demo providers).
+- AI gateway session header: `OPENCODE_SESSION_ID` is sent as `x-opencode-session`
+  only when explicitly set (no shared static default). OpenCode gateway role is
+  `"preview"`; OpenRouter role is `"production"`.
 - CSP and explicit HSTS are set in `next.config.ts`; `/api/health` is liveness,
   `/api/ready` checks Supabase with a short timeout and returns 503 when degraded.
 

@@ -91,6 +91,11 @@ than production OpenRouter. Environment variable changes require a redeploy.
 4. For preview/demo testing without paid AI keys, explicitly set `AI_PROVIDER=demo`
    and `LISTING_PROVIDER=demo`. Demo AI is deterministic and clearly labeled; no
    external model is called.
+5. Request privacy/limits: `POST /api/ai/analyze` accepts only `{ itemId, photoIds
+(≤4), hint (≤240), photoCount }` (ids-only; images are loaded server-side by id);
+   `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput`
+   DTO. Photo enhancement accepts up to 3.5 MB per file within a 4 MB request body.
+   `OPENCODE_SESSION_ID` is sent as `x-opencode-session` only when explicitly set.
 
 ## 4. eBay set (optional; start with sandbox)
 
