@@ -112,6 +112,17 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     }
 
     const sku = item.sku;
+    if (item.publication?.mode === "live" && item.publication.status === "published") {
+      // Refuse before any eBay request so an interrupted lookup or a recorded live
+      // publication can never overwrite the live inventory item or create a duplicate.
+      const listingRef = item.publication.externalId
+        ? ` as listing ${item.publication.externalId}`
+        : "";
+      throw new AppError(
+        `SKU ${sku} is already published on eBay${listingRef}. Edit or end it in the eBay workspace or Seller Hub instead of republishing.`,
+        { code: "EBAY_ALREADY_PUBLISHED", status: 409 },
+      );
+    }
     const marketplaceId = config.marketplaceId;
     const aspects = buildAspects(request);
 
@@ -181,21 +192,19 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     }
     let offerId: string | null = null;
     const existing = (existingRes.data ?? {}) as OfferListResponse;
-    const offer = existing.offers?.[0];
-    if (offer?.status === "PUBLISHED") {
-      const listingId = offer.listing?.listingId;
+    const offers = existing.offers ?? [];
+    // Prefer any published offer even if the lookup returns other offers first, so an
+    // interrupted attempt is reconciled instead of publishing a duplicate listing.
+    const publishedOffers = offers.filter((candidate) => candidate.status === "PUBLISHED");
+    const publishedOffer =
+      publishedOffers.find((candidate) => candidate.listing?.listingId) ?? publishedOffers[0];
+    const offer = publishedOffer ?? offers[0];
+    if (publishedOffer) {
+      const listingId = publishedOffer.listing?.listingId;
       if (!listingId) {
         throw new AppError(
           `SKU ${sku} has a published eBay offer but no listing ID was returned. Check eBay Seller Hub before retrying.`,
           { code: "EBAY_PUBLISHED_OFFER_INCOMPLETE", status: 409 },
-        );
-      }
-      const alreadyRecorded =
-        item.publication?.mode === "live" && item.publication.status === "published";
-      if (alreadyRecorded) {
-        throw new AppError(
-          `SKU ${sku} is already published on eBay as listing ${listingId}. Edit or end it in the eBay workspace or Seller Hub instead of republishing.`,
-          { code: "EBAY_ALREADY_PUBLISHED", status: 409 },
         );
       }
       // A previous publish may have reached eBay and then failed before FlipKit

@@ -394,9 +394,32 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     ).toBe(false);
   });
 
-  it("refuses to republish when the item already records a live publication", async () => {
-    const clientId = unique("sell-published");
+  it("recovers the published offer when an unpublished offer appears first in the lookup", async () => {
+    const clientId = unique("sell-reconcile-order");
     const { calls } = installSellMock(clientId, {
+      existingOffers: [
+        { offerId: "offer-draft", status: "UNPUBLISHED" },
+        { offerId: "offer-live", status: "PUBLISHED", listing: { listingId: "555" } },
+      ],
+    });
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    const publication = await adapter.publish(cameraPublicationRequest());
+    expect(publication).toMatchObject({
+      mode: "live",
+      status: "published",
+      externalId: "555",
+      error: null,
+    });
+    expect(calls).toHaveLength(3);
+    expect(calls.some((call) => call.url.includes("/publish"))).toBe(false);
+    expect(
+      calls.some((call) => call.method === "PUT" && call.url.includes("/offer/")),
+    ).toBe(false);
+  });
+
+  it("refuses a recorded live publication with 409 before contacting eBay", async () => {
+    const clientId = unique("sell-published");
+    const { fn, calls } = installSellMock(clientId, {
       existingOffers: [
         { offerId: "offer-live", status: "PUBLISHED", listing: { listingId: "555" } },
       ],
@@ -422,6 +445,52 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       }),
     ).rejects.toMatchObject({
       code: "EBAY_ALREADY_PUBLISHED",
+      status: 409,
+      message: expect.stringContaining("listing 555"),
+    });
+    expect(fn).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses a recorded live publication even when no published offer is returned", async () => {
+    const clientId = unique("sell-published-no-offer");
+    const { fn } = installSellMock(clientId, { existingOffers: [] });
+    const request = cameraPublicationRequest();
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    await expect(
+      adapter.publish({
+        ...request,
+        item: {
+          ...request.item,
+          publication: {
+            marketplace: "ebay",
+            mode: "live",
+            status: "published",
+            externalId: "555",
+            listingUrl: "https://sandbox.ebay.com/itm/555",
+            publishedAt: NOW.toISOString(),
+            message: "Published",
+            error: null,
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "EBAY_ALREADY_PUBLISHED",
+      status: 409,
+    });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("reports an incomplete published offer instead of republishing", async () => {
+    const clientId = unique("sell-published-incomplete");
+    const { calls } = installSellMock(clientId, {
+      existingOffers: [{ offerId: "offer-live", status: "PUBLISHED" }],
+    });
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    await expect(
+      adapter.publish(cameraPublicationRequest()),
+    ).rejects.toMatchObject({
+      code: "EBAY_PUBLISHED_OFFER_INCOMPLETE",
       status: 409,
     });
     expect(calls).toHaveLength(3);
