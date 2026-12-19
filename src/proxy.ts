@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { resolveSafeNextUrl } from "@/lib/auth/redirect";
 import { getAppMode, getSupabaseConfig } from "@/lib/config/server";
 
 const PUBLIC_PATHS = ["/login", "/auth", "/api/config", "/api/health"];
@@ -79,11 +80,8 @@ export async function proxy(request: NextRequest) {
   }
 
   if (user && pathname === "/login") {
-    const url = request.nextUrl.clone();
     const next = request.nextUrl.searchParams.get("next");
-    url.pathname = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
-    url.search = "";
-    return NextResponse.redirect(url);
+    return NextResponse.redirect(resolveSafeNextUrl(next, request.nextUrl.origin));
   }
 
   return response;
