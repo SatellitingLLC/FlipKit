@@ -11,6 +11,15 @@ import type {
 
 export const MAX_LISTING_TITLE_LENGTH = 80;
 export const MIN_DESCRIPTION_LENGTH = 80;
+export const MAX_LISTING_DESCRIPTION_LENGTH = 20_000;
+export const MAX_CONDITION_DESCRIPTION_LENGTH = 1000;
+export const MAX_RETURNS_LENGTH = 1000;
+export const MAX_SPECIFIC_NAME_LENGTH = 65;
+export const MAX_SPECIFIC_VALUE_LENGTH = 300;
+export const MAX_ITEM_SPECIFICS = 30;
+export const MAX_KEYWORD_LENGTH = 60;
+export const MAX_KEYWORDS = 30;
+export const MAX_LISTING_QUANTITY = 99;
 
 export function truncateTitle(title: string, max = MAX_LISTING_TITLE_LENGTH): string {
   const normalized = title.replace(/\s+/g, " ").trim();
@@ -21,14 +30,64 @@ export function truncateTitle(title: string, max = MAX_LISTING_TITLE_LENGTH): st
   return normalized.slice(0, max).trim();
 }
 
+export function normalizeListingQuantity(quantity: number): number {
+  const normalized = Number.isFinite(quantity) ? Math.trunc(quantity) : 1;
+  return Math.min(MAX_LISTING_QUANTITY, Math.max(1, normalized));
+}
+
+export function normalizeNonNegativeCents(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value);
+}
+
+export function normalizeListingSpecifics(
+  entries: readonly ListingSpecific[],
+  limit = MAX_ITEM_SPECIFICS,
+): ListingSpecific[] {
+  const seen = new Set<string>();
+  const normalized: ListingSpecific[] = [];
+  for (const entry of entries) {
+    if (normalized.length >= limit) break;
+    const name = entry.name.trim().slice(0, MAX_SPECIFIC_NAME_LENGTH);
+    const value = entry.value.trim().slice(0, MAX_SPECIFIC_VALUE_LENGTH);
+    const key = name.toLowerCase();
+    if (!name || !value || seen.has(key)) continue;
+    seen.add(key);
+    normalized.push({ name, value });
+  }
+  return normalized;
+}
+
+export function normalizeListingKeywords(
+  values: readonly string[],
+  limit = MAX_KEYWORDS,
+): string[] {
+  const seen = new Set<string>();
+  const keywords: string[] = [];
+  for (const raw of values) {
+    if (keywords.length >= limit) break;
+    const keyword = raw.trim().slice(0, MAX_KEYWORD_LENGTH);
+    const key = keyword.toLowerCase();
+    if (!keyword || seen.has(key)) continue;
+    seen.add(key);
+    keywords.push(keyword);
+  }
+  return keywords;
+}
+
 export function listingPriceForItem(item: InventoryItem): number {
-  return (
-    item.listingPriceCents ??
-    item.targetPriceCents ??
-    item.pricing?.recommendedCents ??
-    item.research?.stats.medianCents ??
-    1999
-  );
+  const candidates = [
+    item.listingPriceCents,
+    item.targetPriceCents,
+    item.pricing?.recommendedCents,
+    item.research?.stats.medianCents,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "number" || !Number.isFinite(candidate)) continue;
+    const cents = Math.round(candidate);
+    if (cents > 0) return cents;
+  }
+  return 1999;
 }
 
 export function defaultListingPackage(item: InventoryItem): ListingPackage {
@@ -59,8 +118,8 @@ export function buildItemSpecifics(item: InventoryItem): ListingSpecific[] {
   const specifics: ListingSpecific[] = [];
   const seen = new Set<string>();
   const add = (name: string, value: string | undefined | null) => {
-    const key = name.trim();
-    const normalized = (value ?? "").trim();
+    const key = name.trim().slice(0, MAX_SPECIFIC_NAME_LENGTH);
+    const normalized = (value ?? "").trim().slice(0, MAX_SPECIFIC_VALUE_LENGTH);
     if (!key || !normalized || seen.has(key.toLowerCase())) return;
     if (["unknown", "n/a", "none"].includes(normalized.toLowerCase())) return;
     seen.add(key.toLowerCase());
@@ -141,32 +200,37 @@ export const demoListingGenerationProvider = new DemoListingGenerationProvider()
 export function buildDemoListing(item: InventoryItem, now = new Date()): ListingDraft {
   const timestamp = now.toISOString();
   const profile = detectDemoProfile(`${item.title} ${item.category}`);
-  const title = truncateTitle(item.title || profile.title);
+  const title = truncateTitle(item.title) || truncateTitle(profile.title);
   const specifics = buildItemSpecifics(item);
-  const description = buildListingDescription(item, specifics);
+  const description = buildListingDescription(item, specifics)
+    .trim()
+    .slice(0, MAX_LISTING_DESCRIPTION_LENGTH);
   const condition = conditionGradeMeta[item.conditionGrade];
   const priceCents = listingPriceForItem(item);
   const shipping = item.shipping;
   const pkg = defaultListingPackage(item);
   const freeShipping = shipping?.freeShippingSuggested ?? priceCents >= 5000;
-  const shippingCostCents = shipping?.recommendedCostCents ?? 0;
-  const keywords = Array.from(
-    new Set([
+  const shippingCostCents = normalizeNonNegativeCents(shipping?.recommendedCostCents);
+  const keywords = normalizeListingKeywords(
+    [
       ...(item.aiAnalysis?.keywords ?? []),
       ...item.tags,
       ...title
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length > 3 && !["with", "from", "that", "this"].includes(w)),
-    ]),
-  ).slice(0, 13);
+    ],
+    13,
+  );
 
   const flaws =
     item.defects.length > 0
       ? ` Noted flaws: ${item.defects.join("; ")}.`
       : " No major flaws noted beyond light wear.";
   const conditionDescription =
-    `${condition.label} condition (${item.conditionScore}/10). ${item.conditionSummary || condition.description}${flaws}`.trim();
+    `${condition.label} condition (${item.conditionScore}/10). ${item.conditionSummary || condition.description}${flaws}`
+      .trim()
+      .slice(0, MAX_CONDITION_DESCRIPTION_LENGTH);
 
   return {
     source: "demo",
@@ -181,13 +245,16 @@ export function buildDemoListing(item: InventoryItem, now = new Date()): Listing
     conditionDescription,
     priceCents,
     currency: "USD",
-    quantity: Math.max(1, item.quantity || 1),
+    quantity: normalizeListingQuantity(item.quantity),
     itemSpecifics: specifics,
     keywords,
     shippingStrategy: freeShipping ? "free_shipping" : "buyer_pays",
     shippingCostCents,
     returns:
-      "30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.",
+      "30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.".slice(
+        0,
+        MAX_RETURNS_LENGTH,
+      ),
     package: pkg,
     status:
       title.length > 0 && description.length >= MIN_DESCRIPTION_LENGTH && priceCents > 0

@@ -149,6 +149,10 @@ export class GatewayAnalysisProvider implements AiAnalysisProvider {
       throw new Error("The AI analysis response did not match the expected format.");
     }
     const data = parsed.data;
+    const title = data.title.trim().slice(0, 80);
+    if (!title) {
+      throw new Error("The AI analysis response did not match the expected format.");
+    }
     const attributes: Record<string, string> = {};
     for (const { name, value } of data.attributes) {
       const key = name.trim();
@@ -162,7 +166,7 @@ export class GatewayAnalysisProvider implements AiAnalysisProvider {
       generatedAt: now,
       profileId: this.config.provider,
       identification: {
-        title: data.title.trim().slice(0, 80),
+        title,
         brand: data.brand.trim(),
         model: data.model.trim(),
         category: data.category.trim(),

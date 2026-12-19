@@ -6,7 +6,13 @@ import type {
   ListingRevisionProposal,
   ListingRevisionProvider,
 } from "@/features/ebay/types";
-import { truncateTitle } from "@/features/listings/generation";
+import {
+  MAX_CONDITION_DESCRIPTION_LENGTH,
+  MAX_LISTING_DESCRIPTION_LENGTH,
+  normalizeListingKeywords,
+  normalizeListingSpecifics,
+  truncateTitle,
+} from "@/features/listings/generation";
 import type { AiGatewayConfig } from "@/lib/config/server";
 import { callAiGatewayJson } from "../ai/gateway-client";
 
@@ -131,28 +137,24 @@ export class GatewayListingRevisionProvider implements ListingRevisionProvider {
       );
     }
     const data = parsed.data;
-    const seen = new Set<string>();
-    const specifics = data.itemSpecifics
-      .map((entry) => ({
-        name: entry.name.trim().slice(0, 65),
-        value: entry.value.trim().slice(0, 300),
-      }))
-      .filter((entry) => {
-        const key = entry.name.toLowerCase();
-        if (!entry.name || !entry.value || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .slice(0, 30);
+    const title = truncateTitle(data.title);
+    const description = data.description.trim().slice(0, MAX_LISTING_DESCRIPTION_LENGTH);
+    const summary = data.summary.trim();
+    if (!title || !description || !summary) {
+      throw new Error(
+        "The AI listing refresh response did not match the expected format.",
+      );
+    }
+    const specifics = normalizeListingSpecifics(data.itemSpecifics);
     return {
-      title: truncateTitle(data.title),
-      description: data.description.trim(),
-      conditionDescription: data.conditionDescription.trim().slice(0, 1000),
+      title,
+      description,
+      conditionDescription: data.conditionDescription
+        .trim()
+        .slice(0, MAX_CONDITION_DESCRIPTION_LENGTH),
       itemSpecifics: specifics,
-      keywords: Array.from(
-        new Set(data.keywords.map((k) => k.trim()).filter(Boolean)),
-      ).slice(0, 20),
-      summary: data.summary.trim(),
+      keywords: normalizeListingKeywords(data.keywords, 20),
+      summary,
     };
   }
 }

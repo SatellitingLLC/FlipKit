@@ -5,7 +5,7 @@ import {
   type SampleSeed,
 } from "@/features/demo/sample-inventory";
 import { ProviderRequestError } from "@/lib/errors";
-import { listingDraftSchema } from "@/lib/schemas";
+import { analysisSchema, listingDraftSchema } from "@/lib/schemas";
 import type { AiGatewayConfig } from "@/lib/config/server";
 import { GatewayAnalysisProvider } from "@/server/ai/gateway-analysis-provider";
 import { GatewayListingProvider } from "@/server/ai/gateway-listing-provider";
@@ -190,6 +190,28 @@ describe("OpenCode Console gateway (local testing provider)", () => {
     });
   });
 
+  it("truncates oversized analysis titles to 80 characters and satisfies analysisSchema", async () => {
+    stubFetch(() => chatResponse({ ...analysisPayload, title: "T".repeat(140) }));
+    const analysis = await new GatewayAnalysisProvider(openCodeConfig).analyze({
+      hint: "Nikon camera",
+      photoCount: 1,
+      images: [sampleImage],
+    });
+    expect(analysis.identification.title).toHaveLength(80);
+    expect(analysisSchema.safeParse(analysis).success).toBe(true);
+  });
+
+  it("rejects whitespace-only analysis titles instead of returning schema-invalid output", async () => {
+    stubFetch(() => chatResponse({ ...analysisPayload, title: "   " }));
+    await expect(
+      new GatewayAnalysisProvider(openCodeConfig).analyze({
+        hint: "Nikon camera",
+        photoCount: 1,
+        images: [sampleImage],
+      }),
+    ).rejects.toThrow("did not match the expected format");
+  });
+
   it("writes listing drafts through OpenCode Console with the configured text model", async () => {
     const item = buildSampleItem(cameraSeed, "local-owner", NOW);
     const { calls } = stubFetch(() => chatResponse(listingPayload));
@@ -295,6 +317,45 @@ describe("OpenRouter gateway (production provider)", () => {
     const provider = new GatewayListingProvider(openRouterConfig);
     const listing = await provider.generate(item);
     expect(listing.conditionDescription).toHaveLength(1000);
+    expect(listingDraftSchema.safeParse(listing).success).toBe(true);
+  });
+
+  it("normalizes every listing draft field to the shared listingDraftSchema bounds", async () => {
+    const item = {
+      ...buildSampleItem(cameraSeed, "local-owner", NOW),
+      quantity: 150,
+    };
+    stubFetch(() =>
+      chatResponse({
+        ...listingPayload,
+        title: "N".repeat(160),
+        description: "D".repeat(12000),
+        conditionDescription: "C".repeat(1200),
+        categoryId: "123456789012345678901234",
+        itemSpecifics: [
+          { name: "  Brand ", value: " Nikon " },
+          { name: "brand", value: "Duplicate" },
+          { name: "   ", value: "Dropped" },
+          { name: "Model", value: "FG-20" },
+        ],
+        keywords: ["  Film Camera  ", "film camera", "   ", "k".repeat(60)],
+        returns: "   ",
+      }),
+    );
+    const listing = await new GatewayListingProvider(openRouterConfig).generate(item);
+
+    expect(listing.title.length).toBeLessThanOrEqual(80);
+    expect(listing.description).toHaveLength(12000);
+    expect(listing.conditionDescription).toHaveLength(1000);
+    expect(listing.categoryId).toBe("");
+    expect(listing.quantity).toBe(99);
+    expect(listing.itemSpecifics).toEqual([
+      { name: "Brand", value: "Nikon" },
+      { name: "Model", value: "FG-20" },
+    ]);
+    expect(listing.keywords).toEqual(["Film Camera", "k".repeat(60)]);
+    expect(listing.returns.length).toBeGreaterThan(0);
+    expect(listing.returns.length).toBeLessThanOrEqual(1000);
     expect(listingDraftSchema.safeParse(listing).success).toBe(true);
   });
 

@@ -3,9 +3,16 @@ import { z } from "zod";
 import { conditionGradeMeta } from "@/features/condition/types";
 import type { InventoryItem } from "@/features/inventory/types";
 import {
+  MAX_CONDITION_DESCRIPTION_LENGTH,
+  MAX_LISTING_DESCRIPTION_LENGTH,
+  MAX_RETURNS_LENGTH,
   MIN_DESCRIPTION_LENGTH,
   defaultListingPackage,
   listingPriceForItem,
+  normalizeListingKeywords,
+  normalizeListingQuantity,
+  normalizeListingSpecifics,
+  normalizeNonNegativeCents,
   truncateTitle,
 } from "@/features/listings/generation";
 import type { ListingDraft, ListingGenerationProvider } from "@/features/listings/types";
@@ -143,11 +150,14 @@ export class GatewayListingProvider implements ListingGenerationProvider {
     const data = parsed.data;
     const now = new Date().toISOString();
     const title = truncateTitle(data.title);
-    const description = data.description.trim();
-    const categoryId = /^\d+$/.test(data.categoryId.trim()) ? data.categoryId.trim() : "";
-    const specifics = data.itemSpecifics
-      .map((s) => ({ name: s.name.trim(), value: s.value.trim() }))
-      .filter((s) => s.name && s.value);
+    const description = data.description.trim().slice(0, MAX_LISTING_DESCRIPTION_LENGTH);
+    if (!title || !description) {
+      throw new Error("The AI listing response did not match the expected format.");
+    }
+    const trimmedCategoryId = data.categoryId.trim();
+    const categoryId = /^\d{1,20}$/.test(trimmedCategoryId) ? trimmedCategoryId : "";
+    const specifics = normalizeListingSpecifics(data.itemSpecifics);
+    const keywords = normalizeListingKeywords(data.keywords);
 
     return {
       source: this.config.provider,
@@ -159,16 +169,18 @@ export class GatewayListingProvider implements ListingGenerationProvider {
       categoryPath: data.categoryPath.trim() || item.category,
       categoryId,
       conditionGrade: item.conditionGrade,
-      conditionDescription: data.conditionDescription.trim().slice(0, 1000),
+      conditionDescription: data.conditionDescription
+        .trim()
+        .slice(0, MAX_CONDITION_DESCRIPTION_LENGTH),
       priceCents,
       currency: "USD",
-      quantity: Math.max(1, item.quantity || 1),
+      quantity: normalizeListingQuantity(item.quantity),
       itemSpecifics: specifics,
-      keywords: data.keywords.map((k) => k.trim()).filter(Boolean),
+      keywords,
       shippingStrategy: data.shippingStrategy,
-      shippingCostCents: shipping?.recommendedCostCents ?? 0,
+      shippingCostCents: normalizeNonNegativeCents(shipping?.recommendedCostCents),
       returns:
-        data.returns.trim() ||
+        data.returns.trim().slice(0, MAX_RETURNS_LENGTH) ||
         "30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.",
       package: packageInfo,
       status:

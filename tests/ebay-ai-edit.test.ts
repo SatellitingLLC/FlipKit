@@ -7,6 +7,7 @@ import type {
   ListingRevisionProposal,
 } from "@/features/ebay/types";
 import type { AiGatewayConfig } from "@/lib/config/server";
+import { ebayAiEditDraftSchema } from "@/lib/schemas";
 import {
   buildDemoResearch,
   demoResearchProvider,
@@ -103,6 +104,7 @@ describe("AI listing refresh service", () => {
     );
     expect(draft.current.priceCents).toBe(7200);
     expect(draft.proposed.title.length).toBeLessThanOrEqual(80);
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
   });
 
   it("keeps the current price and records a warning when market research is unavailable", async () => {
@@ -142,6 +144,7 @@ describe("AI listing refresh service", () => {
     expect(draft.disclaimer).toContain("No live AI model was called");
     expect(draft.proposed.description).toContain("CONDITION");
     expect(draft.pricing?.researchSource).toBe("demo");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
   });
 });
 
@@ -231,6 +234,101 @@ describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
     );
     expect(request.messages[1].content).toContain("formulaSuggestedPrice");
     expect(request.messages[1].content).toContain("Do not contradict it");
+  });
+
+  it("normalizes oversized refresh proposals to the shared edit-draft bounds", async () => {
+    const oversized = {
+      ...proposal,
+      title: `Mid-Century Ceramic Table Lamp ${"with linen shade and extras ".repeat(3)}`,
+      description: "D".repeat(12000),
+      conditionDescription: "C".repeat(1400),
+      itemSpecifics: [
+        { name: "N".repeat(80), value: "V".repeat(350) },
+        { name: "n".repeat(80), value: "Duplicate after truncation" },
+        { name: "   ", value: "Dropped" },
+        { name: "Brand", value: "  Nikon  " },
+      ],
+      keywords: [
+        "K".repeat(80),
+        "k".repeat(80),
+        "  lamp  ",
+        "   ",
+        ...Array.from({ length: 16 }, (_, index) => `keyword-${index}`),
+      ],
+      summary: "  Clarified condition.  ",
+    };
+    const calls: Array<{ url: string; body: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          body: typeof init?.body === "string" ? init.body : "",
+        });
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify(oversized) } }],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const provider = new GatewayListingRevisionProvider(config);
+    const result = await provider.revise({ listing: lamp, pricing: null });
+    expect(calls).toHaveLength(1);
+    expect(result.title.length).toBeLessThanOrEqual(80);
+    expect(result.description).toHaveLength(12000);
+    expect(result.conditionDescription).toHaveLength(1000);
+    expect(result.itemSpecifics).toEqual([
+      { name: "N".repeat(65), value: "V".repeat(300) },
+      { name: "Brand", value: "Nikon" },
+    ]);
+    expect(result.keywords).toHaveLength(18);
+    expect(result.keywords[0]).toBe("K".repeat(60));
+    expect(result.keywords).toContain("lamp");
+    expect(result.keywords.every((keyword) => keyword.length <= 60)).toBe(true);
+    expect(result.summary).toBe("Clarified condition.");
+
+    const draft = await generateEbayListingEditDraft({
+      listing: lamp,
+      revision: {
+        id: provider.id,
+        label: provider.label,
+        demo: provider.demo,
+        revise: async () => result,
+      },
+      research: null,
+      now: NOW,
+    });
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
+    expect(draft.proposed.title.length).toBeLessThanOrEqual(80);
+    expect(draft.proposed.conditionDescription).toHaveLength(1000);
+  });
+
+  it("rejects whitespace-only refresh content instead of returning empty copy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({ ...proposal, summary: "   " }),
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const provider = new GatewayListingRevisionProvider(config);
+    await expect(provider.revise({ listing: lamp, pricing: null })).rejects.toThrow(
+      "did not match the expected format",
+    );
   });
 
   it("rejects schema-invalid model output", async () => {

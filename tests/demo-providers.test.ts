@@ -20,6 +20,7 @@ import {
   truncateTitle,
 } from "@/features/listings/generation";
 import { demoListingGenerationProvider } from "@/features/listings/generation";
+import { inventoryItemSchema, listingDraftSchema } from "@/lib/schemas";
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
 
@@ -129,6 +130,34 @@ describe("deterministic demo providers", () => {
     expect(listing.priceCents).toBe(item.listingPriceCents);
     expect(listing.disclaimer).toContain("demo writer");
     expect(buildDemoListing(item, NOW)).toEqual(buildDemoListing(item, NOW));
+  });
+
+  it("keeps demo listings within shared schema bounds for extreme schema-valid item values", () => {
+    const base = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const item = {
+      ...base,
+      title: "   ",
+      quantity: 250,
+      listingPriceCents: 0,
+      targetPriceCents: 0,
+      pricing: null,
+      research: null,
+      conditionSummary: "S".repeat(1500),
+      tags: ["t".repeat(80), "Camera", "camera"],
+    };
+    expect(inventoryItemSchema.safeParse(item).success).toBe(true);
+
+    const listing = buildDemoListing(item, NOW);
+    expect(listingDraftSchema.safeParse(listing).success).toBe(true);
+    expect(listing.title.length).toBeGreaterThan(0);
+    expect(listing.title.length).toBeLessThanOrEqual(80);
+    expect(listing.conditionDescription).toHaveLength(1000);
+    expect(listing.description.length).toBeLessThanOrEqual(20000);
+    expect(listing.priceCents).toBe(1999);
+    expect(listing.quantity).toBe(99);
+    expect(listing.keywords.every((keyword) => keyword.length <= 60)).toBe(true);
+    expect(listing.keywords.filter((k) => k.toLowerCase() === "camera")).toHaveLength(1);
+    expect(listing.returns.length).toBeLessThanOrEqual(1000);
   });
 
   it("truncates long titles at a word boundary within 80 characters", () => {
