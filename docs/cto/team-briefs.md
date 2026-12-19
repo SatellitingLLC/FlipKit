@@ -3,10 +3,19 @@
 Each specialist runs as a persistent OpenCode session inside a dedicated Herdr
 space and Git worktree. Specialists read the architecture charter, shared
 contracts, and their current assignment before acting. Report to the CTO via
-`hc send t1s "<report>"`. Do not spawn subagents unless explicitly assigned.
+`hc send t1s "<report>"`. Do not spawn subagents unless explicitly assigned
+(the `code-reviewer` subagent is pre-authorized and required before commits).
 Do not push, open PRs, merge, or edit GitHub — Platform & DevOps owns GitHub
 operations. Do not edit another specialist's files; report cross-boundary needs
 to the CTO.
+
+**Mandatory pre-commit review:** Before every `git commit` (specialists and
+Platform integration), run the read-only `code-reviewer` subagent
+(`.opencode/agents/code-reviewer.md`) against the staged/working diff. Resolve
+every 🔴 blocker and must-fix 🟡 suggestion and re-run the review after
+changes; only commit with a `PASS` verdict. Include the review verdict and a
+short summary in your handoff report. The reviewer never edits files; you remain
+responsible for the fixes and tests.
 
 Use this report format for every handoff:
 
@@ -15,8 +24,9 @@ Use this report format for every handoff:
 3. Interfaces created or modified.
 4. Dependencies.
 5. Tests run and results.
-6. Blockers.
-7. Required CTO decisions.
+6. Pre-commit code review summary and verdict (or blocker).
+7. Blockers.
+8. Required CTO decisions.
 
 ## Frontend Engineer
 
@@ -45,7 +55,12 @@ merging approved changes.
   repositories, integration/release tooling, and GitHub operations.
 - You are the only specialist allowed to commit/push to the integration branch,
   reply to GitHub review threads, request reviews, or merge PRs after green CI
-  and green Copilot review.
+  and green review gates. Before every commit on the integration branch, run
+  the `code-reviewer` subagent on the staged/integrated diff and resolve
+  findings to `PASS`. Merging requires green CI, all review threads resolved,
+  and the current review gate (Copilot re-review green when available, plus
+  `code-reviewer` `PASS` on the final PR head; the code-reviewer verdict is the
+  fallback gate when Copilot review quota is unavailable).
 - Never stage or commit ignored/user-local files (`.env`, `supabase/.gitignore`,
   `supabase/README.md`, `supabase/config.jsonc`) unless explicitly assigned.
 - Create isolated worktrees for other specialists when asked and hand off path,

@@ -103,12 +103,30 @@ Additional rules:
 
 1. CTO writes/updates architecture and shared contracts, then decomposes work.
 2. Platform creates isolated worktrees/branches and reports paths to CTO.
-3. Specialists implement in their worktrees, run quality gates, commit locally,
-   and report back through Herdr.
+3. Specialists implement in their worktrees, run quality gates, and **before
+   every local commit** run the read-only `code-reviewer` subagent
+   (`.opencode/agents/code-reviewer.md`) on the staged/working diff. Resolve
+   all 🔴 blockers and must-fix 🟡 suggestions, re-run the reviewer after
+   changes, commit only on `PASS`, then report back through Herdr with the
+   review verdict.
 4. Every change is verified by the owning specialist with the relevant tests and
    by Platform for integration (`format:check`, `lint`, `typecheck`, `test`,
-   `build`, `test:e2e` as applicable) before GitHub operations.
-5. Copilot review cycles: read all comments, address in code + thread replies,
-   push, request re-review, repeat until green; only then merge with green CI.
+   `build`, `test:e2e` as applicable) before GitHub operations. Platform also
+   runs `code-reviewer` on each integration commit and the final PR diff.
+5. Review cycles: address Copilot/reviewer comments in code + thread replies,
+   resolve threads, push, request re-review, repeat until green. Copilot
+   re-review is requested when available; if Copilot review quota is exhausted,
+   a `code-reviewer` `PASS` on the final PR head (plus green CI and all threads
+   resolved) is the documented fallback merge gate. Only then merge with green
+   CI.
 6. Architectural decisions and shared-contract changes are recorded in
    `docs/contracts/` or `docs/architecture.md` and announced to all specialists.
+
+### Code Reviewer subagent
+
+The pre-commit reviewer lives in `.opencode/agents/code-reviewer.md` (mirrored
+in the user's global OpenCode agents for every active session). It is
+read-only, prioritizes findings as 🔴 blocker / 🟡 suggestion / 💭 nit, and
+returns `PASS` or `CHANGES REQUIRED`. `PASS` means zero blockers and zero
+must-fix suggestions; nits are optional. The reviewer is a gate, not an
+implementer: specialists own fixes and tests.

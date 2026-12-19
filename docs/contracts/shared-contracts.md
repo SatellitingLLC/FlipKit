@@ -136,10 +136,22 @@ Provider IDs:
 
 ## 7. Quality gates and reporting
 
+**Mandatory pre-commit Code Reviewer gate:** before every `git commit`,
+specialists and Platform run the read-only `code-reviewer` subagent
+(`.opencode/agents/code-reviewer.md`) against the staged/working diff. Only
+commit on verdict `PASS` (zero 🔴 blockers and zero must-fix 🟡 suggestions;
+💭 nits optional). Resolve findings and re-run the reviewer after changes; the
+reviewer never edits files. Include the review summary and verdict in the
+handoff report. This gate is required before every commit and on the final PR
+diff before merge; when Copilot code review is unavailable (for example quota
+exhausted), `code-reviewer` `PASS` plus green CI and all threads resolved is the
+fallback merge gate.
+
 Before reporting done, every specialist runs the checks relevant to touched
 areas; Platform runs the full integration gate before push/merge:
 
 ```text
+code-reviewer subagent  # required before every commit (PASS verdict)
 npm run format:check
 npm run lint
 npm run typecheck
@@ -151,4 +163,5 @@ npm run test:e2e   # when UI or route wiring changes
 Mocked HTTP/XML tests are required for external adapters; no live credentials
 are assumed available. Report format for children: completed work,
 architectural decisions, interfaces created/modified, dependencies, tests run
-and results, blockers, and required CTO decisions.
+and results, pre-commit code review summary/verdict, blockers, and required CTO
+decisions.
