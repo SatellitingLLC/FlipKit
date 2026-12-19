@@ -1,10 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Camera, PackageOpen, Plus, Search, SearchX, Sparkles } from "lucide-react";
+import { Camera, PackageOpen, Plus, Search, SearchX } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
-import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -25,12 +23,10 @@ import { cn } from "@/lib/utils";
 type SortKey = "newest" | "price-desc" | "price-asc" | "profit-desc";
 
 export default function InventoryPage() {
-  const { loadSamples, config } = useFlipKit();
   const { items, loading, error, refresh } = useInventoryItems();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<InventoryStatusFilter>("all");
   const [sort, setSort] = useState<SortKey>("newest");
-  const [seeding, setSeeding] = useState(false);
 
   const counts = useMemo(() => {
     const map = new Map<InventoryStatus, number>();
@@ -59,25 +55,6 @@ export default function InventoryPage() {
       label: inventoryStatusMeta[status].label,
     })),
   ];
-
-  async function handleLoadSamples() {
-    if (!loadSamples) return;
-    setSeeding(true);
-    try {
-      const result = await loadSamples();
-      await refresh();
-      if (result.created > 0)
-        toast.success(`${pluralize(result.created, "sample item")} loaded`);
-      else toast.info("Sample inventory is already loaded");
-      if (result.warnings.length > 0) toast.warning(result.warnings[0]);
-    } catch (err) {
-      toast.error("Could not load sample inventory", {
-        description: err instanceof Error ? err.message : "Please try again.",
-      });
-    } finally {
-      setSeeding(false);
-    }
-  }
 
   return (
     <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-10">
@@ -215,23 +192,7 @@ export default function InventoryPage() {
                   Capture an item
                 </Link>
               </Button>
-              {loadSamples ? (
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  loading={seeding}
-                  onClick={handleLoadSamples}
-                >
-                  <Sparkles className="size-4" />
-                  Load sample inventory
-                </Button>
-              ) : null}
             </div>
-            {config.mode === "local" ? (
-              <p className="mt-5 text-[11px] text-muted-soft">
-                Local mode · Stored in this browser with IndexedDB
-              </p>
-            ) : null}
           </div>
         </div>
       ) : filtered.length === 0 ? (

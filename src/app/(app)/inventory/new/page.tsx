@@ -150,7 +150,16 @@ export default function CapturePage() {
     };
   }, []);
 
-  const libraryDemo = config.mode === "local" || ai.demo;
+  const aiDemo = config.providers.ai.demo;
+  const researchDemo = config.providers.research.demo;
+  const badgeLabel =
+    aiDemo && researchDemo
+      ? "Demo AI + demo comps"
+      : aiDemo
+        ? `Demo AI: ${ai.label}`
+        : researchDemo
+          ? `AI: ${ai.label} · Demo comps`
+          : `AI: ${ai.label}`;
 
   async function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
@@ -313,11 +322,11 @@ export default function CapturePage() {
           </p>
         </div>
         <Badge
-          tone={config.mode === "local" ? "lime" : "green"}
+          tone={aiDemo || researchDemo ? "amber" : "green"}
           className="self-start sm:self-auto"
         >
           <Sparkles className="size-3" />
-          {config.mode === "local" ? "Demo AI + demo comps" : `AI: ${ai.label}`}
+          {badgeLabel}
         </Badge>
       </div>
 
@@ -532,7 +541,7 @@ export default function CapturePage() {
                 </h2>
               </div>
               <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-                {libraryDemo
+                {aiDemo
                   ? "Demo analysis uses this note to match a sample catalog profile. It does not inspect photo pixels."
                   : "A short note helps the AI identify the right model, edition, or variation."}
               </p>
@@ -641,19 +650,9 @@ export default function CapturePage() {
             <div className="flex gap-2.5 rounded-3xl border border-line/80 bg-paper/70 p-4 text-xs leading-relaxed text-muted">
               <Info className="mt-0.5 size-4 shrink-0 text-forest" />
               <p>
-                {config.mode === "local" ? (
-                  <>
-                    <strong className="font-bold text-ink">Local mode:</strong> photos and
-                    items stay in this browser. Analysis, comps, and publishing are
-                    clearly labeled demos.
-                  </>
-                ) : (
-                  <>
-                    <strong className="font-bold text-ink">Connected mode:</strong> photos
-                    upload to your private Supabase Storage bucket and sensitive provider
-                    keys stay on the server.
-                  </>
-                )}
+                <strong className="font-bold text-ink">Private storage:</strong> photos
+                upload to your private Supabase Storage bucket and sensitive provider keys
+                stay on the server.
               </p>
             </div>
           </aside>

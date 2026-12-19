@@ -212,7 +212,7 @@ export function EbayListingDialog({
       onChanged();
       toast.success(isDemo ? "Demo listing updated" : "eBay listing updated", {
         description: isDemo
-          ? "Simulated locally — nothing was sent to eBay."
+          ? "Simulated in demo mode — nothing was sent to eBay."
           : `Applied ${Object.keys(patch).length} change${Object.keys(patch).length === 1 ? "" : "s"} to your live eBay listing.`,
       });
     } catch (error) {
@@ -342,8 +342,8 @@ export function EbayListingDialog({
               {isDemo ? (
                 <DemoNotice compact title="Demo listing — not connected to eBay">
                   {detail.listingUrl
-                    ? "This sample listing is shown from FlipKit's local demo marketplace."
-                    : "Screenshots and listing IDs are synthetic. AI refresh, edits, and ending this listing are simulated locally and persist in this browser."}
+                    ? "This sample listing is shown from FlipKit's demo marketplace."
+                    : "Screenshots and listing IDs are synthetic. AI refresh, edits, and ending this listing are simulated in demo mode and persist in this browser."}
                 </DemoNotice>
               ) : null}
 
@@ -946,7 +946,7 @@ export function EbayListingDialog({
                     </p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
                       {isDemo
-                        ? "Removes this simulated listing from your local demo seller account."
+                        ? "Removes this simulated listing from your demo seller account."
                         : "Ends the active listing on eBay before its scheduled end time. Buyers can no longer purchase it."}
                     </p>
                   </div>
@@ -970,7 +970,7 @@ export function EbayListingDialog({
                     </AlertDialogTitle>
                     <AlertDialogDescription>
                       {isDemo
-                        ? `This removes “${detail.title}” from the demo seller account. It is only a local simulation and can be restored by clearing site data.`
+                        ? `This removes “${detail.title}” from the demo seller account. It is only a demo simulation and can be restored by clearing site data.`
                         : `This ends eBay listing ${detail.id} (“${detail.title}”) immediately. It cannot be undone — you would need to relist or create a new listing.`}
                     </AlertDialogDescription>
                     <AlertDialogFooter>

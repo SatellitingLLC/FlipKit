@@ -1,23 +1,18 @@
 "use client";
 
 import {
-  AlertTriangle,
   BadgeCheck,
   Bot,
   Check,
   Cloud,
   Database,
-  FlaskConical,
-  HardDrive,
   LogOut,
-  RefreshCw,
   Save,
   Search,
   Settings2,
   ShieldCheck,
   Sparkles,
   Store,
-  Trash2,
   Wand2,
   type LucideIcon,
 } from "lucide-react";
@@ -26,16 +21,6 @@ import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useRuntime } from "@/components/providers/runtime-provider";
 import { useFlipKit } from "@/components/providers/workspace-provider";
-import {
-  AlertDialog,
-  AlertDialogActionButton,
-  AlertDialogCancelButton,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,7 +35,7 @@ import { Switch } from "@/components/ui/switch";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSettings } from "@/features/settings/hooks";
-import { formatRelativeDate, pluralize } from "@/lib/format";
+import { formatRelativeDate } from "@/lib/format";
 import type { ProviderStatus } from "@/lib/config/types";
 
 type ProfileForm = {
@@ -83,13 +68,7 @@ function providerBadge(provider: ProviderStatus): { label: string; tone: BadgeTo
 export default function SettingsPage() {
   const router = useRouter();
   const runtime = useRuntime();
-  const {
-    config,
-    settings: settingsRepo,
-    userId,
-    resetLocalData,
-    loadSamples,
-  } = useFlipKit();
+  const { config, settings: settingsRepo, userId } = useFlipKit();
   const {
     settings,
     loading,
@@ -108,8 +87,6 @@ export default function SettingsPage() {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const [seeding, setSeeding] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   const syncToken = loading ? null : settings.updatedAt;
@@ -183,46 +160,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function handleLoadSamples() {
-    if (!loadSamples) return;
-    setSeeding(true);
-    try {
-      const result = await loadSamples();
-      if (result.created > 0) {
-        toast.success(`${pluralize(result.created, "sample item")} loaded`, {
-          description: "Sample data is clearly labeled as demo throughout the workspace.",
-        });
-      } else {
-        toast.info("Sample inventory is already loaded");
-      }
-      if (result.warnings.length > 0) toast.warning(result.warnings[0]);
-    } catch (error) {
-      toast.error("Could not load sample inventory", {
-        description: error instanceof Error ? error.message : "Please try again.",
-      });
-    } finally {
-      setSeeding(false);
-    }
-  }
-
-  async function handleReset() {
-    if (!resetLocalData) return;
-    setResetting(true);
-    try {
-      await resetLocalData();
-      toast.success("Local workspace reset", {
-        description:
-          "All local inventory, photos, drafts, settings, and demo eBay changes were removed.",
-      });
-      router.replace("/");
-    } catch (error) {
-      setResetting(false);
-      toast.error("Could not reset local data", {
-        description: error instanceof Error ? error.message : "Please try again.",
-      });
-    }
-  }
-
   async function handleSignOut() {
     if (!runtime.supabase) return;
     setSigningOut(true);
@@ -237,10 +174,6 @@ export default function SettingsPage() {
     }
   }
 
-  const isLocal = config.mode === "local";
-  const localLiveAi =
-    isLocal && (!config.providers.ai.demo || !config.providers.listing.demo);
-
   return (
     <div className="mx-auto w-full max-w-[1040px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-10">
       <div>
@@ -251,47 +184,41 @@ export default function SettingsPage() {
           Settings
         </h1>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-          Your seller profile, connected services, and local workspace controls. API keys
-          and tokens are never entered or stored in the browser.
+          Your seller profile, connected services, and integration status. API keys and
+          tokens are never entered or stored in the browser.
         </p>
       </div>
 
-      {/* Mode banner */}
+      {/* Workspace banner */}
       <Card className="mt-6 overflow-hidden border-forest/20">
         <div className="gradient-forest flex flex-col gap-4 p-5 text-paper sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div className="flex items-start gap-3.5">
             <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-lime">
-              {isLocal ? <HardDrive className="size-5" /> : <Cloud className="size-5" />}
+              <Cloud className="size-5" />
             </span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-[22px] leading-none font-semibold">
-                  {isLocal ? "Local demo workspace" : "Connected workspace"}
+                  Connected workspace
                 </h2>
-                <Badge tone={isLocal ? "lime" : "green"}>
-                  {isLocal ? "APP_MODE=local" : "APP_MODE=connected"}
-                </Badge>
+                <Badge tone="green">Supabase Auth</Badge>
               </div>
               <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-paper/65">
-                {isLocal
-                  ? localLiveAi
-                    ? "Inventory, photos, drafts, and settings live in this browser via IndexedDB (Dexie). AI analysis and listing copy use the server-configured OpenCode Console key for local testing; comps, eBay listing management, and publishing stay clearly labeled demo providers. Photo enhancement runs locally with Sharp."
-                    : "Inventory, photos, drafts, and settings live in this browser via IndexedDB (Dexie). AI analysis, comps, and publishing are clearly labeled demo providers; photo enhancement runs locally with Sharp."
-                  : "Inventory and photos are stored in Supabase with row-level security. AI, research, and publishing use server-side providers according to your environment configuration."}
+                Inventory and photos are stored in Supabase with row-level security. AI,
+                research, and publishing use server-side providers according to your
+                environment configuration.
               </p>
             </div>
           </div>
-          {!isLocal ? (
-            <Button
-              variant="dark"
-              size="sm"
-              loading={signingOut}
-              onClick={() => void handleSignOut()}
-              className="self-start sm:self-auto"
-            >
-              <LogOut className="size-3.5" /> Sign out
-            </Button>
-          ) : null}
+          <Button
+            variant="dark"
+            size="sm"
+            loading={signingOut}
+            onClick={() => void handleSignOut()}
+            className="self-start sm:self-auto"
+          >
+            <LogOut className="size-3.5" /> Sign out
+          </Button>
         </div>
       </Card>
 
@@ -464,11 +391,7 @@ export default function SettingsPage() {
           <CardContent className="space-y-3">
             <div className="flex items-start gap-3 rounded-2xl bg-canvas/70 p-3.5">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sage text-forest">
-                {config.storage.kind === "indexeddb" ? (
-                  <HardDrive className="size-4" />
-                ) : (
-                  <Database className="size-4" />
-                )}
+                <Database className="size-4" />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -525,154 +448,35 @@ export default function SettingsPage() {
               );
             })}
 
-            {!isLocal ? (
-              <Notice tone="info" compact>
-                “Configured” means the required environment variables are present. FlipKit
-                does not call paid or external providers until you trigger an action, so
-                live credentials and policies are only verified on your first real
-                request. Test eBay publishing in sandbox first.
-              </Notice>
-            ) : (
-              <Notice tone="info" compact>
-                {localLiveAi
-                  ? "Local testing is calling OpenCode Console for AI through server-side routes. Demo providers remain deterministic stand-ins and are labeled as such. Switch to connected mode with OpenRouter for production."
-                  : "Demo providers are deterministic development stand-ins. Add OPENCODE_API_KEY on the server to test live AI locally, or switch to connected mode with OpenRouter for production — see the README for setup."}
-              </Notice>
-            )}
+            <Notice tone="info" compact>
+              “Configured” means the required environment variables are present. FlipKit
+              does not call paid or external providers until you trigger an action, so
+              live credentials and policies are only verified on your first real request.
+              Test eBay publishing in sandbox first.
+            </Notice>
           </CardContent>
         </Card>
       </div>
 
-      {/* Local data controls */}
-      {isLocal && resetLocalData ? (
-        <Card className="mt-6">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <HardDrive className="size-4 text-forest" /> Local data
-            </CardTitle>
-            <CardDescription>
-              Everything in local mode lives in this browser profile on this device.
-              Clearing site data also removes it.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-3xl border border-line bg-canvas/50 p-4 sm:p-5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-9 items-center justify-center rounded-xl bg-butter text-warning">
-                  <FlaskConical className="size-4" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold">Sample inventory</p>
-                  <p className="text-[11px] text-muted">
-                    Three curated demo items with photos &amp; drafts
-                  </p>
-                </div>
-              </div>
-              <p className="mt-3 text-xs leading-relaxed text-muted">
-                Adds a film camera, wireless headphones, and a ceramic lamp with complete
-                demo analysis, comps, pricing, shipping, and listing data. Existing items
-                are never overwritten.
-              </p>
-              <Button
-                variant="secondary"
-                className="mt-4"
-                loading={seeding}
-                disabled={seeding || resetting}
-                onClick={() => void handleLoadSamples()}
-                data-testid="load-samples-settings"
-              >
-                <Sparkles className="size-4" /> Load sample inventory
-              </Button>
-            </div>
+      <div className="mt-6 flex items-start gap-3 rounded-3xl border border-line bg-paper/70 p-4 text-xs leading-relaxed text-muted">
+        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-forest" />
+        <p>
+          <strong className="font-bold text-ink">Workspace data:</strong> Manage rows and
+          Storage objects from the Supabase dashboard with appropriate care, and make sure
+          your project has backups enabled.{" "}
+          {config.supabase
+            ? "Supabase URL and publishable key are provided by the server at runtime."
+            : ""}
+        </p>
+      </div>
 
-            <div className="rounded-3xl border border-danger/20 bg-danger-soft/40 p-4 sm:p-5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-9 items-center justify-center rounded-xl bg-danger-soft text-danger">
-                  <AlertTriangle className="size-4" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-danger">Reset local workspace</p>
-                  <p className="text-[11px] text-muted">Permanently remove local data</p>
-                </div>
-              </div>
-              <p className="mt-3 text-xs leading-relaxed text-muted">
-                Deletes every local inventory item, photo, analysis, draft, listing, and
-                setting stored in this browser, and restores the demo eBay listings. This
-                cannot be undone.
-              </p>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button
-                    variant="danger"
-                    className="mt-4"
-                    disabled={resetting || seeding}
-                    data-testid="reset-open"
-                  >
-                    <Trash2 className="size-4" /> Reset local data…
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <div className="flex size-12 items-center justify-center rounded-2xl bg-danger-soft text-danger">
-                    <AlertTriangle className="size-5" />
-                  </div>
-                  <AlertDialogTitle className="mt-4">
-                    Reset all local data?
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This permanently deletes{" "}
-                    <strong className="font-semibold text-ink">
-                      all inventory items, photos, analyses, drafts, listings, and profile
-                      settings
-                    </strong>{" "}
-                    stored in this browser. There is no backup or undo. Sample items can
-                    be reloaded, but your own items cannot be recovered.
-                  </AlertDialogDescription>
-                  <AlertDialogFooter>
-                    <AlertDialogCancelButton disabled={resetting}>
-                      Keep my data
-                    </AlertDialogCancelButton>
-                    <AlertDialogActionButton
-                      destructive
-                      disabled={resetting}
-                      onClick={() => void handleReset()}
-                      data-testid="reset-confirm"
-                    >
-                      {resetting ? "Resetting…" : "Yes, delete everything"}
-                    </AlertDialogActionButton>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="mt-6 flex items-start gap-3 rounded-3xl border border-line bg-paper/70 p-4 text-xs leading-relaxed text-muted">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-forest" />
-          <p>
-            <strong className="font-bold text-ink">Connected mode:</strong> workspace
-            reset is disabled here on purpose. Manage rows and Storage objects from the
-            Supabase dashboard with appropriate care, and make sure your project has
-            backups enabled.{" "}
-            {config.supabase
-              ? "Supabase URL and publishable key were provided by the server at runtime."
-              : ""}
-          </p>
-        </div>
-      )}
-
-      {isLocal ? (
-        <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] text-muted">
-          <BadgeCheck className="size-4 text-success" />
-          Demo outputs are labeled on every screen.
-          <span className="text-line-strong">•</span>
-          <Check className="size-3.5 text-success" />{" "}
-          {localLiveAi
-            ? "AI requests use OpenCode Console via server routes; eBay stays demo."
-            : "No external calls are made in local mode except local image processing."}
-          <span className="text-line-strong">•</span>
-          <RefreshCw className="size-3.5" /> Reload-safe IndexedDB persistence.
-        </div>
-      ) : null}
+      <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] text-muted">
+        <BadgeCheck className="size-4 text-success" />
+        Demo outputs are labeled on every screen.
+        <span className="text-line-strong">•</span>
+        <Check className="size-3.5 text-success" /> Secrets stay on the server and never
+        reach the browser.
+      </div>
     </div>
   );
 }

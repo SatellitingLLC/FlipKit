@@ -28,12 +28,7 @@ import { DemoNotice, Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { DemoEbayGateway } from "../demo-gateway";
-import type {
-  EbayInventoryGateway,
-  EbayListingsResult,
-  EbayListingSummary,
-} from "../types";
+import type { EbayListingsResult, EbayListingSummary } from "../types";
 import { EbayListingDialog } from "./ebay-listing-dialog";
 
 type OriginFilter = "all" | "external" | "flipkit";
@@ -42,9 +37,6 @@ type GatewayError = { message: string; code: string | null; status: number };
 
 export function EbayWorkspace() {
   const { ebay, config } = useFlipKit();
-  const [demoPreviewGateway, setDemoPreviewGateway] = useState<DemoEbayGateway | null>(
-    null,
-  );
   const [data, setData] = useState<EbayListingsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<GatewayError | null>(null);
@@ -53,14 +45,11 @@ export function EbayWorkspace() {
   const [sort, setSort] = useState<SortKey>("ending");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const gateway: EbayInventoryGateway = demoPreviewGateway ?? ebay;
-
   const load = useCallback(
-    async (options?: { silent?: boolean; target?: EbayInventoryGateway }) => {
-      const active = options?.target ?? gateway;
+    async (options?: { silent?: boolean }) => {
       if (!options?.silent) setLoading(true);
       try {
-        const result = await active.list();
+        const result = await ebay.list();
         setData(result);
         setError(null);
       } catch (err) {
@@ -74,14 +63,14 @@ export function EbayWorkspace() {
         if (!options?.silent) setLoading(false);
       }
     },
-    [gateway],
+    [ebay],
   );
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const result = await gateway.list();
+        const result = await ebay.list();
         if (cancelled) return;
         setData(result);
         setError(null);
@@ -100,22 +89,12 @@ export function EbayWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [gateway]);
+  }, [ebay]);
 
   const setupRequired =
-    !demoPreviewGateway &&
     ebay.mode === "live" &&
     error !== null &&
     (error.code === "PROVIDER_NOT_CONFIGURED" || error.status === 503);
-
-  function previewDemo() {
-    const demoGateway = new DemoEbayGateway();
-    setDemoPreviewGateway(demoGateway);
-    setData(null);
-    setError(null);
-    setLoading(true);
-    void load({ target: demoGateway });
-  }
 
   async function refresh(silent = false) {
     await load({ silent });
@@ -140,9 +119,9 @@ export function EbayWorkspace() {
     return [...result].sort((a, b) => compareListings(a, b, sort));
   }, [listings, query, originFilter, sort]);
 
-  const isDemo = gateway.mode === "demo";
+  const isDemo = ebay.mode === "demo";
   const demoNoticeText =
-    demoPreviewGateway || config.providers.marketplace.id === "demo"
+    config.providers.marketplace.id === "demo"
       ? "Demo seller account — includes external listings that were not created in FlipKit. AI refresh drafts, edits, and endings are simulated locally; nothing is sent to eBay."
       : data?.note;
 
@@ -191,7 +170,6 @@ export function EbayWorkspace() {
         <SetupRequired
           message={error?.message ?? "eBay listing sync is not configured."}
           envVars={config.providers.marketplace.envVars}
-          onPreviewDemo={previewDemo}
         />
       ) : error && !data ? (
         <div className="mt-6">
@@ -199,16 +177,9 @@ export function EbayWorkspace() {
             tone="danger"
             title="Could not load eBay listings"
             action={
-              <div className="flex gap-2">
-                <Button variant="secondary" size="sm" onClick={() => void refresh()}>
-                  Retry
-                </Button>
-                {ebay.mode === "live" ? (
-                  <Button variant="ghost" size="sm" onClick={previewDemo}>
-                    Preview demo
-                  </Button>
-                ) : null}
-              </div>
+              <Button variant="secondary" size="sm" onClick={() => void refresh()}>
+                Retry
+              </Button>
             }
           >
             {error.message}
@@ -221,37 +192,9 @@ export function EbayWorkspace() {
           ) : (
             <>
               {isDemo && demoNoticeText ? (
-                <DemoNotice
-                  className="mt-5"
-                  title={
-                    demoPreviewGateway
-                      ? "Demo preview — not connected to your eBay account"
-                      : "Demo eBay seller account"
-                  }
-                >
+                <DemoNotice className="mt-5" title="Demo eBay seller account">
                   {demoNoticeText}
                 </DemoNotice>
-              ) : null}
-
-              {demoPreviewGateway ? (
-                <div className="mt-3 flex flex-col items-start justify-between gap-2 rounded-2xl border border-line bg-paper/70 px-4 py-3 text-xs text-muted sm:flex-row sm:items-center">
-                  <span>
-                    You are previewing synthetic demo listings instead of your live eBay
-                    account.
-                  </span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setDemoPreviewGateway(null);
-                      setData(null);
-                      setSelectedId(null);
-                      setLoading(true);
-                    }}
-                  >
-                    Exit demo preview
-                  </Button>
-                </div>
               ) : null}
 
               {error && data && !setupRequired ? (
@@ -385,7 +328,7 @@ export function EbayWorkspace() {
                   </h2>
                   <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
                     {isDemo
-                      ? "Every demo listing has been ended. Refresh or clear local site data to restore the demo account."
+                      ? "Every demo listing has been ended. Refresh or clear browser site data to restore the demo account."
                       : "You don't have any active listings on this eBay account yet. Capture an item in FlipKit to create your first listing."}
                   </p>
                   <Button asChild variant="accent" className="mt-5">
@@ -461,7 +404,7 @@ export function EbayWorkspace() {
                   </p>
                   {isDemo ? (
                     <p className="mt-2 text-[11px] text-muted-soft">
-                      Local demo · changes persist in this browser via localStorage.
+                      Demo account · changes persist in this browser for preview testing.
                     </p>
                   ) : null}
                 </div>
@@ -473,8 +416,8 @@ export function EbayWorkspace() {
 
       {selectedId ? (
         <EbayListingDialog
-          key={`${gateway.mode}-${selectedId}`}
-          gateway={gateway}
+          key={`${ebay.mode}-${selectedId}`}
+          gateway={ebay}
           listingId={selectedId}
           onClose={() => setSelectedId(null)}
           onChanged={() => void refresh(true)}
@@ -595,15 +538,7 @@ function EbayListingCard({
   );
 }
 
-function SetupRequired({
-  message,
-  envVars,
-  onPreviewDemo,
-}: {
-  message: string;
-  envVars: string[];
-  onPreviewDemo: () => void;
-}) {
+function SetupRequired({ message, envVars }: { message: string; envVars: string[] }) {
   return (
     <div className="mt-6">
       <Card className="overflow-hidden">
@@ -616,10 +551,10 @@ function SetupRequired({
           </h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-paper/70">
             Live eBay inventory sync, AI refresh drafts, revisions, ending listings, and
-            publishing are available in connected mode once your eBay API credentials are
-            configured on the server. FlipKit reads all active listings through the eBay
-            Trading API — including listings you created directly on eBay — not only
-            listings created here.
+            publishing are available once your eBay API credentials are configured on the
+            server. FlipKit reads all active listings through the eBay Trading API —
+            including listings you created directly on eBay — not only listings created
+            here.
           </p>
         </div>
         <div className="space-y-4 p-5 sm:p-6">
@@ -641,9 +576,15 @@ function SetupRequired({
               ))}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-muted">
-              Also set{" "}
-              <code className="rounded bg-canvas px-1 py-0.5">APP_MODE=connected</code>{" "}
-              with Supabase Auth, and ensure your eBay refresh token includes Sell
+              Add these variables in your Vercel project (or other deployment) settings,
+              then redeploy. The{" "}
+              <Link
+                href="/settings"
+                className="font-bold text-forest underline underline-offset-4"
+              >
+                Settings page
+              </Link>{" "}
+              shows live integration status. Ensure your eBay refresh token includes Sell
               Inventory and Trading API scopes. Start with{" "}
               <code className="rounded bg-canvas px-1 py-0.5">
                 EBAY_ENVIRONMENT=sandbox
@@ -654,13 +595,6 @@ function SetupRequired({
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button asChild variant="default">
               <Link href="/settings">Open settings &amp; integration status</Link>
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={onPreviewDemo}
-              data-testid="preview-demo-ebay"
-            >
-              <Wand2 className="size-4" /> Preview demo eBay listings
             </Button>
           </div>
         </div>

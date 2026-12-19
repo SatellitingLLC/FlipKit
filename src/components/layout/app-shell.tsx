@@ -40,12 +40,7 @@ function isActivePath(pathname: string, href: NavItem["href"]): boolean {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
   const { config } = useFlipKit();
-  const isLocal = config.mode === "local";
-  const demoProvider =
-    isLocal ||
-    config.providers.ai.demo ||
-    config.providers.research.demo ||
-    config.providers.marketplace.demo;
+  const demoProvider = Object.values(config.providers).some((provider) => provider.demo);
 
   return (
     <div className="min-h-dvh">
@@ -127,28 +122,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="relative mt-auto space-y-3">
           <div className="rounded-3xl border border-white/10 bg-white/[0.06] p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-paper">
-                {isLocal ? "Local workspace" : "Connected workspace"}
-              </span>
-              <span
-                className={cn(
-                  "size-2 rounded-full",
-                  isLocal
-                    ? "bg-lime shadow-[0_0_0_4px_rgba(217,242,122,0.15)]"
-                    : "bg-tangerine",
-                )}
-                aria-hidden="true"
-              />
+              <span className="text-xs font-bold text-paper">Connected workspace</span>
+              <span className="size-2 rounded-full bg-tangerine" aria-hidden="true" />
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-paper/55">
-              {isLocal
-                ? "Inventory and photos stay in this browser on this device."
-                : "Synced through Supabase with private per-user data."}
+              Synced through Supabase with private per-user data.
             </p>
             {demoProvider ? (
               <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold tracking-wide text-lime uppercase">
                 <Sparkles className="size-3" />
-                {isLocal ? "Demo providers" : "Some demo providers"}
+                Some demo providers
               </span>
             ) : null}
           </div>
@@ -180,21 +163,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
           <Link
             href="/settings"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold",
-              isLocal
-                ? "border-line bg-paper text-forest"
-                : "border-forest/15 bg-sage text-forest",
-            )}
+            className="inline-flex items-center gap-1.5 rounded-full border border-forest/15 bg-sage px-3 py-1.5 text-[11px] font-bold text-forest"
           >
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                isLocal ? "bg-tangerine" : "bg-forest",
-              )}
-              aria-hidden="true"
-            />
-            {isLocal ? "Local · Demo" : "Connected"}
+            <span className="size-1.5 rounded-full bg-forest" aria-hidden="true" />
+            Connected
           </Link>
         </div>
       </header>

@@ -910,7 +910,7 @@ export function ListingTab({
               <CardDescription>
                 {isLiveMarketplace
                   ? "Sends this listing to eBay through the Sell Inventory API using your saved draft, category ID, and uploaded photos."
-                  : "This local workspace simulates publishing so you can test the complete flow. Nothing is sent to eBay."}
+                  : "Demo publishing simulates the complete flow for preview testing. Nothing is sent to eBay."}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">

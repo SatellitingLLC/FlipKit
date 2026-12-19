@@ -466,7 +466,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
   }
 
   const status = inventoryStatusMeta[item.status];
-  const analysisDemo = item.aiAnalysis?.demo ?? config.mode === "local";
+  const analysisDemo = item.aiAnalysis?.demo ?? false;
 
   return (
     <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">

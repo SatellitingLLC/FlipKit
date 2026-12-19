@@ -14,8 +14,9 @@ function sameUrlMap(
 }
 
 /**
- * Resolves display URLs for photo records. Connected photos already have signed URLs;
- * local IndexedDB blobs are loaded and exposed through temporary object URLs.
+ * Resolves display URLs for photo records. Photos that already have a signed URL
+ * are used directly; otherwise the blob is loaded through the repository and
+ * exposed through a temporary object URL.
  */
 export function usePhotoUrlMap(
   photos: PhotoRecord[],

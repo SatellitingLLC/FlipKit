@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Camera,
   ChevronRight,
-  CircleDollarSign,
   ClipboardCheck,
   ImagePlus,
   PackageOpen,
@@ -17,9 +16,6 @@ import {
   Wallet,
   Wand2,
 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
-import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -71,11 +67,9 @@ const PIPELINE_STEPS = [
 ];
 
 export default function HomePage() {
-  const { loadSamples, config, resetLocalData } = useFlipKit();
   const { items, loading, error: inventoryError, refresh } = useInventoryItems();
   const { settings, error: settingsError, refresh: refreshSettings } = useSettings();
   const loadError = inventoryError ?? settingsError;
-  const [seeding, setSeeding] = useState(false);
 
   const active = items.filter((item) => !["sold", "archived"].includes(item.status));
   const readyCount = active.filter((item) => item.status === "ready").length;
@@ -109,34 +103,6 @@ export default function HomePage() {
     .slice(0, 3);
   const recent = items.slice(0, 4);
   const featured = active[0] ?? items[0];
-
-  async function handleLoadSamples() {
-    if (!loadSamples) return;
-    setSeeding(true);
-    try {
-      const result = await loadSamples();
-      await refresh();
-      if (result.created > 0) {
-        toast.success(
-          result.created === 1
-            ? "Sample item loaded"
-            : `${result.created} sample items loaded`,
-          { description: "Demo data is clearly labeled throughout the workspace." },
-        );
-      } else {
-        toast.info("Sample inventory is already loaded");
-      }
-      if (result.warnings.length > 0) {
-        toast.warning(result.warnings[0]);
-      }
-    } catch (error) {
-      toast.error("Could not load sample inventory", {
-        description: error instanceof Error ? error.message : "Please try again.",
-      });
-    } finally {
-      setSeeding(false);
-    }
-  }
 
   async function handleRetryLoad() {
     await Promise.all([refresh(), refreshSettings()]);
@@ -215,7 +181,7 @@ export default function HomePage() {
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.08] px-3 py-1.5 text-[11px] font-bold tracking-wide text-lime">
               <Sparkles className="size-3.5" />
-              {config.mode === "local" ? "Local demo workspace" : "Connected workspace"}
+              Connected workspace
             </span>
             <h2 className="mt-4 max-w-xl font-display text-[38px] leading-[0.98] font-semibold tracking-[-0.03em] text-balance sm:text-[50px] lg:text-[56px]">
               From camera roll to{" "}
@@ -232,32 +198,13 @@ export default function HomePage() {
                   Capture an item
                 </Link>
               </Button>
-              {items.length === 0 && loadSamples ? (
-                <Button
-                  variant="dark"
-                  size="lg"
-                  className="w-full sm:w-auto"
-                  loading={seeding}
-                  onClick={handleLoadSamples}
-                >
-                  <Sparkles className="size-4" />
-                  Load sample inventory
-                </Button>
-              ) : (
-                <Button asChild variant="dark" size="lg" className="w-full sm:w-auto">
-                  <Link href="/inventory">
-                    Browse inventory
-                    <ArrowRight className="size-4" />
-                  </Link>
-                </Button>
-              )}
+              <Button asChild variant="dark" size="lg" className="w-full sm:w-auto">
+                <Link href="/inventory">
+                  Browse inventory
+                  <ArrowRight className="size-4" />
+                </Link>
+              </Button>
             </div>
-            {config.mode === "local" ? (
-              <p className="mt-4 text-[11px] leading-relaxed text-paper/45">
-                Local mode: inventory &amp; photos are saved in this browser. AI, comps
-                &amp; marketplace are clearly labeled demo outputs.
-              </p>
-            ) : null}
           </div>
 
           {/* Feature card stack */}
@@ -378,8 +325,8 @@ export default function HomePage() {
               Your first listing takes about a minute
             </h2>
             <p className="max-w-xl text-sm leading-relaxed text-muted">
-              No inventory yet. Capture a real item with your phone, or explore the
-              workspace with three sample items and clearly labeled demo data.
+              No inventory yet. Capture your first item with your phone and FlipKit will
+              prepare the analysis, pricing, shipping, and listing draft for you.
             </p>
           </div>
           <div className="mt-5 grid gap-3 md:grid-cols-3 lg:gap-4">
@@ -405,17 +352,6 @@ export default function HomePage() {
                 Capture your first item
               </Link>
             </Button>
-            {loadSamples ? (
-              <Button
-                variant="secondary"
-                size="lg"
-                loading={seeding}
-                onClick={handleLoadSamples}
-              >
-                <Sparkles className="size-4" />
-                Load sample inventory
-              </Button>
-            ) : null}
           </div>
         </section>
       ) : (
@@ -516,46 +452,8 @@ export default function HomePage() {
               </div>
             </section>
           </div>
-
-          {config.mode === "local" &&
-          items.length > 0 &&
-          !items.some(
-            (item) =>
-              item.userId === "local-owner" &&
-              item.acquisitionSource === "Sample inventory",
-          ) &&
-          loadSamples ? (
-            <div className="mt-8 flex flex-col items-start justify-between gap-3 rounded-3xl border border-dashed border-line-strong bg-paper/60 p-5 sm:flex-row sm:items-center">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-2xl bg-butter text-warning">
-                  <CircleDollarSign className="size-5" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold">Want to explore with demo data?</p>
-                  <p className="text-xs text-muted">
-                    Load three sample items alongside your own inventory.
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={seeding}
-                onClick={handleLoadSamples}
-              >
-                <Sparkles className="size-3.5" /> Load samples
-              </Button>
-            </div>
-          ) : null}
         </>
       )}
-
-      {config.mode === "local" && resetLocalData ? (
-        <p className="mt-10 text-center text-[11px] text-muted-soft lg:mt-14">
-          Local mode · Nothing leaves this browser except local image processing. Demo
-          outputs are always labeled.
-        </p>
-      ) : null}
     </div>
   );
 }

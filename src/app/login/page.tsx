@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  HardDrive,
   Loader2,
   LockKeyhole,
   Mail,
@@ -118,25 +117,21 @@ export default function LoginPage() {
     }
   }
 
-  if (!config) return null;
-
-  if (config.mode === "local") {
+  if (!config) {
     return (
       <AuthFrame>
         <Card className="p-6 sm:p-8">
-          <span className="flex size-12 items-center justify-center rounded-2xl bg-sage text-forest">
-            <HardDrive className="size-5" />
-          </span>
-          <h1 className="mt-4 font-display text-3xl leading-tight font-semibold">
-            Local mode is active
+          <Badge tone="amber">Configuration unavailable</Badge>
+          <h1 className="mt-3 font-display text-3xl leading-tight font-semibold">
+            FlipKit could not load its configuration
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted">
-            FlipKit is running in local workspace mode, so there is no sign-in. Your
-            inventory and photos are saved in this browser on this device.
+            The app could not read its runtime settings. Reload the page or try again in a
+            moment. If this keeps happening, check the deployment configuration.
           </p>
-          <Button asChild variant="accent" className="mt-5 w-full sm:w-auto">
+          <Button asChild variant="secondary" className="mt-5">
             <Link href="/">
-              Open workspace <ArrowRight className="size-4" />
+              <ArrowLeft className="size-4" /> Back to home
             </Link>
           </Button>
         </Card>
@@ -148,14 +143,14 @@ export default function LoginPage() {
     return (
       <AuthFrame>
         <Card className="p-6 sm:p-8">
-          <Badge tone="amber">Connected mode</Badge>
+          <Badge tone="amber">Authentication unavailable</Badge>
           <h1 className="mt-3 font-display text-3xl leading-tight font-semibold">
             Connect Supabase to sign in
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted">
-            <code className="rounded bg-canvas px-1.5 py-0.5">APP_MODE=connected</code> is
-            set, but the server is missing Supabase credentials. Add these variables to{" "}
-            <code>.env.local</code> and restart:
+            FlipKit could not initialize Supabase Auth because the server is missing
+            public Supabase credentials. Add these variables in your deployment settings
+            and redeploy:
           </p>
           <pre className="mt-4 overflow-x-auto rounded-2xl bg-forest p-4 text-xs leading-relaxed text-paper">
             {`SUPABASE_URL=https://your-project.supabase.co
@@ -163,8 +158,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
           </pre>
           <p className="mt-3 text-xs leading-relaxed text-muted">
             Apply the SQL migration in <code>supabase/migrations/</code> and configure
-            your auth redirect URLs. For offline development without accounts, set{" "}
-            <code>APP_MODE=local</code>.
+            your auth redirect URLs for your deployed origin.
           </p>
           <Button asChild variant="secondary" className="mt-5">
             <Link href="/">
