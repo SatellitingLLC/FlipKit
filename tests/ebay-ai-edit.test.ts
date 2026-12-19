@@ -13,6 +13,7 @@ import {
   demoResearchProvider,
 } from "@/features/research/demo-provider";
 import { calculatePricing } from "@/features/research/pricing";
+import type { MarketResearch, MarketResearchProvider } from "@/features/research/types";
 import { generateEbayListingEditDraft } from "@/server/ebay/ai-edit-service";
 import {
   DemoListingRevisionProvider,
@@ -22,6 +23,19 @@ import {
 const NOW = new Date("2026-12-18T12:00:00.000Z");
 const seeds = createDemoEbaySeeds(NOW);
 const lamp = seeds.find((seed) => seed.detail.id === "204800000102")!.detail;
+const usdResearch = buildDemoResearch(
+  { query: lamp.title, category: lamp.categoryPath ?? "", conditionGrade: "good" },
+  NOW,
+);
+
+function fakeResearchProvider(result: MarketResearch): MarketResearchProvider {
+  return {
+    id: "ebay_browse",
+    label: "eBay Browse API",
+    demo: false,
+    research: vi.fn(async () => result),
+  };
+}
 
 const proposal: ListingRevisionProposal = {
   title: "Mid-Century Ceramic Table Lamp with Linen Shade — Working, Tested",
@@ -127,6 +141,169 @@ describe("AI listing refresh service", () => {
     expect(draft.warnings.join(" ")).toContain("eBay research credentials missing");
     expect(draft.changes.some((change) => change.field === "price")).toBe(false);
     expect(draft.source).toBe("opencode");
+  });
+
+  it("skips USD formula pricing and keeps the current price for a non-USD listing", async () => {
+    const gbpListing = { ...lamp, currency: "GBP", priceCents: 18500 };
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: gbpListing,
+      revision,
+      research: demoResearchProvider,
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.current.priceCents).toBe(18500);
+    expect(draft.proposed.priceCents).toBe(18500);
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    const warning = draft.warnings.join(" ");
+    expect(warning).toContain("GBP");
+    expect(warning).toContain("only supports USD");
+    expect(warning).toContain("current price was kept");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
+    const passed = (revision.revise as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as ListingRevisionInput;
+    expect(passed.pricing).toBeNull();
+  });
+
+  it("skips formula pricing when research currency is not USD", async () => {
+    const cadResearch = { ...usdResearch, currency: "CAD" } as unknown as MarketResearch;
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: lamp,
+      revision,
+      research: fakeResearchProvider(cadResearch),
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.proposed.priceCents).toBe(lamp.priceCents);
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    const warning = draft.warnings.join(" ");
+    expect(warning).toContain("CAD");
+    expect(warning).toContain("only supports USD");
+    expect(warning).toContain("current price was kept");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
+    const passed = (revision.revise as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as ListingRevisionInput;
+    expect(passed.pricing).toBeNull();
+  });
+
+  it("skips formula pricing when research includes non-USD comparables", async () => {
+    const mixedResearch = {
+      ...usdResearch,
+      comps: [
+        { ...usdResearch.comps[0]!, currency: "EUR" },
+        ...usdResearch.comps.slice(1),
+      ],
+    } as unknown as MarketResearch;
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: lamp,
+      revision,
+      research: fakeResearchProvider(mixedResearch),
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.proposed.priceCents).toBe(lamp.priceCents);
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    const warning = draft.warnings.join(" ");
+    expect(warning).toContain("non-USD comparables");
+    expect(warning).toContain("EUR");
+    expect(warning).toContain("current price was kept");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
+  });
+
+  it("keeps the current price instead of the 999-cent placeholder when research returns no comps", async () => {
+    const highPricedListing = {
+      ...lamp,
+      priceCents: 129900,
+      format: "fixed_price" as const,
+    };
+    const emptyResearch: MarketResearch = {
+      ...usdResearch,
+      comps: [],
+      stats: {
+        count: 0,
+        lowCents: 0,
+        medianCents: 0,
+        highCents: 0,
+        averageCents: 0,
+        averageDaysToSell: null,
+        sellThroughRate: null,
+      },
+    };
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: highPricedListing,
+      revision,
+      research: fakeResearchProvider(emptyResearch),
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.current.priceCents).toBe(129900);
+    expect(draft.proposed.priceCents).toBe(129900);
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    const warning = draft.warnings.join(" ");
+    expect(warning).toContain("market research was unavailable");
+    expect(warning).toContain("current price was kept");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
+    const passed = (revision.revise as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as ListingRevisionInput;
+    expect(passed.pricing).toBeNull();
+  });
+
+  it("treats research with unusable stats as unavailable and keeps the current price", async () => {
+    const highPricedListing = {
+      ...lamp,
+      priceCents: 129900,
+      format: "fixed_price" as const,
+    };
+    const unusableStatsResearch: MarketResearch = {
+      ...usdResearch,
+      stats: { ...usdResearch.stats, count: 6, medianCents: 0 },
+    };
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: highPricedListing,
+      revision,
+      research: fakeResearchProvider(unusableStatsResearch),
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.proposed.priceCents).toBe(129900);
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    const warning = draft.warnings.join(" ");
+    expect(warning).toContain("market research was unavailable");
+    expect(warning).toContain("comparable statistics were empty or unusable");
+    expect(warning).toContain("current price was kept");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
+  });
+
+  it("treats research without usable USD comparables as unavailable and keeps the current price", async () => {
+    const highPricedListing = {
+      ...lamp,
+      priceCents: 129900,
+      format: "fixed_price" as const,
+    };
+    const zeroPriceCompsResearch: MarketResearch = {
+      ...usdResearch,
+      comps: [{ ...usdResearch.comps[0]!, priceCents: 0 }],
+    };
+    const revision = fakeRevisionProvider();
+    const draft = await generateEbayListingEditDraft({
+      listing: highPricedListing,
+      revision,
+      research: fakeResearchProvider(zeroPriceCompsResearch),
+      now: NOW,
+    });
+    expect(draft.pricing).toBeNull();
+    expect(draft.proposed.priceCents).toBe(129900);
+    expect(draft.changes.some((change) => change.field === "price")).toBe(false);
+    const warning = draft.warnings.join(" ");
+    expect(warning).toContain("market research was unavailable");
+    expect(warning).toContain("no usable USD comparable listings were returned");
+    expect(warning).toContain("current price was kept");
+    expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
   });
 
   it("marks demo-mode revisions clearly and never mislabels them as live AI", async () => {
