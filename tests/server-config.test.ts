@@ -310,7 +310,7 @@ describe("strict configuration and AI routing", () => {
       visionModel: "gpt-6-luna",
       textModel: "gpt-6-luna",
       keyEnvVar: "OPENCODE_API_KEY",
-      role: "local",
+      role: "preview",
       extraHeaders: { "x-opencode-session": "ses_test" },
     });
     expect(JSON.stringify(config)).not.toContain("oc_sk_local_secret_key");

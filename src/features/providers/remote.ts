@@ -1,7 +1,9 @@
 import type { AiAnalysisProvider, AnalysisInput } from "@/features/analysis/types";
 import type { InventoryItem } from "@/features/inventory/types";
+import { toListingGenerationInput } from "@/features/listings/generation";
 import type {
   ListingDraft,
+  ListingGenerationInput,
   ListingGenerationProvider,
   MarketplacePublication,
 } from "@/features/listings/types";
@@ -59,7 +61,15 @@ export class RemoteAiAnalysisProvider implements AiAnalysisProvider {
   }
 
   async analyze(input: AnalysisInput) {
-    const data = await postJson<{ analysis: unknown }>("/api/ai/analyze", input);
+    if (!input.itemId) {
+      throw new Error("Save the item and its photos before running live AI analysis.");
+    }
+    const data = await postJson<{ analysis: unknown }>("/api/ai/analyze", {
+      itemId: input.itemId,
+      photoIds: input.photoIds ?? [],
+      hint: input.hint,
+      photoCount: input.photoCount,
+    });
     return analysisSchema.parse(data.analysis);
   }
 }
@@ -85,8 +95,11 @@ export class RemoteListingProvider implements ListingGenerationProvider {
     this.label = options?.label ?? "AI listing writer";
   }
 
-  async generate(item: InventoryItem): Promise<ListingDraft> {
-    const data = await postJson<{ listing: unknown }>("/api/listings/generate", { item });
+  async generate(item: ListingGenerationInput): Promise<ListingDraft> {
+    // Send only the allowlisted listing context; never internal notes, costs, research, etc.
+    const data = await postJson<{ listing: unknown }>("/api/listings/generate", {
+      item: toListingGenerationInput(item),
+    });
     return listingDraftSchema.parse(data.listing);
   }
 }

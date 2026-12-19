@@ -26,7 +26,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { conditionGradeMeta } from "@/features/condition/types";
 import { calculatePricing } from "@/features/research/pricing";
 import { recommendShipping } from "@/features/shipping/service";
-import { blobToDataUrl } from "@/features/photos/client-image";
 import { groupPhotoSlots } from "@/features/photos/types";
 import { usePhotoUrlMap } from "@/features/photos/use-photo-urls";
 import { errorMessage } from "@/lib/errors";
@@ -164,24 +163,15 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     if (!item) return;
     setBusy("analyzing");
     try {
-      const images = [];
-      for (const slot of slots.slice(0, 4)) {
-        const blob = await photoRepo.getBlob(slot.display);
-        if (!blob) continue;
-        const dataUrl = await blobToDataUrl(blob);
-        const mimeType = (blob.type || "image/jpeg") as
-          "image/jpeg" | "image/png" | "image/webp";
-        if (["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
-          images.push({ mimeType, dataUrl });
-        }
-      }
+      // Live analysis loads the persisted private photos server-side by id.
+      const photoIds = slots.slice(0, 4).map((slot) => slot.display.id);
       const result = await runItemAnalysisPipeline(
         { inventory, ai, research: researchProvider, listing: listingProvider },
         {
           item,
           hint: hint.trim(),
           photoCount: slots.length,
-          images,
+          photoIds,
           regenerateListing: true,
           preservePrice: true,
         },

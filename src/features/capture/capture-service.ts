@@ -1,6 +1,7 @@
-import type { AiAnalysisProvider, AnalysisImageInput } from "@/features/analysis/types";
+import type { AiAnalysisProvider } from "@/features/analysis/types";
 import type { InventoryItem, InventoryRepository } from "@/features/inventory/types";
 import {
+  MAX_INVENTORY_TITLE_LENGTH,
   runItemAnalysisPipeline,
   type PipelineStage,
 } from "@/features/inventory/pipeline";
@@ -30,13 +31,25 @@ export type CaptureDeps = {
   ai: AiAnalysisProvider;
   research: MarketResearchProvider;
   listing: ListingGenerationProvider;
-  /** Calls the local Sharp enhancement endpoint (or a test double). */
+  /** Calls the same-origin Sharp enhancement endpoint (or a test double). */
   enhancePhoto: (blob: Blob, fileName: string) => Promise<EnhancedPhoto>;
-  /** Converts a blob to a data URL for vision-capable providers. */
+  /**
+   * @deprecated Photos are persisted first and loaded server-side by id; retained only so
+   * existing callers/tests can pass it without type errors. It is never called.
+   */
   toDataUrl?: (blob: Blob) => Promise<string>;
   now?: () => Date;
   onProgress?: (stage: CaptureStage) => void;
 };
+
+export const MAX_INITIAL_TITLE_LENGTH = MAX_INVENTORY_TITLE_LENGTH;
+
+export function initialItemTitle(hint: string): string {
+  const trimmed = hint.trim();
+  if (!trimmed) return "Untitled item";
+  const clamped = trimmed.slice(0, MAX_INITIAL_TITLE_LENGTH).trim();
+  return clamped || "Untitled item";
+}
 
 export type CaptureStage = "saving" | "enhancing" | "analyzing" | PipelineStage;
 
@@ -52,17 +65,6 @@ export type CaptureResult = {
   warnings: string[];
   analysisFailed: boolean;
 };
-
-async function defaultBlobToDataUrl(blob: Blob): Promise<string> {
-  const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return `data:${blob.type || "image/jpeg"};base64,${btoa(binary)}`;
-}
 
 function baseNameForEnhanced(fileName: string): string {
   const stem = fileName.replace(/\.[a-z0-9]+$/i, "");
@@ -91,13 +93,14 @@ export async function captureNewItem(
   progress("saving");
   const itemId = newId();
   const createdAt = clock().toISOString();
-  const initialTitle = (input.hint.trim() || "Untitled item").slice(0, 200);
+  const fullHint = input.hint.trim();
+  const initialTitle = initialItemTitle(fullHint);
   const item = await deps.inventory.create({
     id: itemId,
     userId: input.userId,
     sku: generateSku(itemId),
     title: initialTitle,
-    hint: input.hint.trim(),
+    hint: fullHint,
     status: "analyzing",
     createdAt,
     updatedAt: createdAt,
@@ -185,23 +188,9 @@ export async function captureNewItem(
     }
   }
 
-  const toDataUrl = deps.toDataUrl ?? defaultBlobToDataUrl;
-  const analysisImages: AnalysisImageInput[] = [];
-  for (const original of originalRecords.slice(0, 4)) {
-    const blob = blobById.get(original.id);
-    if (!blob) continue;
-    try {
-      const dataUrl = await toDataUrl(blob);
-      const mimeType = (blob.type || "image/jpeg") as AnalysisImageInput["mimeType"];
-      if (["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
-        analysisImages.push({ mimeType, dataUrl });
-      }
-    } catch {
-      warnings.push(
-        `Photo "${original.fileName}" could not be attached for live analysis.`,
-      );
-    }
-  }
+  // Photos are already persisted privately; live analysis loads them server-side by id
+  // instead of shipping a large base64 image stack through the request body.
+  const analysisPhotoIds = originalRecords.slice(0, 4).map((record) => record.id);
 
   try {
     const result = await runItemAnalysisPipeline(
@@ -215,9 +204,9 @@ export async function captureNewItem(
       },
       {
         item,
-        hint: input.hint.trim(),
+        hint: fullHint,
         photoCount: originalRecords.length,
-        images: analysisImages,
+        photoIds: analysisPhotoIds,
         regenerateListing: true,
         preservePrice: false,
       },

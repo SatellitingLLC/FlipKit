@@ -8,8 +8,14 @@ import { detectDemoProfile } from "@/features/demo/demo-catalog";
 import type { ListingGenerationProvider } from "@/features/listings/types";
 import { calculatePricing } from "@/features/research/pricing";
 import type { MarketResearchProvider } from "@/features/research/types";
-import { recommendShipping } from "@/features/shipping/service";
+import {
+  MISSING_SHIPPING_MEASUREMENTS_MESSAGE,
+  hasShippingMeasurements,
+  recommendShipping,
+} from "@/features/shipping/service";
 import type { InventoryItem, InventoryRepository } from "./types";
+
+export const MAX_INVENTORY_TITLE_LENGTH = 200;
 
 export type PipelineStage =
   "analyzing" | "researching" | "pricing" | "shipping" | "drafting" | "finalizing";
@@ -27,7 +33,10 @@ export type AnalysisPipelineInput = {
   item: InventoryItem;
   hint: string;
   photoCount: number;
-  images: AnalysisImageInput[];
+  /** Resolved image data URLs for server-side/demo calls; remote live analysis loads photos by id. */
+  images?: AnalysisImageInput[];
+  /** Persisted photo ids to analyze, in display order (max 4). */
+  photoIds?: string[];
   /** Regenerate the listing draft (default true on first capture). */
   regenerateListing?: boolean;
   /** Keep existing target/listing price on re-analysis (default false). */
@@ -41,15 +50,23 @@ export type AnalysisPipelineResult = {
 
 const LOCKED_STATUSES = new Set(["demo_listed", "listed", "sold", "archived"]);
 
+function clampInventoryTitle(value: string, fallback: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  const sliced = trimmed.slice(0, MAX_INVENTORY_TITLE_LENGTH).trim();
+  return sliced || fallback;
+}
+
 export function applyAnalysisToItem(
   item: InventoryItem,
   analysis: AiAnalysis,
 ): InventoryItem {
   const profile = detectDemoProfile(analysis.identification.title);
+  // Only the clearly labeled demo analysis path may seed demo shipping measurements.
   const useDemoShippingSeed = analysis.demo;
   return {
     ...item,
-    title: analysis.identification.title || item.title,
+    title: clampInventoryTitle(analysis.identification.title, item.title),
     brand: analysis.identification.brand,
     model: analysis.identification.model,
     category: analysis.identification.category,
@@ -95,6 +112,13 @@ export function attachResearchAndPricing(
 }
 
 export function attachShipping(item: InventoryItem, now: Date): InventoryItem {
+  // Missing live measurements stay an explicit missing state (no shipping estimate),
+  // never synthetic demo-catalog package defaults.
+  if (
+    !hasShippingMeasurements({ weightOz: item.weightOz, dimensions: item.dimensions })
+  ) {
+    return { ...item, shipping: null };
+  }
   const shipping = recommendShipping(
     {
       title: item.title,
@@ -122,7 +146,8 @@ export async function runItemAnalysisPipeline(
   const { inventory, ai, research, listing } = deps;
   const clock = deps.now ?? (() => new Date());
   const warnings: string[] = [];
-  const { item: baseItem, hint, photoCount, images } = input;
+  const { item: baseItem, hint, photoCount, photoIds } = input;
+  const images = input.images ?? [];
   const regenerateListing = input.regenerateListing ?? true;
   const preservePrice = input.preservePrice ?? false;
   const restoreStatus = baseItem.status === "analyzing" ? "draft" : baseItem.status;
@@ -133,7 +158,13 @@ export async function runItemAnalysisPipeline(
 
   let analysis: AiAnalysis;
   try {
-    analysis = await ai.analyze({ hint, photoCount, images });
+    analysis = await ai.analyze({
+      hint,
+      photoCount,
+      images,
+      itemId: baseItem.id,
+      photoIds,
+    });
   } catch (error) {
     await inventory.update(baseItem.userId, baseItem.id, { status: restoreStatus });
     throw error;
@@ -180,7 +211,14 @@ export async function runItemAnalysisPipeline(
   }
 
   deps.onProgress?.("shipping");
+  const missingShippingMeasurements = !hasShippingMeasurements({
+    weightOz: item.weightOz,
+    dimensions: item.dimensions,
+  });
   item = attachShipping(item, clock());
+  if (missingShippingMeasurements) {
+    warnings.push(`Shipping estimate skipped: ${MISSING_SHIPPING_MEASUREMENTS_MESSAGE}`);
+  }
 
   deps.onProgress?.("drafting");
   if (regenerateListing) {

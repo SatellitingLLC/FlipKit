@@ -177,7 +177,7 @@ export type AiGatewayConfig = {
   visionModel: string;
   textModel: string;
   extraHeaders: Record<string, string>;
-  role: "local" | "production";
+  role: "preview" | "production";
 };
 
 const AI_ENV_VARS: Record<AiProviderId, string[]> = {
@@ -258,6 +258,11 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
     const apiKey = env("OPENCODE_API_KEY");
     if (!apiKey) return null;
     const sharedModel = env("OPENCODE_MODEL");
+    const extraHeaders: Record<string, string> = {};
+    // Only send a session header when an operator explicitly configures one; never fall
+    // back to a shared static identifier across users/requests.
+    const sessionId = env("OPENCODE_SESSION_ID");
+    if (sessionId) extraHeaders["x-opencode-session"] = sessionId;
     return {
       provider,
       label: "OpenCode Console",
@@ -268,12 +273,8 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
       ).replace(/\/+$/, ""),
       visionModel: env("OPENCODE_VISION_MODEL") ?? sharedModel ?? "gpt-6-luna",
       textModel: env("OPENCODE_TEXT_MODEL") ?? sharedModel ?? "gpt-6-luna",
-      extraHeaders: {
-        // Console uses this to route a conversation consistently and reuse its prompt cache.
-        // Go workspaces require it; pay-as-you-go workspaces accept it as well.
-        "x-opencode-session": env("OPENCODE_SESSION_ID") ?? "ses_flipkit_gateway",
-      },
-      role: "local",
+      extraHeaders,
+      role: "preview",
     };
   }
 
