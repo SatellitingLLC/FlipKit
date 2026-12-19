@@ -1,0 +1,171 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { SupabasePhotoRepository } from "@/features/photos/supabase-repository";
+import type { PhotoRecord } from "@/features/photos/types";
+
+type CallLog = {
+  uploads: string[];
+  removes: string[][];
+  lists: Array<{ folder: string; search: string | undefined }>;
+  signed: string[];
+};
+
+function makeSupabase(options: {
+  existingObject?: boolean;
+  metadataError?: { message: string } | null;
+}): { client: SupabaseClient; calls: CallLog } {
+  const calls: CallLog = { uploads: [], removes: [], lists: [], signed: [] };
+  const bucket = {
+    async upload(path: string) {
+      calls.uploads.push(path);
+      return { data: { path }, error: null };
+    },
+    async list(folder: string, listOptions?: { search?: string }) {
+      calls.lists.push({ folder, search: listOptions?.search });
+      return {
+        data: options.existingObject ? [{ name: "photo-1.jpg" }] : [],
+        error: null,
+      };
+    },
+    async remove(paths: string[]) {
+      calls.removes.push(paths);
+      return { data: [], error: null };
+    },
+    async createSignedUrl(path: string) {
+      calls.signed.push(path);
+      return {
+        data: { signedUrl: `https://signed.example/${path}?fresh=1` },
+        error: null,
+      };
+    },
+  };
+  const photosTable = {
+    upsert() {
+      return {
+        select() {
+          return {
+            async single() {
+              return {
+                data: null,
+                error: options.metadataError ?? null,
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const client = {
+    storage: { from: () => bucket },
+    from: (table: string) => {
+      if (table === "photos") return photosTable;
+      throw new Error(`Unexpected table ${table}`);
+    },
+  } as unknown as SupabaseClient;
+  return { client, calls };
+}
+
+function photoRecord(overrides: Partial<PhotoRecord> = {}): PhotoRecord {
+  return {
+    id: "photo-1",
+    itemId: "item-1",
+    userId: "user-1",
+    parentId: null,
+    role: "original",
+    fileName: "photo-1.jpg",
+    mimeType: "image/jpeg",
+    width: 100,
+    height: 100,
+    sizeBytes: 10,
+    sortOrder: 0,
+    createdAt: "2026-12-18T12:00:00.000Z",
+    storagePath: "user-1/item-1/photo-1.jpg",
+    url: "https://signed.example/user-1/item-1/photo-1.jpg?expired=1",
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("SupabasePhotoRepository signed URL handling", () => {
+  it("refreshes an expired signed URL before reading the blob", async () => {
+    const { client, calls } = makeSupabase({});
+    const fetched: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetched.push(url);
+        if (url.includes("expired=1")) return new Response("expired", { status: 403 });
+        return new Response("fresh-bytes", { status: 200 });
+      }),
+    );
+
+    const repo = new SupabasePhotoRepository(client);
+    const blob = await repo.getBlob(photoRecord());
+    expect(await blob?.text()).toBe("fresh-bytes");
+    expect(fetched).toEqual([
+      "https://signed.example/user-1/item-1/photo-1.jpg?expired=1",
+      "https://signed.example/user-1/item-1/photo-1.jpg?fresh=1",
+    ]);
+    expect(calls.signed).toEqual(["user-1/item-1/photo-1.jpg"]);
+  });
+
+  it("signs a fresh URL directly when a record has no retained display URL", async () => {
+    const { client, calls } = makeSupabase({});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("signed-only", { status: 200 })),
+    );
+    const repo = new SupabasePhotoRepository(client);
+    const blob = await repo.getBlob(photoRecord({ url: null }));
+    expect(await blob?.text()).toBe("signed-only");
+    expect(calls.signed).toEqual(["user-1/item-1/photo-1.jpg"]);
+  });
+});
+
+describe("SupabasePhotoRepository save cleanup", () => {
+  const saveInput = {
+    id: "photo-1",
+    itemId: "item-1",
+    parentId: null,
+    role: "original" as const,
+    fileName: "photo-1.jpg",
+    mimeType: "image/jpeg",
+    width: 100,
+    height: 100,
+    sizeBytes: 10,
+    sortOrder: 0,
+    storagePath: null,
+  };
+  const blob = new Blob(["bytes"], { type: "image/jpeg" });
+
+  it("removes a newly created object when metadata persistence fails", async () => {
+    const { client, calls } = makeSupabase({
+      existingObject: false,
+      metadataError: { message: "metadata insert failed" },
+    });
+    const repo = new SupabasePhotoRepository(client);
+    await expect(repo.save("user-1", saveInput, blob)).rejects.toThrow(
+      "metadata insert failed",
+    );
+    expect(calls.uploads).toEqual(["user-1/item-1/photo-1.jpg"]);
+    expect(calls.removes).toEqual([["user-1/item-1/photo-1.jpg"]]);
+  });
+
+  it("keeps an existing object when metadata persistence fails on an update", async () => {
+    const { client, calls } = makeSupabase({
+      existingObject: true,
+      metadataError: { message: "metadata update failed" },
+    });
+    const repo = new SupabasePhotoRepository(client);
+    await expect(repo.save("user-1", saveInput, blob)).rejects.toThrow(
+      "metadata update failed",
+    );
+    expect(calls.uploads).toEqual(["user-1/item-1/photo-1.jpg"]);
+    expect(calls.lists).toEqual([{ folder: "user-1/item-1", search: "photo-1.jpg" }]);
+    expect(calls.removes).toEqual([]);
+  });
+});
