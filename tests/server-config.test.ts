@@ -52,6 +52,7 @@ const ENV_KEYS = [
   "EBAY_CLIENT_SECRET",
   "EBAY_REFRESH_TOKEN",
   "EBAY_FULFILLMENT_POLICY_ID",
+  "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
   "EBAY_PAYMENT_POLICY_ID",
   "EBAY_RETURN_POLICY_ID",
   "EBAY_MERCHANT_LOCATION_KEY",
@@ -381,6 +382,30 @@ describe("eBay configuration status", () => {
     expect(getEbayConfig().listingManagementConfigured).toBe(true);
     expect(config.providers.marketplace.configured).toBe(false);
     expect(config.providers.marketplace.note).toContain("EBAY_RETURN_POLICY_ID");
+  });
+
+  it("supports an optional free-shipping fulfillment policy without requiring it", () => {
+    process.env.APP_MODE = "connected";
+    configureSupabase();
+    configureEbay();
+    let config = getPublicConfig();
+    expect(config.providers.marketplace.configured).toBe(true);
+    expect(config.providers.marketplace.envVars).toContain(
+      "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+    );
+    expect(config.providers.marketplace.note).toContain(
+      "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+    );
+    expect(getEbayConfig().freeShippingFulfillmentPolicyId).toBeNull();
+    expect(getEbayConfig().publishConfigured).toBe(true);
+
+    process.env.EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID = "free-shipping-policy-1";
+    config = getPublicConfig();
+    expect(getEbayConfig().freeShippingFulfillmentPolicyId).toBe(
+      "free-shipping-policy-1",
+    );
+    expect(config.providers.marketplace.configured).toBe(true);
+    expect(JSON.stringify(config)).not.toContain("free-shipping-policy-1");
   });
 
   it("supports explicit demo research/marketplace in connected mode and reflects sandbox environment", () => {

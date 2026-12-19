@@ -22,8 +22,16 @@ type OfferListResponse = {
     offerId?: string;
     status?: string;
     listing?: { listingId?: string };
+    listingPolicies?: {
+      fulfillmentPolicyId?: unknown;
+      returnPolicyId?: unknown;
+    };
   }>;
 };
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -112,71 +120,35 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     }
 
     const sku = item.sku;
-    if (item.publication?.mode === "live" && item.publication.status === "published") {
-      // Refuse before any eBay request so an interrupted lookup or a recorded live
-      // publication can never overwrite the live inventory item or create a duplicate.
-      const listingRef = item.publication.externalId
-        ? ` as listing ${item.publication.externalId}`
-        : "";
+    const baseFulfillmentPolicyId = config.fulfillmentPolicyId;
+    const paymentPolicyId = config.paymentPolicyId;
+    const returnPolicyId = config.returnPolicyId;
+    const merchantLocationKey = config.merchantLocationKey;
+    if (
+      !baseFulfillmentPolicyId ||
+      !paymentPolicyId ||
+      !returnPolicyId ||
+      !merchantLocationKey
+    ) {
+      throw new ProviderRequestError(
+        "eBay publishing credentials are incomplete on the server.",
+        503,
+      );
+    }
+    const usesFreeShipping = listing.shippingStrategy === "free_shipping";
+    const fulfillmentPolicyId = usesFreeShipping
+      ? config.freeShippingFulfillmentPolicyId
+      : baseFulfillmentPolicyId;
+    if (!fulfillmentPolicyId) {
       throw new AppError(
-        `SKU ${sku} is already published on eBay${listingRef}. Edit or end it in the eBay workspace or Seller Hub instead of republishing.`,
-        { code: "EBAY_ALREADY_PUBLISHED", status: 409 },
+        "This draft uses free shipping, but no free-shipping eBay fulfillment policy is configured on the server. Add EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID with a fulfillment policy that offers free shipping, or change the draft to buyer-pays shipping.",
+        { code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED", status: 409 },
       );
     }
     const marketplaceId = config.marketplaceId;
-    const aspects = buildAspects(request);
 
-    const inventoryItemPayload = {
-      availability: {
-        shipToLocationAvailability: { quantity: Math.max(1, listing.quantity) },
-      },
-      condition: CONDITION_MAP[listing.conditionGrade],
-      conditionDescription: listing.conditionDescription.slice(0, 1000),
-      product: {
-        title: listing.title,
-        description: toEbayDescription(listing.description),
-        aspects,
-        imageUrls,
-      },
-    };
-
-    // 1. Create or replace the inventory item for this SKU.
-    const inventoryRes = await ebayFetch(config, {
-      method: "PUT",
-      path: `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`,
-      tokenKind: "user",
-      body: inventoryItemPayload,
-    });
-    if (inventoryRes.status < 200 || inventoryRes.status >= 300) {
-      throw new ProviderRequestError(
-        `eBay inventory item failed (${inventoryRes.status}): ${ebayErrorMessage(inventoryRes.data, "unexpected response")}`,
-        502,
-      );
-    }
-
-    // 2. Reuse an unpublished offer for this SKU if one exists; create one otherwise.
-    const offerPayload = {
-      sku,
-      marketplaceId,
-      format: "FIXED_PRICE",
-      availableQuantity: Math.max(1, listing.quantity),
-      categoryId: listing.categoryId,
-      listingDescription: toEbayDescription(listing.description),
-      listingPolicies: {
-        fulfillmentPolicyId: config.fulfillmentPolicyId,
-        paymentPolicyId: config.paymentPolicyId,
-        returnPolicyId: config.returnPolicyId,
-      },
-      pricingSummary: {
-        price: {
-          value: (listing.priceCents / 100).toFixed(2),
-          currency: "USD",
-        },
-      },
-      merchantLocationKey: config.merchantLocationKey,
-      includeCatalogProductDetails: false,
-    };
-
+    // 1. Look up existing offers before mutating anything on eBay so recovery,
+    // refusal, and lookup failures never touch the live inventory item or offer.
     const existingRes = await ebayFetch(config, {
       method: "GET",
       path: `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${encodeURIComponent(
@@ -202,6 +174,17 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       publishedOffers.find((candidate) => candidate.listing?.listingId) ??
       publishedOffers[0];
     const offer = publishedOffer ?? offers[0];
+    const recordedLivePublication =
+      item.publication?.mode === "live" && item.publication.status === "published";
+    if (recordedLivePublication) {
+      const listingId =
+        publishedOffer?.listing?.listingId ?? item.publication?.externalId ?? null;
+      const listingRef = listingId ? ` as listing ${listingId}` : "";
+      throw new AppError(
+        `SKU ${sku} is already published on eBay${listingRef}. Edit or end it in the eBay workspace or Seller Hub instead of republishing.`,
+        { code: "EBAY_ALREADY_PUBLISHED", status: 409 },
+      );
+    }
     if (publishedOffer) {
       const listingId = publishedOffer.listing?.listingId;
       if (!listingId) {
@@ -210,6 +193,11 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
           { code: "EBAY_PUBLISHED_OFFER_INCOMPLETE", status: 409 },
         );
       }
+      const existingPolicies = publishedOffer.listingPolicies ?? {};
+      const recoveredFulfillmentPolicyId =
+        nonEmptyString(existingPolicies.fulfillmentPolicyId) ?? fulfillmentPolicyId;
+      const recoveredReturnPolicyId =
+        nonEmptyString(existingPolicies.returnPolicyId) ?? returnPolicyId;
       // A previous publish may have reached eBay and then failed before FlipKit
       // saved the publication. Recover that live listing instead of creating a duplicate.
       const hosts = ebayHosts(config.environment);
@@ -220,10 +208,63 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
         externalId: listingId,
         listingUrl: `${hosts.web}/itm/${listingId}`,
         publishedAt: now.toISOString(),
-        message: `Recovered existing eBay ${config.environment} listing ${listingId} for SKU ${sku} instead of creating a duplicate.`,
+        message: `Recovered existing eBay ${config.environment} listing ${listingId} for SKU ${sku} instead of creating a duplicate. Shipping and returns use the existing listing's eBay business policies (fulfillment policy ${recoveredFulfillmentPolicyId}, return policy ${recoveredReturnPolicyId}).`,
         error: null,
       };
     }
+
+    const aspects = buildAspects(request);
+    const inventoryItemPayload = {
+      availability: {
+        shipToLocationAvailability: { quantity: Math.max(1, listing.quantity) },
+      },
+      condition: CONDITION_MAP[listing.conditionGrade],
+      conditionDescription: listing.conditionDescription.slice(0, 1000),
+      product: {
+        title: listing.title,
+        description: toEbayDescription(listing.description),
+        aspects,
+        imageUrls,
+      },
+    };
+
+    // 2. Create or replace the inventory item for this SKU.
+    const inventoryRes = await ebayFetch(config, {
+      method: "PUT",
+      path: `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`,
+      tokenKind: "user",
+      body: inventoryItemPayload,
+    });
+    if (inventoryRes.status < 200 || inventoryRes.status >= 300) {
+      throw new ProviderRequestError(
+        `eBay inventory item failed (${inventoryRes.status}): ${ebayErrorMessage(inventoryRes.data, "unexpected response")}`,
+        502,
+      );
+    }
+
+    // 3. Reuse an unpublished offer for this SKU if one exists; create one otherwise.
+    const offerPayload = {
+      sku,
+      marketplaceId,
+      format: "FIXED_PRICE",
+      availableQuantity: Math.max(1, listing.quantity),
+      categoryId: listing.categoryId,
+      listingDescription: toEbayDescription(listing.description),
+      listingPolicies: {
+        fulfillmentPolicyId,
+        paymentPolicyId,
+        returnPolicyId,
+      },
+      pricingSummary: {
+        price: {
+          value: (listing.priceCents / 100).toFixed(2),
+          currency: "USD",
+        },
+      },
+      merchantLocationKey,
+      includeCatalogProductDetails: false,
+    };
+
     if (offer?.offerId) {
       const updateRes = await ebayFetch(config, {
         method: "PUT",
@@ -263,7 +304,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       offerId = created.offerId;
     }
 
-    // 3. Publish the offer to create the live listing.
+    // 4. Publish the offer to create the live listing.
     const publishRes = await ebayFetch(config, {
       method: "POST",
       path: `/sell/inventory/v1/offer/${encodeURIComponent(offerId)}/publish`,
@@ -291,7 +332,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       externalId: published.listingId,
       listingUrl: `${hosts.web}/itm/${published.listingId}`,
       publishedAt: now.toISOString(),
-      message: `Published to eBay ${config.environment} as listing ${published.listingId}.`,
+      message: `Published to eBay ${config.environment} as listing ${published.listingId}. Shipping and returns use configured eBay business policies (fulfillment policy ${fulfillmentPolicyId}, return policy ${returnPolicyId}); draft shipping cost and return notes are not sent separately.`,
       error: null,
     };
   }

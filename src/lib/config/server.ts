@@ -235,6 +235,7 @@ export function getEbayConfig() {
   const clientSecret = env("EBAY_CLIENT_SECRET");
   const refreshToken = env("EBAY_REFRESH_TOKEN");
   const fulfillmentPolicyId = env("EBAY_FULFILLMENT_POLICY_ID");
+  const freeShippingFulfillmentPolicyId = env("EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID");
   const paymentPolicyId = env("EBAY_PAYMENT_POLICY_ID");
   const returnPolicyId = env("EBAY_RETURN_POLICY_ID");
   const merchantLocationKey = env("EBAY_MERCHANT_LOCATION_KEY");
@@ -262,6 +263,7 @@ export function getEbayConfig() {
     clientSecret: clientSecret ?? null,
     refreshToken: refreshToken ?? null,
     fulfillmentPolicyId: fulfillmentPolicyId ?? null,
+    freeShippingFulfillmentPolicyId: freeShippingFulfillmentPolicyId ?? null,
     paymentPolicyId: paymentPolicyId ?? null,
     returnPolicyId: returnPolicyId ?? null,
     merchantLocationKey: merchantLocationKey ?? null,
@@ -338,13 +340,14 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     demo: false,
     configured: ebay.publishConfigured,
     note: ebay.publishConfigured
-      ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Not verified until your first live call — test in sandbox with a low-risk listing first.`
+      ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Publishing uses the configured eBay business policies; free-shipping drafts require EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID. Not verified until your first live call — test in sandbox with a low-risk listing first.`
       : `Add the missing eBay Sell settings on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
     envVars: [
       "EBAY_CLIENT_ID",
       "EBAY_CLIENT_SECRET",
       "EBAY_REFRESH_TOKEN",
       "EBAY_FULFILLMENT_POLICY_ID",
+      "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
       "EBAY_PAYMENT_POLICY_ID",
       "EBAY_RETURN_POLICY_ID",
       "EBAY_MERCHANT_LOCATION_KEY",

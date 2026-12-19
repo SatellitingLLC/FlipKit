@@ -72,6 +72,7 @@ function config(
     clientSecret: "test-client-secret",
     refreshToken: "test-refresh-token",
     fulfillmentPolicyId: "ful-1",
+    freeShippingFulfillmentPolicyId: null,
     paymentPolicyId: "pay-1",
     returnPolicyId: "ret-1",
     merchantLocationKey: "loc-1",
@@ -521,13 +522,35 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
             {
               offerId: "offer-1",
               status: "PUBLISHED",
+              listedDate: "2026-12-12T10:05:00.000Z",
+              soldQuantity: 0,
               availableQuantity: 1,
               categoryId: "15230",
+              includeCatalogProductDetails: false,
               listing: { listingId: "123456789002" },
+              bestOfferTerms: {
+                bestOfferEnabled: true,
+                bestOfferAutoAcceptPrice: { value: "180.00", currency: "USD" },
+                minimumBestOfferPrice: { value: "160.00", currency: "USD" },
+              },
+              shippingCostOverrides: [
+                {
+                  priority: 1,
+                  shippingService: "USPSGroundAdvantage",
+                  shippingServiceCost: { value: "0.00", currency: "USD" },
+                  additionalShippingCost: { value: "0.00", currency: "USD" },
+                  surchargeAmount: { value: "0.00", currency: "USD" },
+                },
+              ],
+              listingDuration: "GTC",
+              quantityLimitPerBuyer: 2,
+              storeCategoryNames: ["Film Cameras"],
+              tax: { applyTax: true, taxType: "STATE_SALES_TAX" },
               listingPolicies: {
                 fulfillmentPolicyId: "offer-ful",
                 paymentPolicyId: "offer-pay",
                 returnPolicyId: "offer-ret",
+                eBayPlusIfEligible: false,
               },
               pricingSummary: { price: { value: "185.99", currency: "USD" } },
               merchantLocationKey: "offer-loc",
@@ -659,6 +682,32 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
       pricingSummary: { price: { value: "199.99", currency: "USD" } },
     });
     expect(offerBody.listingDescription).toContain("<p>Fresh paragraph one.</p>");
+    // Existing writable offer fields survive the update instead of being dropped.
+    expect(offerBody.bestOfferTerms).toEqual({
+      bestOfferEnabled: true,
+      bestOfferAutoAcceptPrice: { value: "180.00", currency: "USD" },
+      minimumBestOfferPrice: { value: "160.00", currency: "USD" },
+    });
+    expect(offerBody.shippingCostOverrides).toEqual([
+      {
+        priority: 1,
+        shippingService: "USPSGroundAdvantage",
+        shippingServiceCost: { value: "0.00", currency: "USD" },
+        additionalShippingCost: { value: "0.00", currency: "USD" },
+        surchargeAmount: { value: "0.00", currency: "USD" },
+      },
+    ]);
+    expect(offerBody.listingDuration).toBe("GTC");
+    expect(offerBody.quantityLimitPerBuyer).toBe(2);
+    expect(offerBody.storeCategoryNames).toEqual(["Film Cameras"]);
+    expect(offerBody.tax).toEqual({ applyTax: true, taxType: "STATE_SALES_TAX" });
+    expect(offerBody.listingPolicies.eBayPlusIfEligible).toBe(false);
+    // Response-only Offer fields are stripped before PUT.
+    expect(offerBody).not.toHaveProperty("offerId");
+    expect(offerBody).not.toHaveProperty("status");
+    expect(offerBody).not.toHaveProperty("listing");
+    expect(offerBody).not.toHaveProperty("listedDate");
+    expect(offerBody).not.toHaveProperty("soldQuantity");
   });
 
   it("withdraws the published Inventory API offer when ending a FlipKit-created listing", async () => {
@@ -705,6 +754,50 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
       status: 409,
     });
     expect(calls).toHaveLength(3);
+  });
+
+  it("refuses to revise or end when the published offer belongs to a different listing ID", async () => {
+    const clientId = unique("offer-mismatch");
+    const { calls } = stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      if (isTrading(call) && tradingCallName(call) === "GetItem") {
+        return { status: 200, body: getItemResponse(flipkitItemXml) };
+      }
+      if (call.method === "GET" && call.url.includes("/sell/inventory/v1/offer?")) {
+        return {
+          status: 200,
+          body: {
+            offers: [
+              {
+                offerId: "offer-other-1",
+                status: "PUBLISHED",
+                listing: { listingId: "999999999999" },
+              },
+              {
+                offerId: "offer-other-2",
+                status: "PUBLISHED",
+                listing: { listingId: "888888888888" },
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
+    });
+
+    await expect(
+      reviseEbayListing(config(clientId), "123456789002", { title: "New title" }),
+    ).rejects.toMatchObject({ code: "EBAY_OFFER_NOT_FOUND", status: 409 });
+    await expect(endEbayListing(config(clientId), "123456789002")).rejects.toMatchObject({
+      code: "EBAY_OFFER_NOT_FOUND",
+      status: 409,
+    });
+
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(calls.some((call) => call.url.includes("/withdraw"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("/offer/offer-other"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("/inventory_item/"))).toBe(false);
   });
 
   it("surfaces Inventory API update failures with the eBay message", async () => {

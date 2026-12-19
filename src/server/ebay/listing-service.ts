@@ -24,6 +24,16 @@ type Dict = Record<string, unknown>;
 // FlipKit SKUs carry the full UUID hex (32 chars); older builds used 6 chars.
 const FLIPKIT_SKU_PATTERN = /^FK-[A-Z0-9]{6,80}$/;
 
+// eBay Sell Inventory API Offer fields that are response-only/read-only and must not
+// be sent back in a PUT /offer/{offerId} update payload.
+const OFFER_READ_ONLY_FIELDS = new Set([
+  "offerId",
+  "status",
+  "listing",
+  "listedDate",
+  "soldQuantity",
+]);
+
 function cleanHtmlToText(input: string): string {
   return input
     .replace(/<\s*br\s*\/?\s*>/gi, "\n")
@@ -334,12 +344,11 @@ async function findPublishedInventoryOffer(
   }
   const offers = ((response.data ?? {}) as { offers?: Dict[] }).offers ?? [];
   const published = offers.filter((offer) => offer.status === "PUBLISHED");
-  const match =
-    (listingId
-      ? published.find(
-          (offer) => asText((offer.listing as Dict | undefined)?.listingId) === listingId,
-        )
-      : undefined) ?? published[0];
+  const match = listingId
+    ? published.find(
+        (offer) => asText((offer.listing as Dict | undefined)?.listingId) === listingId,
+      )
+    : published[0];
   if (!match || typeof match.offerId !== "string") return null;
   return { offerId: match.offerId, offer: match };
 }
@@ -427,37 +436,46 @@ async function reviseInventoryApiListing(
 
   const offer = found.offer;
   const existingPolicies = (offer.listingPolicies ?? {}) as Dict;
-  const existingPrice = (offer.pricingSummary as Dict | undefined)?.price as
-    Dict | undefined;
-  const currency = asText(existingPrice?.currency) || current.currency || "USD";
-  const offerPayload = {
-    sku: current.sku,
-    marketplaceId: config.marketplaceId,
-    format: "FIXED_PRICE",
-    availableQuantity: Math.max(
-      1,
-      asNumber(
-        offer.availableQuantity,
-        current.quantityAvailable ?? current.quantity ?? 1,
-      ),
-    ),
-    categoryId: asText(offer.categoryId) || current.categoryId || "",
-    listingDescription: plainTextToEbayHtml(nextDescription),
-    listingPolicies: {
-      fulfillmentPolicyId:
-        asText(existingPolicies.fulfillmentPolicyId) || config.fulfillmentPolicyId,
-      paymentPolicyId: asText(existingPolicies.paymentPolicyId) || config.paymentPolicyId,
-      returnPolicyId: asText(existingPolicies.returnPolicyId) || config.returnPolicyId,
-    },
-    pricingSummary: {
-      price: {
-        value: ((patch.priceCents ?? current.priceCents) / 100).toFixed(2),
-        currency,
-      },
-    },
-    merchantLocationKey: asText(offer.merchantLocationKey) || config.merchantLocationKey,
-    includeCatalogProductDetails: false,
+  const existingPricing = (offer.pricingSummary ?? {}) as Dict;
+  const existingPrice = (existingPricing.price ?? {}) as Dict;
+  const currency = asText(existingPrice.currency) || current.currency || "USD";
+  // Start from the existing published offer so writable fields we don't edit
+  // (bestOfferTerms, shippingCostOverrides, listingDuration, tax, etc.) survive.
+  const offerPayload: Dict = {};
+  for (const [key, value] of Object.entries(offer)) {
+    if (!OFFER_READ_ONLY_FIELDS.has(key) && value !== undefined) {
+      offerPayload[key] = value;
+    }
+  }
+  offerPayload.sku = current.sku;
+  offerPayload.marketplaceId = config.marketplaceId;
+  offerPayload.format = "FIXED_PRICE";
+  offerPayload.availableQuantity = Math.max(
+    1,
+    asNumber(offer.availableQuantity, current.quantityAvailable ?? current.quantity ?? 1),
+  );
+  offerPayload.categoryId = asText(offer.categoryId) || current.categoryId || "";
+  offerPayload.listingDescription = plainTextToEbayHtml(nextDescription);
+  offerPayload.listingPolicies = {
+    ...existingPolicies,
+    fulfillmentPolicyId:
+      asText(existingPolicies.fulfillmentPolicyId) || config.fulfillmentPolicyId,
+    paymentPolicyId: asText(existingPolicies.paymentPolicyId) || config.paymentPolicyId,
+    returnPolicyId: asText(existingPolicies.returnPolicyId) || config.returnPolicyId,
   };
+  offerPayload.pricingSummary = {
+    ...existingPricing,
+    price: {
+      ...existingPrice,
+      value: ((patch.priceCents ?? current.priceCents) / 100).toFixed(2),
+      currency,
+    },
+  };
+  offerPayload.merchantLocationKey =
+    asText(offer.merchantLocationKey) || config.merchantLocationKey;
+  if (offerPayload.includeCatalogProductDetails === undefined) {
+    offerPayload.includeCatalogProductDetails = false;
+  }
   const offerRes = await ebayFetch(config, {
     method: "PUT",
     path: `/sell/inventory/v1/offer/${encodeURIComponent(found.offerId)}`,
