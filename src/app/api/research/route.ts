@@ -1,15 +1,11 @@
 import { researchRequestSchema } from "@/lib/schemas";
-import {
-  jsonError,
-  jsonOk,
-  parseJsonBody,
-  requireConnectedUserIfNeeded,
-} from "@/server/http";
+import { requireServerUser } from "@/lib/supabase/server";
+import { jsonError, jsonOk, parseJsonBody } from "@/server/http";
 import { resolveResearchProvider } from "@/server/providers";
 
 export async function POST(request: Request) {
   try {
-    await requireConnectedUserIfNeeded();
+    await requireServerUser();
     const body = await parseJsonBody(request, researchRequestSchema);
     const provider = resolveResearchProvider();
     const research = await provider.research({

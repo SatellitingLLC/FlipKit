@@ -1,5 +1,3 @@
-export type AppMode = "local" | "connected";
-
 export type ProviderStatus = {
   id: string;
   label: string;
@@ -12,15 +10,14 @@ export type ProviderStatus = {
 export type PublicConfig = {
   appName: "FlipKit";
   version: string;
-  mode: AppMode;
   environment: string;
   storage: {
-    kind: "indexeddb" | "supabase";
+    kind: "supabase";
     label: string;
     configured: boolean;
     note: string;
   };
-  /** Public Supabase connection details (URL + anon/publishable key). Null in local mode. */
+  /** Public Supabase connection details (URL + anon/publishable key). Null when env vars are missing. */
   supabase: {
     url: string;
     anonKey: string;
@@ -31,10 +28,5 @@ export type PublicConfig = {
     listing: ProviderStatus;
     imageEnhancement: ProviderStatus;
     marketplace: ProviderStatus;
-  };
-  features: {
-    authRequired: boolean;
-    localReset: boolean;
-    sampleData: boolean;
   };
 };

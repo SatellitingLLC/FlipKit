@@ -130,7 +130,7 @@ export async function captureNewItem(
     }
   } catch (error) {
     // Roll back the newly created item and any photos already persisted so a
-    // failed upload/IndexedDB write cannot leave a stuck "analyzing" duplicate.
+    // failed upload/persistence write cannot leave a stuck "analyzing" duplicate.
     let cleanupFailed = false;
     try {
       await deps.photos.deleteByItem(input.userId, itemId);

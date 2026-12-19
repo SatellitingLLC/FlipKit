@@ -4,11 +4,12 @@ import {
   MAX_ENHANCE_INPUT_BYTES,
   enhanceImage,
 } from "@/server/images/enhance";
-import { jsonError, requireConnectedUserIfNeeded } from "@/server/http";
+import { requireServerUser } from "@/lib/supabase/server";
+import { jsonError } from "@/server/http";
 
 export async function POST(request: Request) {
   try {
-    await requireConnectedUserIfNeeded();
+    await requireServerUser();
 
     let form: FormData;
     try {

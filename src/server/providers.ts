@@ -9,7 +9,6 @@ import type { MarketResearchProvider } from "@/features/research/types";
 import { demoResearchProvider } from "@/features/research/demo-provider";
 import {
   getAiGatewayConfig,
-  getAppMode,
   getEbayConfig,
   resolveAiProviderId,
   type AiProviderId,
@@ -39,7 +38,7 @@ function aiNotConfiguredMessage(
   const flag = kind === "analysis" ? "AI_PROVIDER" : "LISTING_PROVIDER";
   const route =
     provider === "opencode"
-      ? "OpenCode Console (local-development route)"
+      ? "OpenCode Console (non-production route)"
       : "OpenRouter (production route)";
   return `${route} is not configured for ${kind === "analysis" ? "AI photo analysis" : "listing generation"}. Add ${envKey} on the server or set ${flag}=demo explicitly.`;
 }
@@ -69,7 +68,7 @@ export function resolveListingProvider(): ListingGenerationProvider {
 }
 
 export function resolveResearchProvider(): MarketResearchProvider {
-  if (getAppMode() === "local" || envChoice("RESEARCH_PROVIDER") === "demo") {
+  if (envChoice("RESEARCH_PROVIDER") === "demo") {
     return demoResearchProvider;
   }
   const config = getEbayConfig();
@@ -82,7 +81,7 @@ export function resolveResearchProvider(): MarketResearchProvider {
 }
 
 export function resolveMarketplaceAdapter(): MarketplaceAdapter {
-  if (getAppMode() === "local" || envChoice("MARKETPLACE_PROVIDER") === "demo") {
+  if (envChoice("MARKETPLACE_PROVIDER") === "demo") {
     return demoMarketplaceAdapter;
   }
   const config = getEbayConfig();
@@ -107,13 +106,8 @@ export function resolveListingRevisionProvider(): ListingRevisionProvider {
   return new GatewayListingRevisionProvider(config);
 }
 
-/** Live eBay listing-management configuration; gated to connected mode with a server-verified user. */
+/** Live eBay listing-management configuration; routes require a server-verified seller. */
 export function resolveEbayListingConfig(): EbayServerConfig {
-  if (getAppMode() !== "connected") {
-    throw new ProviderNotConfiguredError(
-      "Live eBay listing sync is available in connected mode. The local workspace uses clearly labeled demo eBay listings.",
-    );
-  }
   if (envChoice("MARKETPLACE_PROVIDER") === "demo") {
     throw new ProviderNotConfiguredError(
       "Marketplace provider is set to demo (MARKETPLACE_PROVIDER=demo). Remove that override and configure eBay to use live listing management.",

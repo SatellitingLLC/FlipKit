@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  buildSampleItem,
-  SAMPLE_ITEM_IDS,
-  type SampleSeed,
-} from "@/features/demo/sample-inventory";
+import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
 import { ProviderRequestError } from "@/lib/errors";
 import { analysisSchema, listingDraftSchema } from "@/lib/schemas";
 import type { AiGatewayConfig } from "@/lib/config/server";

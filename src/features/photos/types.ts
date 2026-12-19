@@ -27,9 +27,9 @@ export type SavePhotoRecord = Omit<PhotoRecord, "id" | "createdAt" | "url" | "us
 };
 
 export interface PhotoRepository {
-  readonly kind: "indexeddb" | "supabase";
+  readonly kind: "supabase";
   listByItem(userId: string, itemId: string): Promise<PhotoRecord[]>;
-  /** Returns the locally stored blob. Connected adapter downloads from Storage if needed. */
+  /** Downloads and returns the stored blob from Supabase Storage if needed. */
   getBlob(photo: PhotoRecord): Promise<Blob | null>;
   save(userId: string, photo: SavePhotoRecord, blob: Blob): Promise<PhotoRecord>;
   delete(userId: string, photoId: string): Promise<void>;

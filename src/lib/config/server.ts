@@ -1,17 +1,9 @@
 import "server-only";
-import type { AppMode, ProviderStatus, PublicConfig } from "./types";
+import type { ProviderStatus, PublicConfig } from "./types";
 
 function env(name: string): string | undefined {
   const value = process.env[name];
   return value && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-export function getAppMode(): AppMode {
-  return env("APP_MODE") === "connected" ? "connected" : "local";
-}
-
-export function isLocalMode(): boolean {
-  return getAppMode() === "local";
 }
 
 export function getSupabaseConfig(): { url: string; anonKey: string } | null {
@@ -25,7 +17,7 @@ export function getSupabaseConfig(): { url: string; anonKey: string } | null {
 }
 
 // ---------------------------------------------------------------------------
-// AI routing: OpenCode Console for local testing, OpenRouter for production
+// AI routing: OpenCode Console for non-production, OpenRouter for production
 // ---------------------------------------------------------------------------
 
 export type AiProviderId = "opencode" | "openrouter";
@@ -65,9 +57,9 @@ const AI_ENV_VARS: Record<AiProviderId, string[]> = {
 };
 
 /**
- * `auto` (the default) routes local/development testing to OpenCode Console and
+ * `auto` (the default) routes non-production builds to OpenCode Console and
  * production builds to OpenRouter. The legacy value `openai` is treated as `auto`
- * so older .env files stop calling OpenAI directly and follow this routing instead.
+ * so older env files stop calling OpenAI directly and follow this routing instead.
  */
 export function parseAiProviderChoice(raw: string | undefined): AiProviderChoice {
   const value = raw?.trim().toLowerCase();
@@ -136,36 +128,28 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
 }
 
 export type ResolvedAiProvider = {
-  /** Provider that will actually serve requests. `demo` is only used for explicit demo or local auto fallback. */
+  /** Provider that will actually serve requests. `demo` is only used when explicitly selected. */
   provider: "demo" | AiProviderId;
-  /** Intended live provider when `provider` is `demo` because a local auto route had no key. */
+  /** Live provider chosen by auto/explicit routing. Null when demo is selected explicitly. */
   intended: AiProviderId | null;
-  fallbackToDemo: boolean;
   explicit: boolean;
 };
 
 export function resolveAiProviderId(
   kind: "analysis" | "listing",
-  options?: { nodeEnv?: string; appMode?: AppMode },
+  options?: { nodeEnv?: string },
 ): ResolvedAiProvider {
   const choice = getAiProviderSelection(kind);
-  const appMode = options?.appMode ?? getAppMode();
   if (choice === "demo") {
-    return { provider: "demo", intended: null, fallbackToDemo: false, explicit: true };
+    return { provider: "demo", intended: null, explicit: true };
   }
   if (choice === "opencode" || choice === "openrouter") {
-    return { provider: choice, intended: choice, fallbackToDemo: false, explicit: true };
+    return { provider: choice, intended: choice, explicit: true };
   }
   const intended = defaultAiProviderForEnvironment(
     options?.nodeEnv ?? process.env.NODE_ENV,
   );
-  if (getAiGatewayConfig(intended)) {
-    return { provider: intended, intended, fallbackToDemo: false, explicit: false };
-  }
-  if (appMode === "local") {
-    return { provider: "demo", intended, fallbackToDemo: true, explicit: false };
-  }
-  return { provider: intended, intended, fallbackToDemo: false, explicit: false };
+  return { provider: intended, intended, explicit: false };
 }
 
 function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
@@ -174,18 +158,6 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
 
   if (resolved.provider === "demo") {
     const label = kind === "analysis" ? "Demo catalog analysis" : "Demo listing writer";
-    if (resolved.fallbackToDemo && resolved.intended) {
-      const keyVar =
-        resolved.intended === "opencode" ? "OPENCODE_API_KEY" : "OPENROUTER_API_KEY";
-      return {
-        id: "demo",
-        label,
-        demo: true,
-        configured: true,
-        note: `No ${keyVar} found for the ${resolved.intended === "opencode" ? "local OpenCode" : "production OpenRouter"} route, so this local workspace is using the deterministic demo ${noun}. Add the key and restart to test live AI here.`,
-        envVars: AI_ENV_VARS[resolved.intended],
-      };
-    }
     return {
       id: "demo",
       label,
@@ -199,7 +171,8 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
   const provider = resolved.provider;
   const config = getAiGatewayConfig(provider);
   const labelName = provider === "opencode" ? "OpenCode Console" : "OpenRouter";
-  const route = provider === "opencode" ? "Local/development route" : "Production route";
+  const route =
+    provider === "opencode" ? "Development (non-production) route" : "Production route";
   const envKey = provider === "opencode" ? "OPENCODE_API_KEY" : "OPENROUTER_API_KEY";
   const keyMissing = !config;
   return {
@@ -280,18 +253,14 @@ export function getEbayConfig() {
 // ---------------------------------------------------------------------------
 
 function getResearchProviderStatus(): ProviderStatus {
-  const localMode = getAppMode() === "local";
-  const explicitDemo = env("RESEARCH_PROVIDER") === "demo";
-  if (localMode || explicitDemo) {
+  if (env("RESEARCH_PROVIDER") === "demo") {
     return {
       id: "demo",
       label: "Demo comps",
       demo: true,
       configured: true,
-      note: localMode
-        ? "Synthetic sold comps for workflow testing — not live marketplace data."
-        : "Demo comps explicitly enabled in connected mode. Not live marketplace data.",
-      envVars: localMode ? [] : ["RESEARCH_PROVIDER"],
+      note: "Demo comps explicitly enabled. Not live marketplace data.",
+      envVars: ["RESEARCH_PROVIDER"],
     };
   }
   const ebay = getEbayConfig();
@@ -309,18 +278,14 @@ function getResearchProviderStatus(): ProviderStatus {
 }
 
 function getMarketplaceProviderStatus(): ProviderStatus {
-  const localMode = getAppMode() === "local";
-  const explicitDemo = env("MARKETPLACE_PROVIDER") === "demo";
-  if (localMode || explicitDemo) {
+  if (env("MARKETPLACE_PROVIDER") === "demo") {
     return {
       id: "demo",
       label: "Demo marketplace",
       demo: true,
       configured: true,
-      note: localMode
-        ? "Sandbox eBay listings and actions only — nothing is sent to eBay and no fees are charged."
-        : "Demo marketplace explicitly enabled in connected mode. Nothing is sent to eBay.",
-      envVars: localMode ? [] : ["MARKETPLACE_PROVIDER"],
+      note: "Demo marketplace explicitly enabled. Nothing is sent to eBay.",
+      envVars: ["MARKETPLACE_PROVIDER"],
     };
   }
   const ebay = getEbayConfig();
@@ -361,32 +326,22 @@ function getMarketplaceProviderStatus(): ProviderStatus {
 
 /** Builds the browser-safe runtime configuration. Never includes private secrets. */
 export function getPublicConfig(): PublicConfig {
-  const mode = getAppMode();
-  const supabase = mode === "connected" ? getSupabaseConfig() : null;
+  const supabase = getSupabaseConfig();
   const ai = buildAiProviderStatus("analysis");
   const listing = buildAiProviderStatus("listing");
 
   return {
     appName: "FlipKit",
     version: "0.2.0",
-    mode,
     environment: process.env.NODE_ENV ?? "development",
-    storage:
-      mode === "local"
-        ? {
-            kind: "indexeddb",
-            label: "Local IndexedDB (Dexie)",
-            configured: true,
-            note: "Inventory, photos, drafts, and settings stay in this browser on this device.",
-          }
-        : {
-            kind: "supabase",
-            label: "Supabase (Postgres + Storage)",
-            configured: Boolean(supabase),
-            note: supabase
-              ? "Data is stored in your Supabase project and protected with row-level security."
-              : "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable connected mode.",
-          },
+    storage: {
+      kind: "supabase",
+      label: "Supabase (Postgres + Storage)",
+      configured: Boolean(supabase),
+      note: supabase
+        ? "Data is stored in your Supabase project and protected with row-level security."
+        : "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable Supabase storage and authentication.",
+    },
     supabase,
     providers: {
       ai,
@@ -395,17 +350,12 @@ export function getPublicConfig(): PublicConfig {
       marketplace: getMarketplaceProviderStatus(),
       imageEnhancement: {
         id: "sharp",
-        label: "Studio enhance (local Sharp)",
+        label: "Studio enhance (Sharp)",
         demo: false,
         configured: true,
-        note: "Real local image processing: auto-rotate, exposure lift, color polish, gentle sharpen. Originals are kept.",
+        note: "Real server-side image processing: auto-rotate, exposure lift, color polish, gentle sharpen. Originals are kept.",
         envVars: [],
       },
-    },
-    features: {
-      authRequired: mode === "connected",
-      localReset: mode === "local",
-      sampleData: mode === "local",
     },
   };
 }

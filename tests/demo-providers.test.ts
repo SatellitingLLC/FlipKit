@@ -8,11 +8,7 @@ import {
   demoResearchProvider,
 } from "@/features/research/demo-provider";
 import { detectDemoProfile } from "@/features/demo/demo-catalog";
-import {
-  SAMPLE_ITEM_IDS,
-  buildSampleItem,
-  type SampleSeed,
-} from "@/features/demo/sample-inventory";
+import { SAMPLE_ITEM_IDS, buildSampleItem, type SampleSeed } from "./helpers/sample-item";
 import {
   buildDemoListing,
   checkListingReadiness,

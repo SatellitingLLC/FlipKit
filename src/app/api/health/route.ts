@@ -1,5 +1,4 @@
 import { connection } from "next/server";
-import { getAppMode } from "@/lib/config/server";
 import { jsonOk } from "@/server/http";
 
 export async function GET() {
@@ -8,7 +7,6 @@ export async function GET() {
     status: "ok",
     app: "FlipKit",
     version: "0.2.0",
-    mode: getAppMode(),
     timestamp: new Date().toISOString(),
   });
 }

@@ -14,14 +14,16 @@ import {
   resolveAiProvider,
   resolveEbayListingConfig,
   resolveListingRevisionProvider,
+  resolveMarketplaceAdapter,
+  resolveResearchProvider,
 } from "@/server/providers";
 
 const ENV_KEYS = [
-  "APP_MODE",
   "AI_PROVIDER",
   "LISTING_PROVIDER",
   "OPENCODE_API_KEY",
   "OPENROUTER_API_KEY",
+  "RESEARCH_PROVIDER",
   "MARKETPLACE_PROVIDER",
   "EBAY_ENVIRONMENT",
   "EBAY_CLIENT_ID",
@@ -66,9 +68,10 @@ afterAll(() => {
 });
 
 describe("server AI provider resolution", () => {
-  it("resolves OpenCode Console locally when its key is set and demo otherwise", () => {
-    expect(resolveAiProvider().id).toBe("demo");
-    expect(resolveListingRevisionProvider().id).toBe("demo");
+  it("uses OpenCode Console in non-production when its key is set, and refuses to silently fall back without a key", () => {
+    expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveAiProvider()).toThrow("OPENCODE_API_KEY");
+    expect(() => resolveListingRevisionProvider()).toThrow(ProviderNotConfiguredError);
 
     process.env.OPENCODE_API_KEY = "oc_sk_local_provider";
     const analysis = resolveAiProvider();
@@ -79,9 +82,8 @@ describe("server AI provider resolution", () => {
     expect(revision.label).toContain("OpenCode Console");
   });
 
-  it("routes connected production to OpenRouter and refuses to silently fall back to demo", () => {
+  it("routes production to OpenRouter and refuses to silently fall back to demo", () => {
     vi.stubEnv("NODE_ENV", "production");
-    process.env.APP_MODE = "connected";
     process.env.OPENCODE_API_KEY = "oc_sk_dev_only";
 
     expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
@@ -96,7 +98,6 @@ describe("server AI provider resolution", () => {
   });
 
   it("honors explicit demo overrides for analysis, listing, and revision providers", () => {
-    process.env.APP_MODE = "connected";
     process.env.AI_PROVIDER = "demo";
     process.env.LISTING_PROVIDER = "demo";
     expect(resolveAiProvider().id).toBe("demo");
@@ -105,14 +106,32 @@ describe("server AI provider resolution", () => {
   });
 });
 
-describe("live eBay listing-management config resolution", () => {
-  it("is limited to connected mode and accepts listing credentials without publishing policies", () => {
-    expect(() => resolveEbayListingConfig()).toThrow("connected mode");
+describe("eBay research and marketplace provider resolution", () => {
+  it("requires eBay credentials unless the demo provider is explicitly selected", () => {
+    expect(() => resolveResearchProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveResearchProvider()).toThrow("EBAY_CLIENT_ID");
+    expect(() => resolveMarketplaceAdapter()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveMarketplaceAdapter()).toThrow("eBay publishing");
 
-    process.env.APP_MODE = "connected";
+    process.env.RESEARCH_PROVIDER = "demo";
+    process.env.MARKETPLACE_PROVIDER = "demo";
+    expect(resolveResearchProvider().id).toBe("demo");
+    expect(resolveResearchProvider().demo).toBe(true);
+    expect(resolveMarketplaceAdapter().id).toBe("demo");
+  });
+});
+
+describe("live eBay listing-management config resolution", () => {
+  it("accepts listing credentials without publishing policies and reports missing values", () => {
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_CLIENT_ID");
+
     process.env.EBAY_CLIENT_ID = "client-id";
     process.env.EBAY_CLIENT_SECRET = "client-secret";
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_REFRESH_TOKEN");
+
     process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_SELLER_USER_IDS");
+
     process.env.EBAY_SELLER_USER_IDS = "user-a, user-b";
     process.env.EBAY_ENVIRONMENT = "sandbox";
     process.env.EBAY_TRADING_COMPATIBILITY_LEVEL = "1400";
@@ -128,18 +147,7 @@ describe("live eBay listing-management config resolution", () => {
     });
   });
 
-  it("reports exactly which listing credentials are missing", () => {
-    process.env.APP_MODE = "connected";
-    process.env.EBAY_CLIENT_ID = "client-id";
-    process.env.EBAY_CLIENT_SECRET = "client-secret";
-
-    expect(() => resolveEbayListingConfig()).toThrow("EBAY_REFRESH_TOKEN");
-    process.env.EBAY_REFRESH_TOKEN = "refresh-token";
-    expect(() => resolveEbayListingConfig()).toThrow("EBAY_SELLER_USER_IDS");
-  });
-
   it("blocks live listing management when the marketplace provider is explicitly demo", () => {
-    process.env.APP_MODE = "connected";
     process.env.MARKETPLACE_PROVIDER = "demo";
     process.env.EBAY_CLIENT_ID = "client-id";
     process.env.EBAY_CLIENT_SECRET = "client-secret";

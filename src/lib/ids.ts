@@ -1,5 +1,3 @@
-export const LOCAL_USER_ID = "local-owner";
-
 export function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();

@@ -39,7 +39,7 @@ function loadImageElement(file: File): Promise<{
 
 /**
  * Validates, auto-orients, resizes (max 1800px), and re-encodes a photo as JPEG in the browser.
- * Keeps IndexedDB storage compact and strips metadata while preserving orientation.
+ * Keeps stored photos compact and strips metadata while preserving orientation.
  */
 export async function prepareImageFile(file: File): Promise<PreparedImage> {
   const type = (file.type || "").toLowerCase();

@@ -8,11 +8,7 @@ import {
   it,
   vi,
 } from "vitest";
-import {
-  buildSampleItem,
-  SAMPLE_ITEM_IDS,
-  type SampleSeed,
-} from "@/features/demo/sample-inventory";
+import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
 import type { EbayListingDetail } from "@/features/ebay/types";
 import type { InventoryItem } from "@/features/inventory/types";
 import type { MarketplacePublication } from "@/features/listings/types";

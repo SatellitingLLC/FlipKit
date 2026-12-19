@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { resolveSafeNextUrl } from "@/lib/auth/redirect";
-import { getAppMode, getSupabaseConfig } from "@/lib/config/server";
+import { getSupabaseConfig } from "@/lib/config/server";
 
 const PUBLIC_PATHS = ["/login", "/auth", "/api/config", "/api/health"];
 
@@ -12,11 +12,6 @@ function isPublicPath(pathname: string): boolean {
 }
 
 export async function proxy(request: NextRequest) {
-  // Local mode is single-owner and browser-persisted; no authentication is required.
-  if (getAppMode() === "local") {
-    return NextResponse.next();
-  }
-
   const { pathname, search } = request.nextUrl;
   const supabaseConfig = getSupabaseConfig();
 
@@ -27,7 +22,7 @@ export async function proxy(request: NextRequest) {
         {
           error: {
             code: "SUPABASE_NOT_CONFIGURED",
-            message: "Connected mode requires Supabase configuration.",
+            message: "FlipKit requires Supabase configuration.",
           },
         },
         { status: 503 },

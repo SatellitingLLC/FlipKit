@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  buildSampleItem,
-  SAMPLE_ITEM_IDS,
-  type SampleSeed,
-} from "@/features/demo/sample-inventory";
+import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
 import { AppError, ProviderRequestError } from "@/lib/errors";
 import type { EbayServerConfig } from "@/server/ebay/client";
 import { EbayMarketplaceAdapter } from "@/server/ebay/marketplace-adapter";

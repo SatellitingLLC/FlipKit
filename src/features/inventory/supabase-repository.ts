@@ -148,7 +148,7 @@ function throwIfError(
 }
 
 /**
- * Supabase/Postgres adapter implementing the same domain interface as local IndexedDB.
+ * Supabase/Postgres adapter implementing the InventoryRepository domain interface.
  * Relies on row-level security policies keyed to auth.uid() for tenant isolation.
  */
 export class SupabaseInventoryRepository implements InventoryRepository {

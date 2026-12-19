@@ -1,15 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
-import { getAppMode } from "@/lib/config/server";
 import { AppError, ValidationError } from "@/lib/errors";
-import { requireServerUser } from "@/lib/supabase/server";
-
-/** Authenticates connected-mode requests; local mode has no server-side user. */
-export async function requireConnectedUserIfNeeded() {
-  if (getAppMode() !== "connected") return null;
-  return requireServerUser();
-}
 
 export async function parseJsonBody<T>(request: Request, schema: ZodType<T>): Promise<T> {
   let raw: unknown;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiAnalysisProvider } from "@/features/analysis/types";
 import { demoAiAnalysisProvider } from "@/features/analysis/demo-provider";
 import {
@@ -7,28 +7,188 @@ import {
   type CapturePhotoInput,
   type CaptureStage,
 } from "@/features/capture/capture-service";
-import { LocalInventoryRepository } from "@/features/inventory/local-repository";
+import type {
+  InventoryCreateInput,
+  InventoryItem,
+  InventoryRepository,
+  InventoryUpdate,
+} from "@/features/inventory/types";
 import { demoListingGenerationProvider } from "@/features/listings/generation";
-import { LocalPhotoRepository } from "@/features/photos/local-repository";
+import type {
+  PhotoRecord,
+  PhotoRepository,
+  SavePhotoRecord,
+} from "@/features/photos/types";
 import { demoResearchProvider } from "@/features/research/demo-provider";
-import { createLocalDatabase, type FlipKitDexie } from "@/lib/db/dexie";
+import { generateSku, newId } from "@/lib/ids";
 
-const USER = "local-owner";
+const USER = "user-1";
 const NOW = new Date("2026-12-18T12:00:00.000Z");
-const DB_NAME = `flipkit-capture-${Math.random().toString(36).slice(2)}`;
 
-let db: FlipKitDexie;
-let inventory: LocalInventoryRepository;
-let photos: LocalPhotoRepository;
+class InMemoryInventoryRepository implements InventoryRepository {
+  private readonly items = new Map<string, InventoryItem>();
+
+  async list(userId: string): Promise<InventoryItem[]> {
+    return [...this.items.values()]
+      .filter((item) => item.userId === userId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async get(userId: string, id: string): Promise<InventoryItem | null> {
+    const item = this.items.get(id);
+    return item && item.userId === userId ? item : null;
+  }
+
+  async create(input: InventoryCreateInput): Promise<InventoryItem> {
+    const now = new Date().toISOString();
+    const id = input.id ?? newId();
+    if (this.items.has(id)) throw new Error(`An item with id ${id} already exists.`);
+    const item: InventoryItem = {
+      id,
+      userId: input.userId,
+      sku: input.sku ?? generateSku(id),
+      title: input.title?.trim() || input.hint?.trim() || "Untitled item",
+      category: input.category ?? "",
+      brand: input.brand ?? "",
+      model: input.model ?? "",
+      description: input.description ?? "",
+      status: input.status ?? "draft",
+      conditionGrade: input.conditionGrade ?? "good",
+      conditionScore: input.conditionScore ?? 7,
+      conditionSummary: input.conditionSummary ?? "",
+      conditionNotes: input.conditionNotes ?? "",
+      defects: input.defects ?? [],
+      costBasisCents: input.costBasisCents ?? 0,
+      targetPriceCents: input.targetPriceCents ?? null,
+      listingPriceCents: input.listingPriceCents ?? null,
+      currency: "USD",
+      quantity: 1,
+      tags: input.tags ?? [],
+      location: input.location ?? "",
+      acquisitionSource: input.acquisitionSource ?? "",
+      acquisitionDate: input.acquisitionDate ?? null,
+      weightOz: input.weightOz ?? null,
+      dimensions: input.dimensions ?? null,
+      fragile: input.fragile ?? false,
+      aiAnalysis: input.aiAnalysis ?? null,
+      research: input.research ?? null,
+      pricing: input.pricing ?? null,
+      shipping: input.shipping ?? null,
+      listing: input.listing ?? null,
+      publication: input.publication ?? null,
+      createdAt: input.createdAt ?? now,
+      updatedAt: input.updatedAt ?? now,
+    };
+    this.items.set(id, item);
+    return item;
+  }
+
+  async update(
+    userId: string,
+    id: string,
+    patch: InventoryUpdate,
+  ): Promise<InventoryItem> {
+    const existing = await this.get(userId, id);
+    if (!existing) throw new Error("Inventory item not found.");
+    const updated: InventoryItem = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      userId: existing.userId,
+      sku: existing.sku,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    this.items.set(id, updated);
+    return updated;
+  }
+
+  async delete(userId: string, id: string): Promise<void> {
+    const existing = await this.get(userId, id);
+    if (existing) this.items.delete(id);
+  }
+
+  async clear(userId: string): Promise<void> {
+    for (const [id, item] of this.items) {
+      if (item.userId === userId) this.items.delete(id);
+    }
+  }
+}
+
+class InMemoryPhotoRepository implements PhotoRepository {
+  readonly kind = "supabase" as const;
+  private readonly photos = new Map<string, PhotoRecord>();
+  private readonly blobs = new Map<string, Blob>();
+
+  async listByItem(userId: string, itemId: string): Promise<PhotoRecord[]> {
+    return [...this.photos.values()]
+      .filter((photo) => photo.userId === userId && photo.itemId === itemId)
+      .sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt),
+      );
+  }
+
+  async getBlob(photo: PhotoRecord): Promise<Blob | null> {
+    return this.blobs.get(photo.id) ?? null;
+  }
+
+  async save(userId: string, photo: SavePhotoRecord, blob: Blob): Promise<PhotoRecord> {
+    const id = photo.id ?? newId();
+    const record: PhotoRecord = {
+      id,
+      itemId: photo.itemId,
+      userId,
+      parentId: photo.parentId ?? null,
+      role: photo.role,
+      fileName: photo.fileName,
+      mimeType: photo.mimeType,
+      width: photo.width,
+      height: photo.height,
+      sizeBytes: blob.size || photo.sizeBytes,
+      sortOrder: photo.sortOrder,
+      createdAt: photo.createdAt ?? new Date().toISOString(),
+      storagePath: photo.storagePath ?? null,
+    };
+    this.photos.set(id, record);
+    this.blobs.set(id, blob);
+    return record;
+  }
+
+  async delete(userId: string, photoId: string): Promise<void> {
+    const photo = this.photos.get(photoId);
+    if (!photo || photo.userId !== userId) return;
+    if (photo.role === "original") {
+      for (const [id, child] of this.photos) {
+        if (child.parentId === photoId && child.userId === userId) {
+          this.photos.delete(id);
+          this.blobs.delete(id);
+        }
+      }
+    }
+    this.photos.delete(photoId);
+    this.blobs.delete(photoId);
+  }
+
+  async deleteByItem(userId: string, itemId: string): Promise<void> {
+    for (const [id, photo] of this.photos) {
+      if (photo.userId === userId && photo.itemId === itemId) {
+        this.photos.delete(id);
+        this.blobs.delete(id);
+      }
+    }
+  }
+
+  count(): number {
+    return this.photos.size;
+  }
+}
+
+let inventory: InMemoryInventoryRepository;
+let photos: InMemoryPhotoRepository;
 
 beforeEach(() => {
-  db = createLocalDatabase(DB_NAME);
-  inventory = new LocalInventoryRepository(db);
-  photos = new LocalPhotoRepository(db);
-});
-
-afterEach(async () => {
-  await db.delete();
+  inventory = new InMemoryInventoryRepository();
+  photos = new InMemoryPhotoRepository();
 });
 
 const jpegPhoto: CapturePhotoInput = {
@@ -183,7 +343,7 @@ describe("capture flow and analysis pipeline", () => {
     let saveAttempts = 0;
     vi.spyOn(photos, "save").mockImplementation(async (userId, photo, blob) => {
       saveAttempts += 1;
-      if (saveAttempts === 2) throw new Error("IndexedDB quota exceeded");
+      if (saveAttempts === 2) throw new Error("Photo storage upload failed");
       return originalSave(userId, photo, blob);
     });
     const deleteByItem = vi.spyOn(photos, "deleteByItem");
@@ -200,7 +360,7 @@ describe("capture flow and analysis pipeline", () => {
     expect(saveAttempts).toBe(2);
     expect(deleteByItem).toHaveBeenCalledTimes(1);
     expect(await inventory.list(USER)).toEqual([]);
-    expect(await db.photos.count()).toBe(0);
+    expect(photos.count()).toBe(0);
   });
 
   it("rejects capture without photos or with too many photos", async () => {

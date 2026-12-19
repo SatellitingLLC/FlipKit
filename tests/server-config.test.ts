@@ -11,7 +11,6 @@ import {
 import {
   defaultAiProviderForEnvironment,
   getAiGatewayConfig,
-  getAppMode,
   getEbayConfig,
   getPublicConfig,
   parseAiProviderChoice,
@@ -19,7 +18,6 @@ import {
 } from "@/lib/config/server";
 
 const ENV_KEYS = [
-  "APP_MODE",
   "SUPABASE_URL",
   "SUPABASE_ANON_KEY",
   "NEXT_PUBLIC_SUPABASE_URL",
@@ -106,7 +104,7 @@ function configureEbay(extra: Record<string, string> = {}) {
   Object.assign(process.env, extra);
 }
 
-describe("runtime mode and AI routing", () => {
+describe("deployed configuration and AI routing", () => {
   it("parses provider choices and maps legacy openai to environment-based auto", () => {
     expect(parseAiProviderChoice(undefined)).toBe("auto");
     expect(parseAiProviderChoice("auto")).toBe("auto");
@@ -119,50 +117,60 @@ describe("runtime mode and AI routing", () => {
     expect(defaultAiProviderForEnvironment("production")).toBe("openrouter");
   });
 
-  it("defaults to local mode and falls back to clearly labeled demo AI when OpenCode has no key", () => {
+  it("always uses Supabase storage and reports missing credentials without silent demo fallback", () => {
     process.env.OPENAI_API_KEY = "legacy-openai-key-must-be-ignored";
     const config = getPublicConfig();
-    expect(getAppMode()).toBe("local");
-    expect(config.mode).toBe("local");
     expect(config.version).toBe("0.2.0");
-    expect(config.storage).toMatchObject({ kind: "indexeddb", configured: true });
+    expect(config.storage).toMatchObject({ kind: "supabase", configured: false });
+    expect(config.storage.note).toContain("SUPABASE_URL");
     expect(config.supabase).toBeNull();
+    expect(config).not.toHaveProperty("mode");
+    expect(config).not.toHaveProperty("features");
     expect(config.providers.ai).toMatchObject({
-      id: "demo",
-      demo: true,
-      configured: true,
+      id: "opencode",
+      demo: false,
+      configured: false,
     });
     expect(config.providers.ai.note).toContain("OPENCODE_API_KEY");
     expect(config.providers.ai.envVars).toContain("OPENCODE_API_KEY");
     expect(config.providers.listing).toMatchObject({
-      id: "demo",
-      demo: true,
-      configured: true,
+      id: "opencode",
+      demo: false,
+      configured: false,
     });
-    expect(config.providers.research).toMatchObject({ id: "demo", demo: true });
+    expect(config.providers.research).toMatchObject({
+      id: "ebay_browse",
+      demo: false,
+      configured: false,
+    });
     expect(config.providers.marketplace).toMatchObject({
-      id: "demo",
-      demo: true,
-      configured: true,
+      id: "ebay",
+      demo: false,
+      configured: false,
     });
     expect(config.providers.imageEnhancement).toMatchObject({
       id: "sharp",
       demo: false,
       configured: true,
     });
-    expect(config.features).toEqual({
-      authRequired: false,
-      localReset: true,
-      sampleData: true,
+  });
+
+  it("reports configured Supabase storage and public connection details when env vars are set", () => {
+    configureSupabase();
+    const config = getPublicConfig();
+    expect(config.storage).toMatchObject({ kind: "supabase", configured: true });
+    expect(config.storage.note).toContain("row-level security");
+    expect(config.supabase).toEqual({
+      url: "https://demo-project.supabase.co",
+      anonKey: "public-anon-key",
     });
   });
 
-  it("uses OpenCode Console for development/local testing when OPENCODE_API_KEY exists", () => {
+  it("uses OpenCode Console for non-production builds when OPENCODE_API_KEY exists", () => {
     process.env.OPENCODE_API_KEY = "oc_sk_local_secret_key";
     process.env.OPENCODE_MODEL = "gpt-6-luna";
     process.env.OPENCODE_SESSION_ID = "ses_test";
     const config = getPublicConfig();
-    expect(config.mode).toBe("local");
     expect(config.providers.ai).toMatchObject({
       id: "opencode",
       demo: false,
@@ -171,10 +179,14 @@ describe("runtime mode and AI routing", () => {
     expect(config.providers.ai.label).toContain("OpenCode Console");
     expect(config.providers.ai.note).toContain("https://opencode.ai/inference/openai/v1");
     expect(config.providers.ai.note).toContain("gpt-6-luna");
-    expect(config.providers.ai.note).toContain("Local/development route");
+    expect(config.providers.ai.note).toContain("Development (non-production) route");
     expect(config.providers.listing).toMatchObject({ id: "opencode", configured: true });
-    // Local data and eBay stay in demo mode even when live AI is enabled for testing.
-    expect(config.providers.marketplace).toMatchObject({ id: "demo", demo: true });
+    // eBay stays live-provider mode (unconfigured here) unless explicit demo is selected.
+    expect(config.providers.marketplace).toMatchObject({
+      id: "ebay",
+      demo: false,
+      configured: false,
+    });
 
     const gateway = getAiGatewayConfig("opencode");
     expect(gateway).toMatchObject({
@@ -227,13 +239,11 @@ describe("runtime mode and AI routing", () => {
     expect(serialized).not.toContain("oc_sk_local_should_be_ignored_in_auto");
   });
 
-  it("does not silently fall back to demo in connected production mode when the OpenRouter key is missing", () => {
+  it("does not silently fall back to demo in production when the OpenRouter key is missing", () => {
     vi.stubEnv("NODE_ENV", "production");
-    process.env.APP_MODE = "connected";
     configureSupabase();
     process.env.OPENCODE_API_KEY = "oc_sk_local_only";
     const config = getPublicConfig();
-    expect(config.mode).toBe("connected");
     expect(config.providers.ai).toMatchObject({
       id: "openrouter",
       demo: false,
@@ -250,16 +260,10 @@ describe("runtime mode and AI routing", () => {
       url: "https://demo-project.supabase.co",
       anonKey: "public-anon-key",
     });
-    expect(config.features).toEqual({
-      authRequired: true,
-      localReset: false,
-      sampleData: false,
-    });
   });
 
   it("supports explicit provider overrides, legacy openai aliases, and explicit demo mode", () => {
     vi.stubEnv("NODE_ENV", "production");
-    process.env.APP_MODE = "connected";
     configureSupabase();
     process.env.OPENCODE_API_KEY = "oc_sk_dev_route";
     process.env.AI_PROVIDER = "opencode";
@@ -300,8 +304,8 @@ describe("runtime mode and AI routing", () => {
     expect(resolveAiProviderId("analysis")).toMatchObject({
       provider: "demo",
       explicit: true,
-      fallbackToDemo: false,
     });
+    expect(resolveAiProviderId("analysis")).not.toHaveProperty("fallbackToDemo");
   });
 
   it("uses the OpenCode model for both roles when only OPENCODE_MODEL is set", () => {
@@ -317,7 +321,6 @@ describe("runtime mode and AI routing", () => {
 
 describe("eBay configuration status", () => {
   it("reports missing eBay settings without pretending to be ready", () => {
-    process.env.APP_MODE = "connected";
     configureSupabase();
     const config = getPublicConfig();
     expect(config.providers.research).toMatchObject({
@@ -338,7 +341,6 @@ describe("eBay configuration status", () => {
   });
 
   it("requires an explicit authorized seller user before enabling live eBay actions", () => {
-    process.env.APP_MODE = "connected";
     configureSupabase();
     configureEbay({ EBAY_SELLER_USER_IDS: "" });
     const config = getPublicConfig();
@@ -351,7 +353,6 @@ describe("eBay configuration status", () => {
   });
 
   it("exposes configured eBay listing management without leaking any secret values", () => {
-    process.env.APP_MODE = "connected";
     configureSupabase();
     process.env.OPENCODE_API_KEY = "oc_sk_connected_dev";
     process.env.OPENROUTER_API_KEY = "sk-or-v1-connected_prod_secret";
@@ -374,7 +375,6 @@ describe("eBay configuration status", () => {
   });
 
   it("requires complete eBay Sell policies before marking the marketplace configured", () => {
-    process.env.APP_MODE = "connected";
     configureSupabase();
     configureEbay({ EBAY_RETURN_POLICY_ID: "" });
     const config = getPublicConfig();
@@ -385,7 +385,6 @@ describe("eBay configuration status", () => {
   });
 
   it("supports an optional free-shipping fulfillment policy without requiring it", () => {
-    process.env.APP_MODE = "connected";
     configureSupabase();
     configureEbay();
     let config = getPublicConfig();
@@ -408,13 +407,13 @@ describe("eBay configuration status", () => {
     expect(JSON.stringify(config)).not.toContain("free-shipping-policy-1");
   });
 
-  it("supports explicit demo research/marketplace in connected mode and reflects sandbox environment", () => {
-    process.env.APP_MODE = "connected";
+  it("supports explicit demo research/marketplace overrides and reflects sandbox environment", () => {
     configureSupabase();
     configureEbay({ EBAY_ENVIRONMENT: "sandbox" });
     process.env.RESEARCH_PROVIDER = "demo";
     process.env.MARKETPLACE_PROVIDER = "demo";
     const config = getPublicConfig();
+    expect(config.storage).toMatchObject({ kind: "supabase", configured: true });
     expect(config.providers.research).toMatchObject({
       id: "demo",
       demo: true,
