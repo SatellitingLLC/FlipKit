@@ -33,7 +33,9 @@ describe("local repository adapters (Dexie + fake IndexedDB)", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = await inventory.create({ userId: USER, title: "Sony headphones" });
     expect(first.id).not.toBe(second.id);
-    expect(first.sku).toMatch(/^FK-[A-Z0-9]{6}$/);
+    expect(first.sku).toMatch(/^FK-[A-F0-9]{32}$/);
+    expect(second.sku).toMatch(/^FK-[A-F0-9]{32}$/);
+    expect(first.sku).not.toBe(second.sku);
     expect(first.status).toBe("draft");
     expect(first.currency).toBe("USD");
     expect(first.createdAt).toBe(first.updatedAt);

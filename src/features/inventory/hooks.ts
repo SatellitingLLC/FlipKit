@@ -7,6 +7,9 @@ import { errorMessage } from "@/lib/errors";
 import type { PhotoRecord } from "@/features/photos/types";
 import type { InventoryItem } from "./types";
 
+const EMPTY_ITEMS: InventoryItem[] = [];
+const EMPTY_PHOTOS: PhotoRecord[] = [];
+
 export function useInventoryItems() {
   const { inventory, userId, config } = useFlipKit();
   const isLocal = config.mode === "local";
@@ -49,8 +52,10 @@ export function useInventoryItems() {
     };
   }, [inventory, userId, isLocal]);
 
-  const items = isLocal ? (liveItems ?? []) : (remoteItems ?? []);
-  const loading = isLocal ? liveItems === undefined : remoteItems === null;
+  const items = isLocal ? (liveItems ?? EMPTY_ITEMS) : (remoteItems ?? EMPTY_ITEMS);
+  const loading = isLocal
+    ? liveItems === undefined
+    : remoteItems === null && error === null;
   return { items, loading, error, refresh };
 }
 
@@ -99,7 +104,9 @@ export function useInventoryItem(itemId: string) {
   }, [inventory, userId, itemId, isLocal]);
 
   const item = isLocal ? liveItem : remoteItem;
-  const loading = isLocal ? liveItem === undefined : remoteItem === undefined;
+  const loading = isLocal
+    ? liveItem === undefined
+    : remoteItem === undefined && error === null;
   return { item: item ?? null, loading, error, refresh };
 }
 
@@ -145,7 +152,9 @@ export function useItemPhotos(itemId: string) {
     };
   }, [photos, userId, itemId, isLocal]);
 
-  const list = isLocal ? (livePhotos ?? []) : (remotePhotos ?? []);
-  const loading = isLocal ? livePhotos === undefined : remotePhotos === null;
+  const list = isLocal ? (livePhotos ?? EMPTY_PHOTOS) : (remotePhotos ?? EMPTY_PHOTOS);
+  const loading = isLocal
+    ? livePhotos === undefined
+    : remotePhotos === null && error === null;
   return { photos: list, loading, error, refresh };
 }

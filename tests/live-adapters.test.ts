@@ -283,7 +283,7 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     const inventoryCall = calls[1]!;
     expect(inventoryCall.method).toBe("PUT");
     expect(inventoryCall.url).toBe(
-      "https://api.sandbox.ebay.com/sell/inventory/v1/inventory_item/FK-111111",
+      `https://api.sandbox.ebay.com/sell/inventory/v1/inventory_item/${request.item.sku}`,
     );
     expect(inventoryCall.headers.authorization).toBe("Bearer user-token-abc");
     expect(inventoryCall.headers["content-language"]).toBe("en-US");
@@ -300,7 +300,7 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
 
     const offerLookup = calls[2]!;
     expect(offerLookup.method).toBe("GET");
-    expect(offerLookup.url).toContain("sku=FK-111111");
+    expect(offerLookup.url).toContain(`sku=${request.item.sku}`);
     expect(offerLookup.url).toContain("marketplace_id=EBAY_US");
     expect(offerLookup.url).toContain("format=FIXED_PRICE");
 
@@ -309,7 +309,7 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     expect(createOffer.url).toBe("https://api.sandbox.ebay.com/sell/inventory/v1/offer");
     const offerBody = JSON.parse(createOffer.body!);
     expect(offerBody).toMatchObject({
-      sku: "FK-111111",
+      sku: request.item.sku,
       marketplaceId: "EBAY_US",
       format: "FIXED_PRICE",
       availableQuantity: 1,
@@ -362,22 +362,65 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     expect(publication.externalId).toBe("listing-999");
     expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
       "POST /identity/v1/oauth2/token",
-      "PUT /sell/inventory/v1/inventory_item/FK-111111",
+      `PUT /sell/inventory/v1/inventory_item/${cameraPublicationRequest().item.sku}`,
       "GET /sell/inventory/v1/offer",
       "PUT /sell/inventory/v1/offer/offer-old",
       "POST /sell/inventory/v1/offer/offer-old/publish",
     ]);
   });
 
-  it("refuses to republish an already-published SKU", async () => {
-    const clientId = unique("sell-published");
+  it("recovers an existing published offer when a previous attempt was interrupted", async () => {
+    const clientId = unique("sell-reconcile");
     const { calls } = installSellMock(clientId, {
       existingOffers: [
         { offerId: "offer-live", status: "PUBLISHED", listing: { listingId: "555" } },
       ],
     });
     const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    await expect(adapter.publish(cameraPublicationRequest())).rejects.toMatchObject({
+    const publication = await adapter.publish(cameraPublicationRequest());
+    expect(publication).toMatchObject({
+      marketplace: "ebay",
+      mode: "live",
+      status: "published",
+      externalId: "555",
+      listingUrl: "https://sandbox.ebay.com/itm/555",
+      error: null,
+    });
+    expect(publication.message).toContain("Recovered existing eBay sandbox listing 555");
+    expect(calls).toHaveLength(3);
+    expect(calls.some((call) => call.url.includes("/publish"))).toBe(false);
+    expect(
+      calls.some((call) => call.method === "POST" && call.url.endsWith("/offer")),
+    ).toBe(false);
+  });
+
+  it("refuses to republish when the item already records a live publication", async () => {
+    const clientId = unique("sell-published");
+    const { calls } = installSellMock(clientId, {
+      existingOffers: [
+        { offerId: "offer-live", status: "PUBLISHED", listing: { listingId: "555" } },
+      ],
+    });
+    const request = cameraPublicationRequest();
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    await expect(
+      adapter.publish({
+        ...request,
+        item: {
+          ...request.item,
+          publication: {
+            marketplace: "ebay",
+            mode: "live",
+            status: "published",
+            externalId: "555",
+            listingUrl: "https://sandbox.ebay.com/itm/555",
+            publishedAt: NOW.toISOString(),
+            message: "Published",
+            error: null,
+          },
+        },
+      }),
+    ).rejects.toMatchObject({
       code: "EBAY_ALREADY_PUBLISHED",
       status: 409,
     });

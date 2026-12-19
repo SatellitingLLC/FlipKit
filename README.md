@@ -99,7 +99,8 @@ Then add provider credentials for whichever live services you want:
   - Model/base overrides: `OPENCODE_MODEL`/`OPENCODE_VISION_MODEL`/`OPENCODE_TEXT_MODEL`/`OPENCODE_BASE_URL` and `OPENROUTER_MODEL`/`OPENROUTER_VISION_MODEL`/`OPENROUTER_TEXT_MODEL`/`OPENROUTER_BASE_URL`.
   - Force a provider with `AI_PROVIDER`/`LISTING_PROVIDER` set to `opencode`, `openrouter`, or `demo`. The legacy value `openai` is treated as `auto` (it no longer calls OpenAI directly). Explicit `demo` runs clearly labeled deterministic providers inside a connected workspace.
 - **eBay research:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` (application keyset with Buy API access). `RESEARCH_PROVIDER=ebay_browse` is the default; set `RESEARCH_PROVIDER=demo` to fall back explicitly.
-- **eBay listing management + publishing:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN` (user token with Sell Inventory and Trading API scopes), `EBAY_FULFILLMENT_POLICY_ID`, `EBAY_PAYMENT_POLICY_ID`, `EBAY_RETURN_POLICY_ID`, `EBAY_MERCHANT_LOCATION_KEY`, and optionally `EBAY_MARKETPLACE_ID` (default `EBAY_US`), `EBAY_ENVIRONMENT` (`production` or `sandbox`), and `EBAY_TRADING_COMPATIBILITY_LEVEL` (default `1323`). `MARKETPLACE_PROVIDER=ebay` is the default; set `MARKETPLACE_PROVIDER=demo` to simulate the eBay workspace and publishing in connected mode.
+- **eBay listing management + publishing:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN` (user token with Sell Inventory and Trading API scopes), `EBAY_FULFILLMENT_POLICY_ID`, `EBAY_PAYMENT_POLICY_ID`, `EBAY_RETURN_POLICY_ID`, `EBAY_MERCHANT_LOCATION_KEY`, **`EBAY_SELLER_USER_IDS` (comma-separated Supabase user UUIDs allowed to use the connected eBay seller account)**, and optionally `EBAY_MARKETPLACE_ID` (default `EBAY_US`), `EBAY_ENVIRONMENT` (`production` or `sandbox`), and `EBAY_TRADING_COMPATIBILITY_LEVEL` (default `1323`). `MARKETPLACE_PROVIDER=ebay` is the default; set `MARKETPLACE_PROVIDER=demo` to simulate the eBay workspace and publishing in connected mode.
+  - FlipKit uses one deployment-wide eBay seller refresh token, so live eBay publishing, listing sync, AI refresh, revisions, and endings are **restricted to the Supabase user IDs listed in `EBAY_SELLER_USER_IDS`**. If the variable is missing, live eBay actions report unconfigured; an authenticated user not on the list receives HTTP 403. Other signed-in users can still use their own personal inventory (with `MARKETPLACE_PROVIDER=demo` or non-eBay providers).
   - The eBay workspace lists every active listing and handles external listing edits/endings through the Trading API (`GetMyeBaySelling`, `GetItem`, `ReviseFixedPriceItem`/`ReviseItem`, `EndFixedPriceItem`/`EndItem`), so identity/policies are not required for those read/revise/end calls — only OAuth credentials with a refresh token. Publishing, and revisions/endings for FlipKit-created (`FK-`) listings, additionally use the Sell Inventory API with your policies and merchant location.
 - Missing credentials do **not** silently fall back. `/api/config` reports the provider as not configured with the missing environment variable names, and the UI disables the action with an explanation. In local mode, `auto` AI without an OpenCode key falls back to demo with an explicit label; connected mode reports it as unconfigured (HTTP 503).
 
@@ -113,12 +114,13 @@ Visit `/login`, create an account, confirm your email if required, and sign in. 
 
 ### 4. eBay listing management and publishing notes
 
-- The **eBay** workspace lists every active listing on your seller account through `GetMyeBaySelling` — including listings created directly on eBay. Listings with a FlipKit `FK-XXXXXX` SKU are labeled **Created with FlipKit** and managed through the Sell Inventory API; everything else is labeled **Imported from eBay** and managed through the Trading API.
+- The **eBay** workspace lists every active listing on your seller account through `GetMyeBaySelling` — including listings created directly on eBay. Listings with a FlipKit `FK-` SKU (full UUID hex; older builds used six characters) are labeled **Created with FlipKit** and managed through the Sell Inventory API; everything else is labeled **Imported from eBay** and managed through the Trading API.
 - **AI Listing Refresh**: open any listing → review the AI-generated draft (title, structured description, condition description, item specifics, keywords, and FlipKit's formula-based price suggestion for fixed-price listings) → edit any field → apply. Every change is shown before/after with a reason, and nothing changes until you apply. Price suggestions reuse FlipKit's formula against active eBay listings (or demo comps in local mode) and keep the current price if research is unavailable.
 - **Manual edits**: choose _Edit manually instead_ to change title, price (fixed-price only), condition description, and description directly.
 - **Ending a listing** requires confirmation in the UI; FlipKit-created listings withdraw the published Inventory API offer, and imported listings use `EndFixedPriceItem`/`EndItem`. Ending is permanent — relisting or creating a replacement starts again.
 - Live publishing requires a **numeric eBay category ID** in the Listing editor (`Category ID` field). Demo drafts leave it blank on purpose.
-- Publishing uses the item's stable FlipKit SKU. If that SKU already has a published offer, FlipKit stops with a clear message rather than creating a duplicate listing.
+- Publishing is persisted on the server before the response is returned so a closed tab cannot leave the item looking unpublished after eBay succeeded; retrying an interrupted attempt recovers the existing published eBay listing by SKU instead of creating a duplicate.
+- Publishing uses the item's stable FlipKit SKU (the full item UUID hex, e.g. `FK-…`). If that SKU already has a published offer recorded as live, FlipKit stops with a clear message rather than creating a duplicate listing.
 - Business policies, merchant location, and the refresh token must already exist in your eBay account. Price edits are only supported for fixed-price listings; multi-variation listings are shown and revised at the listing level only.
 - **Start with `EBAY_ENVIRONMENT=sandbox`.** The live adapters have only been exercised against mocked HTTP responses in tests, not a real eBay account. The AI refresh and listing management flows make real changes to your live seller account when applied — review every draft carefully.
 
@@ -217,6 +219,8 @@ More detail is in [`docs/architecture.md`](docs/architecture.md).
 ### Security & privacy
 
 - Secret keys (`OPENCODE_API_KEY`, `OPENROUTER_API_KEY`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN`, etc.) are read only in server-only modules (`src/server/**`, `src/lib/config/server.ts`). `/api/config` exposes only mode, labels, provider status, public missing-env names, and the Supabase URL + anon/publishable key required by the browser client.
+- **Seller authorization:** `EBAY_SELLER_USER_IDS` is an explicit server-side allowlist of Supabase user UUIDs allowed to publish to or manage the deployment-wide eBay seller account. Every publish/listing API route verifies the authenticated user against it after checking the Supabase session; missing allowlist = unconfigured, non-owner = HTTP 403.
+- **Auth redirect safety:** `/auth/callback` resolves the `next` parameter to a same-origin URL, rejecting protocol-relative paths, backslashes, control characters, and off-origin redirects.
 - Legacy `OPENAI_*` environment variables are ignored; the OpenAI-compatible gateways speak to OpenCode Console or OpenRouter only.
 - Connected mode uses `supabase.auth.getUser()` (not `getSession()`) for authorization in `src/proxy.ts` and route handlers.
 - RLS on every table and Storage policy restricts rows/files to the owning `auth.uid()`.
@@ -243,7 +247,7 @@ More detail is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Testing
 
-Current verified suite: **93 Vitest unit/integration tests** across 13 files and **8 Playwright E2E runs** (4 end-to-end scenarios × mobile + desktop Chromium).
+Current verified suite: **104 Vitest unit/integration tests** across 15 files and **8 Playwright E2E runs** (4 end-to-end scenarios × mobile + desktop Chromium).
 
 - **Vitest** (Node + `fake-indexeddb`):
   - `tests/pricing.test.ts` — charm pricing, percentiles, quotes, condition multipliers, determinism
@@ -253,7 +257,9 @@ Current verified suite: **93 Vitest unit/integration tests** across 13 files and
   - `tests/capture-service.test.ts` — full capture pipeline, enhancement fallback, AI failure resilience, limits
   - `tests/image-enhance.test.ts` — real Sharp output, resize bounds, alpha flattening, error handling
   - `tests/server-config.test.ts` — runtime mode, OpenCode/OpenRouter routing, legacy `openai` alias, eBay config status, no secret leakage
-  - `tests/provider-routing.test.ts` — server AI/eBay provider resolution, explicit demo overrides, no silent connected fallback
+  - `tests/provider-routing.test.ts` — server AI/eBay provider resolution, seller-owner allowlist authorization, explicit demo overrides, no silent connected fallback
+  - `tests/auth-redirect.test.ts` — post-auth redirect sanitization (protocol-relative, backslash, off-site, and control-character targets)
+  - `tests/photos-repository.test.ts` — connected photo signed-URL refresh and safe object cleanup on metadata failures
   - `tests/ai-gateway.test.ts` — mocked HTTP verification of OpenCode Console (`x-opencode-session`) and OpenRouter (model slugs + attribution headers) structured-output gateways and safe error mapping
   - `tests/ebay-demo.test.ts` — demo eBay seller account (imported + FlipKit listings), AI refresh drafts, revisions/persistence, ending, reset, draft patch diffing
   - `tests/ebay-listing-service.test.ts` — mocked trading XML (`GetMyeBaySelling` pagination, `GetItem`, `Revise*`, `End*`) and Inventory API offer revise/withdraw flows + errors

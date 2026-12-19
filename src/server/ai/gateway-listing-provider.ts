@@ -159,7 +159,7 @@ export class GatewayListingProvider implements ListingGenerationProvider {
       categoryPath: data.categoryPath.trim() || item.category,
       categoryId,
       conditionGrade: item.conditionGrade,
-      conditionDescription: data.conditionDescription.trim(),
+      conditionDescription: data.conditionDescription.trim().slice(0, 1000),
       priceCents,
       currency: "USD",
       quantity: Math.max(1, item.quantity || 1),

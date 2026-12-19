@@ -3,6 +3,16 @@
 import { useEffect, useState } from "react";
 import type { PhotoRecord, PhotoRepository } from "./types";
 
+function sameUrlMap(
+  previous: Record<string, string>,
+  next: Record<string, string>,
+): boolean {
+  const previousKeys = Object.keys(previous);
+  const nextKeys = Object.keys(next);
+  if (previousKeys.length !== nextKeys.length) return false;
+  return nextKeys.every((key) => previous[key] === next[key]);
+}
+
 /**
  * Resolves display URLs for photo records. Connected photos already have signed URLs;
  * local IndexedDB blobs are loaded and exposed through temporary object URLs.
@@ -24,25 +34,29 @@ export function usePhotoUrlMap(
           next[photo.id] = photo.url;
           continue;
         }
-        const blob = await repository.getBlob(photo);
-        if (blob) {
-          const objectUrl = URL.createObjectURL(blob);
-          created.push(objectUrl);
-          next[photo.id] = objectUrl;
+        try {
+          const blob = await repository.getBlob(photo);
+          if (blob) {
+            const objectUrl = URL.createObjectURL(blob);
+            created.push(objectUrl);
+            next[photo.id] = objectUrl;
+          }
+        } catch {
+          // Leave this photo unresolved; other photos can still display.
         }
       }
       if (cancelled) {
         for (const url of created) URL.revokeObjectURL(url);
         return;
       }
-      // Preserve existing URLs for unchanged records to avoid image flicker.
+      // Preserve existing URLs for unchanged records and skip state updates when nothing changed.
       setUrls((previous) => {
         const merged: Record<string, string> = {};
         for (const photo of photos) {
           const resolved = next[photo.id] ?? previous[photo.id];
           if (resolved) merged[photo.id] = resolved;
         }
-        return merged;
+        return sameUrlMap(previous, merged) ? previous : merged;
       });
     }
 

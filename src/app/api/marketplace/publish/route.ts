@@ -4,6 +4,7 @@ import { groupPhotoSlots } from "@/features/photos/types";
 import { publishRequestSchema } from "@/lib/schemas";
 import { NotFoundError, ProviderRequestError } from "@/lib/errors";
 import { jsonError, jsonOk, parseJsonBody } from "@/server/http";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import { resolveMarketplaceAdapter } from "@/server/providers";
 import { requireServerUser } from "@/lib/supabase/server";
 
@@ -14,6 +15,8 @@ export async function POST(request: Request) {
   try {
     // Live publishing is a connected-mode operation and always requires a server-verified user.
     const { supabase, user } = await requireServerUser();
+    // The eBay seller token is deployment-wide; only its explicitly allowed owner(s) may use it.
+    assertAuthorizedEbaySeller(user);
     const body = await parseJsonBody(request, publishRequestSchema);
 
     const inventory = new SupabaseInventoryRepository(supabase);
@@ -53,7 +56,22 @@ export async function POST(request: Request) {
       listing: body.listing,
       imageUrls,
     });
-    return jsonOk({ publication });
+
+    // Persist the publication on the server before responding so a lost browser
+    // response cannot leave the item looking unpublished after eBay succeeds.
+    const lockedStatus = item.status === "sold" || item.status === "archived";
+    const nextStatus = lockedStatus
+      ? item.status
+      : publication.mode === "demo"
+        ? "demo_listed"
+        : "listed";
+    const updated = await inventory.update(user.id, item.id, {
+      publication,
+      listing: { ...body.listing, status: "ready" },
+      listingPriceCents: body.listing.priceCents,
+      status: nextStatus,
+    });
+    return jsonOk({ publication, item: updated });
   } catch (error) {
     return jsonError(error);
   }

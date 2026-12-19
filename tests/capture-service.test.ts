@@ -178,6 +178,31 @@ describe("capture flow and analysis pipeline", () => {
     expect(stored?.status).toBe("draft");
   });
 
+  it("rolls back the partial item and saved photos when photo persistence fails", async () => {
+    const originalSave = photos.save.bind(photos);
+    let saveAttempts = 0;
+    vi.spyOn(photos, "save").mockImplementation(async (userId, photo, blob) => {
+      saveAttempts += 1;
+      if (saveAttempts === 2) throw new Error("IndexedDB quota exceeded");
+      return originalSave(userId, photo, blob);
+    });
+    const deleteByItem = vi.spyOn(photos, "deleteByItem");
+
+    const failure = captureNewItem(makeDeps(), {
+      userId: USER,
+      hint: "Nikon camera",
+      photos: [jpegPhoto, { ...jpegPhoto, fileName: "second.jpg" }],
+      autoEnhance: false,
+    });
+    await expect(failure).rejects.toThrow("Could not save the item's photos");
+    await expect(failure).rejects.toThrow("rolled back");
+
+    expect(saveAttempts).toBe(2);
+    expect(deleteByItem).toHaveBeenCalledTimes(1);
+    expect(await inventory.list(USER)).toEqual([]);
+    expect(await db.photos.count()).toBe(0);
+  });
+
   it("rejects capture without photos or with too many photos", async () => {
     const deps = makeDeps();
     await expect(

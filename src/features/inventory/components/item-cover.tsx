@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 import { ImageIcon } from "lucide-react";
+import { useMemo } from "react";
 import { useItemPhotos } from "@/features/inventory/hooks";
 import { groupPhotoSlots, type GallerySlot } from "@/features/photos/types";
 import { usePhotoUrlMap } from "@/features/photos/use-photo-urls";
@@ -28,10 +29,12 @@ export function ItemCover({
 }) {
   const { photos: photosRepo } = useFlipKit();
   const { photos, loading } = useItemPhotos(itemId);
-  const urls = usePhotoUrlMap(photos, photosRepo);
-  const slots = groupPhotoSlots(photos);
-  const slot = pickCoverSlot(slots);
-  const record = slot ? (preferOriginal ? slot.original : slot.display) : null;
+  const record = useMemo(() => {
+    const slot = pickCoverSlot(groupPhotoSlots(photos));
+    return slot ? (preferOriginal ? slot.original : slot.display) : null;
+  }, [photos, preferOriginal]);
+  const coverPhotos = useMemo(() => (record ? [record] : []), [record]);
+  const urls = usePhotoUrlMap(coverPhotos, photosRepo);
   const url = record ? urls[record.id] : undefined;
 
   if (loading) {

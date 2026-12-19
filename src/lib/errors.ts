@@ -37,6 +37,12 @@ export class UnauthorizedError extends AppError {
   }
 }
 
+export class ForbiddenError extends AppError {
+  constructor(message = "You do not have permission to perform this action.") {
+    super(message, { code: "FORBIDDEN", status: 403 });
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(message = "Not found.") {
     super(message, { code: "NOT_FOUND", status: 404 });

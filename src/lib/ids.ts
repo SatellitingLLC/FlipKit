@@ -13,5 +13,6 @@ export function newId(): string {
 }
 
 export function generateSku(id: string): string {
-  return `FK-${id.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+  // Retain the full UUID so SKUs stay unique (six hex chars collide quickly at scale).
+  return `FK-${id.replace(/-/g, "").toUpperCase()}`;
 }

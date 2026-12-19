@@ -121,11 +121,14 @@ export function resolveEbayListingConfig(): EbayServerConfig {
   }
   const config = getEbayConfig();
   if (!config.listingManagementConfigured) {
-    const missing = ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_REFRESH_TOKEN"].filter(
-      (name) => !envChoice(name),
-    );
+    const missing = [
+      "EBAY_CLIENT_ID",
+      "EBAY_CLIENT_SECRET",
+      "EBAY_REFRESH_TOKEN",
+      "EBAY_SELLER_USER_IDS",
+    ].filter((name) => !envChoice(name));
     throw new ProviderNotConfiguredError(
-      `Live eBay listing management is not configured. Add the missing server settings: ${missing.join(", ")}. Your refresh token needs Sell Inventory and Trading API scopes.`,
+      `Live eBay listing management is not configured. Add the missing server settings: ${missing.join(", ")}. Your refresh token needs Sell Inventory and Trading API scopes, and EBAY_SELLER_USER_IDS must list the Supabase user ID(s) allowed to use this seller account.`,
     );
   }
   return config;

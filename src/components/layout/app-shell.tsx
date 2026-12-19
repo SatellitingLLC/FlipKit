@@ -107,7 +107,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Link
           href="/inventory/new"
           className={cn(
-            "group relative mt-5 flex items-center gap-3 rounded-[22px] bg-tangerine p-3.5 text-white shadow-[0_18px_34px_-18px_rgba(255,107,61,0.85)] transition hover:bg-tangerine-deep",
+            "group relative mt-5 flex items-center gap-3 rounded-[22px] bg-tangerine p-3.5 text-ink shadow-[0_18px_34px_-18px_rgba(255,107,61,0.85)] transition hover:bg-tangerine-hover",
             pathname === "/inventory/new" &&
               "ring-2 ring-lime ring-offset-2 ring-offset-forest",
           )}
@@ -117,7 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm leading-tight font-bold">Capture an item</span>
-            <span className="mt-0.5 block text-[11px] font-medium text-white/75">
+            <span className="mt-0.5 block text-[11px] font-medium text-ink/90">
               Snap photos → draft listing
             </span>
           </span>
@@ -243,7 +243,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-current={pathname === "/inventory/new" ? "page" : undefined}
             className="flex h-full flex-col items-center justify-end gap-1 pb-2 text-[10px] font-bold tracking-wide text-forest"
           >
-            <span className="flex size-13 -translate-y-3 items-center justify-center rounded-full bg-tangerine text-white shadow-[0_14px_26px_-10px_rgba(255,107,61,0.85)] ring-4 ring-canvas transition active:scale-95">
+            <span className="flex size-13 -translate-y-3 items-center justify-center rounded-full bg-tangerine text-ink shadow-[0_14px_26px_-10px_rgba(255,107,61,0.85)] ring-4 ring-canvas transition hover:bg-tangerine-hover active:scale-95">
               <Camera className="size-[22px]" />
             </span>
             Capture

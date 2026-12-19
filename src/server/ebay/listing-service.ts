@@ -21,7 +21,8 @@ import {
 
 type Dict = Record<string, unknown>;
 
-const FLIPKIT_SKU_PATTERN = /^FK-[A-Z0-9]{6}$/;
+// FlipKit SKUs carry the full UUID hex (32 chars); older builds used 6 chars.
+const FLIPKIT_SKU_PATTERN = /^FK-[A-Z0-9]{6,80}$/;
 
 function cleanHtmlToText(input: string): string {
   return input

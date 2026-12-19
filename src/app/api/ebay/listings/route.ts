@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { toListingSummary } from "@/features/ebay/demo-gateway";
 import { jsonError, jsonOk } from "@/server/http";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import { listAllActiveListings } from "@/server/ebay/listing-service";
 import { resolveEbayListingConfig } from "@/server/providers";
 import { requireServerUser } from "@/lib/supabase/server";
@@ -9,7 +10,8 @@ export async function GET() {
   // Read per request; connection() must stay outside the error boundary so Next can handle prerender bailout.
   await connection();
   try {
-    await requireServerUser();
+    const { user } = await requireServerUser();
+    assertAuthorizedEbaySeller(user);
     const config = resolveEbayListingConfig();
     const { listings, total } = await listAllActiveListings(config);
     return jsonOk({

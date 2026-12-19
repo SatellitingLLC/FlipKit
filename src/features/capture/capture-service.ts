@@ -106,26 +106,52 @@ export async function captureNewItem(
   const blobById = new Map<string, Blob>();
   const originalRecords = [];
 
-  for (let index = 0; index < input.photos.length; index += 1) {
-    const photo = input.photos[index]!;
-    const record = await deps.photos.save(
-      input.userId,
-      {
-        itemId,
-        parentId: null,
-        role: "original",
-        fileName: photo.fileName,
-        mimeType: photo.mimeType || photo.blob.type || "image/jpeg",
-        width: photo.width,
-        height: photo.height,
-        sizeBytes: photo.blob.size,
-        sortOrder: index,
-        storagePath: null,
-      },
-      photo.blob,
+  try {
+    for (let index = 0; index < input.photos.length; index += 1) {
+      const photo = input.photos[index]!;
+      const record = await deps.photos.save(
+        input.userId,
+        {
+          itemId,
+          parentId: null,
+          role: "original",
+          fileName: photo.fileName,
+          mimeType: photo.mimeType || photo.blob.type || "image/jpeg",
+          width: photo.width,
+          height: photo.height,
+          sizeBytes: photo.blob.size,
+          sortOrder: index,
+          storagePath: null,
+        },
+        photo.blob,
+      );
+      blobById.set(record.id, photo.blob);
+      originalRecords.push(record);
+    }
+  } catch (error) {
+    // Roll back the newly created item and any photos already persisted so a
+    // failed upload/IndexedDB write cannot leave a stuck "analyzing" duplicate.
+    let cleanupFailed = false;
+    try {
+      await deps.photos.deleteByItem(input.userId, itemId);
+    } catch {
+      cleanupFailed = true;
+    }
+    try {
+      await deps.inventory.delete(input.userId, itemId);
+    } catch {
+      cleanupFailed = true;
+    }
+    if (cleanupFailed) {
+      throw new Error(
+        "Could not save the item's photos, and cleanup did not finish. Refresh your inventory before trying again.",
+        { cause: error },
+      );
+    }
+    throw new Error(
+      "Could not save the item's photos. The partial capture was rolled back — please try again.",
+      { cause: error },
     );
-    blobById.set(record.id, photo.blob);
-    originalRecords.push(record);
   }
 
   if (input.autoEnhance) {

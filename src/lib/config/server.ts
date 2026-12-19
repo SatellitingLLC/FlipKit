@@ -222,6 +222,13 @@ export function getEbayEnvironment(): "production" | "sandbox" {
   return env("EBAY_ENVIRONMENT") === "sandbox" ? "sandbox" : "production";
 }
 
+export function getAuthorizedEbaySellerUserIds(): string[] {
+  return (env("EBAY_SELLER_USER_IDS") ?? "")
+    .split(/[,\s]+/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
 export function getEbayConfig() {
   const environment = getEbayEnvironment();
   const clientId = env("EBAY_CLIENT_ID");
@@ -232,8 +239,13 @@ export function getEbayConfig() {
   const returnPolicyId = env("EBAY_RETURN_POLICY_ID");
   const merchantLocationKey = env("EBAY_MERCHANT_LOCATION_KEY");
   const marketplaceId = env("EBAY_MARKETPLACE_ID") ?? "EBAY_US";
+  const sellerConfigured = getAuthorizedEbaySellerUserIds().length > 0;
   const researchConfigured = Boolean(clientId && clientSecret);
-  const listingManagementConfigured = Boolean(clientId && clientSecret && refreshToken);
+  // Every live action uses the deployment-wide eBay seller token, so an explicit
+  // owner allowlist (Supabase user IDs) is required before enabling them.
+  const listingManagementConfigured = Boolean(
+    clientId && clientSecret && refreshToken && sellerConfigured,
+  );
   const publishConfigured = Boolean(
     clientId &&
     clientSecret &&
@@ -241,7 +253,8 @@ export function getEbayConfig() {
     fulfillmentPolicyId &&
     paymentPolicyId &&
     returnPolicyId &&
-    merchantLocationKey,
+    merchantLocationKey &&
+    sellerConfigured,
   );
   return {
     environment,
@@ -317,6 +330,7 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     "EBAY_PAYMENT_POLICY_ID",
     "EBAY_RETURN_POLICY_ID",
     "EBAY_MERCHANT_LOCATION_KEY",
+    "EBAY_SELLER_USER_IDS",
   ].filter((name) => !env(name));
   return {
     id: "ebay",
@@ -324,8 +338,8 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     demo: false,
     configured: ebay.publishConfigured,
     note: ebay.publishConfigured
-      ? `eBay ${ebay.environment} credentials detected. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Not verified until your first live call — test in sandbox with a low-risk listing first.`
-      : `Add the missing eBay Sell settings on the server: ${missing.join(", ")}.`,
+      ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Not verified until your first live call — test in sandbox with a low-risk listing first.`
+      : `Add the missing eBay Sell settings on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
     envVars: [
       "EBAY_CLIENT_ID",
       "EBAY_CLIENT_SECRET",
@@ -337,6 +351,7 @@ function getMarketplaceProviderStatus(): ProviderStatus {
       "EBAY_MARKETPLACE_ID",
       "EBAY_ENVIRONMENT",
       "EBAY_TRADING_COMPATIBILITY_LEVEL",
+      "EBAY_SELLER_USER_IDS",
     ],
   };
 }

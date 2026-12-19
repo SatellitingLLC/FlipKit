@@ -11,7 +11,7 @@ const buttonVariants = cva(
       variant: {
         default: "bg-forest text-paper shadow-sm hover:bg-forest-deep",
         accent:
-          "bg-tangerine text-white shadow-[0_12px_26px_-14px_rgba(255,107,61,0.9)] hover:bg-tangerine-deep",
+          "bg-tangerine text-ink shadow-[0_12px_26px_-14px_rgba(255,107,61,0.9)] hover:bg-tangerine-hover",
         secondary:
           "border border-line bg-paper text-ink hover:border-line-strong hover:bg-white",
         outline: "border border-line-strong bg-transparent text-ink hover:bg-paper",

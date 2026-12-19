@@ -8,7 +8,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { ProviderNotConfiguredError } from "@/lib/errors";
+import { ForbiddenError, ProviderNotConfiguredError } from "@/lib/errors";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import {
   resolveAiProvider,
   resolveEbayListingConfig,
@@ -32,6 +33,7 @@ const ENV_KEYS = [
   "EBAY_MERCHANT_LOCATION_KEY",
   "EBAY_MARKETPLACE_ID",
   "EBAY_TRADING_COMPATIBILITY_LEVEL",
+  "EBAY_SELLER_USER_IDS",
 ] as const;
 
 const saved = new Map<string, string | undefined>();
@@ -110,6 +112,7 @@ describe("live eBay listing-management config resolution", () => {
     process.env.EBAY_CLIENT_ID = "client-id";
     process.env.EBAY_CLIENT_SECRET = "client-secret";
     process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    process.env.EBAY_SELLER_USER_IDS = "user-a, user-b";
     process.env.EBAY_ENVIRONMENT = "sandbox";
     process.env.EBAY_TRADING_COMPATIBILITY_LEVEL = "1400";
 
@@ -130,6 +133,8 @@ describe("live eBay listing-management config resolution", () => {
     process.env.EBAY_CLIENT_SECRET = "client-secret";
 
     expect(() => resolveEbayListingConfig()).toThrow("EBAY_REFRESH_TOKEN");
+    process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_SELLER_USER_IDS");
   });
 
   it("blocks live listing management when the marketplace provider is explicitly demo", () => {
@@ -138,7 +143,33 @@ describe("live eBay listing-management config resolution", () => {
     process.env.EBAY_CLIENT_ID = "client-id";
     process.env.EBAY_CLIENT_SECRET = "client-secret";
     process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    process.env.EBAY_SELLER_USER_IDS = "user-a";
 
     expect(() => resolveEbayListingConfig()).toThrow("MARKETPLACE_PROVIDER=demo");
+  });
+});
+
+describe("eBay seller-owner authorization", () => {
+  it("fails closed without an allowlist and permits only listed user IDs", () => {
+    expect(() => assertAuthorizedEbaySeller({ id: "user-a" })).toThrow(
+      ProviderNotConfiguredError,
+    );
+    expect(() => assertAuthorizedEbaySeller({ id: "user-a" })).toThrow(
+      "EBAY_SELLER_USER_IDS",
+    );
+
+    process.env.EBAY_SELLER_USER_IDS = "user-a, user-b";
+    expect(() => assertAuthorizedEbaySeller({ id: "user-a" })).not.toThrow();
+    expect(() => assertAuthorizedEbaySeller({ id: "user-b" })).not.toThrow();
+
+    let error: unknown;
+    try {
+      assertAuthorizedEbaySeller({ id: "other-user" });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect(error).toMatchObject({ code: "FORBIDDEN", status: 403 });
+    expect((error as Error).message).not.toContain("user-a");
   });
 });

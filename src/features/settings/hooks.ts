@@ -50,6 +50,8 @@ export function useSettings() {
   const settings = isLocal
     ? (liveSettings ?? defaultSettings)
     : (remoteSettings ?? defaultSettings);
-  const loading = isLocal ? liveSettings === undefined : remoteSettings === null;
+  const loading = isLocal
+    ? liveSettings === undefined
+    : remoteSettings === null && error === null;
   return { settings, loading, error, refresh };
 }

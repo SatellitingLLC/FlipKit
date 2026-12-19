@@ -90,7 +90,12 @@ export default function SettingsPage() {
     resetLocalData,
     loadSamples,
   } = useFlipKit();
-  const { settings, loading, refresh } = useSettings();
+  const {
+    settings,
+    loading,
+    error: settingsError,
+    refresh: refreshSettings,
+  } = useSettings();
   const uid = useId();
   const fieldId = (name: string) => `${uid}-${name}`;
   const [form, setForm] = useState<ProfileForm>({
@@ -167,7 +172,7 @@ export default function SettingsPage() {
         handlingTimeDays: handling,
         acceptOffers: form.acceptOffers,
       });
-      await refresh();
+      await refreshSettings();
       toast.success("Seller profile saved");
     } catch (error) {
       toast.error("Could not save settings", {
@@ -289,6 +294,26 @@ export default function SettingsPage() {
           ) : null}
         </div>
       </Card>
+
+      {settingsError ? (
+        <div className="mt-5">
+          <Notice
+            tone="danger"
+            title="Could not load your seller profile"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void refreshSettings()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {settingsError}
+          </Notice>
+        </div>
+      ) : null}
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)]">
         {/* Seller profile */}

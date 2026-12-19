@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { AppError } from "@/lib/errors";
 import { requireServerUser } from "@/lib/supabase/server";
 import { ebayReviseRequestSchema } from "@/lib/schemas";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import {
   endEbayListing,
   getEbayListingDetail,
@@ -26,7 +27,8 @@ function normalizeListingId(raw: string): string {
 export async function GET(_request: Request, context: Context) {
   await connection();
   try {
-    await requireServerUser();
+    const { user } = await requireServerUser();
+    assertAuthorizedEbaySeller(user);
     const config = resolveEbayListingConfig();
     const listingId = normalizeListingId((await context.params).listingId);
     const listing = await getEbayListingDetail(config, listingId);
@@ -38,7 +40,8 @@ export async function GET(_request: Request, context: Context) {
 
 export async function PATCH(request: Request, context: Context) {
   try {
-    await requireServerUser();
+    const { user } = await requireServerUser();
+    assertAuthorizedEbaySeller(user);
     const config = resolveEbayListingConfig();
     const listingId = normalizeListingId((await context.params).listingId);
     const body = await parseJsonBody(request, ebayReviseRequestSchema);
@@ -51,7 +54,8 @@ export async function PATCH(request: Request, context: Context) {
 
 export async function DELETE(_request: Request, context: Context) {
   try {
-    await requireServerUser();
+    const { user } = await requireServerUser();
+    assertAuthorizedEbaySeller(user);
     const config = resolveEbayListingConfig();
     const listingId = normalizeListingId((await context.params).listingId);
     const result = await endEbayListing(config, listingId);

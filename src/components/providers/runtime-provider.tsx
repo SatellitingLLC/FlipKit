@@ -119,7 +119,7 @@ export function RuntimeSplash() {
     <div className="flex min-h-dvh items-center justify-center bg-forest text-paper">
       <div className="flex flex-col items-center gap-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-10 items-center justify-center rounded-2xl bg-tangerine font-display text-2xl font-bold text-white">
+          <span className="flex size-10 items-center justify-center rounded-2xl bg-tangerine font-display text-2xl font-bold text-ink">
             F
           </span>
           <span className="font-display text-3xl font-semibold tracking-tight">

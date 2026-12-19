@@ -81,6 +81,33 @@ export class SupabasePhotoRepository implements PhotoRepository {
     return data?.signedUrl ?? null;
   }
 
+  /** Returns true/false when the bucket listing succeeds, or null when existence cannot be verified. */
+  private async objectExists(path: string): Promise<boolean | null> {
+    const slash = path.lastIndexOf("/");
+    const folder = slash >= 0 ? path.slice(0, slash) : "";
+    const name = slash >= 0 ? path.slice(slash + 1) : path;
+    try {
+      const { data, error } = await this.supabase.storage
+        .from(this.bucket)
+        .list(folder, { search: name, limit: 20 });
+      if (error) return null;
+      return (data ?? []).some((entry) => entry.name === name);
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchBlobFromUrl(url: string | null | undefined): Promise<Blob | null> {
+    if (!url) return null;
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) return null;
+      return await response.blob();
+    } catch {
+      return null;
+    }
+  }
+
   async listByItem(userId: string, itemId: string): Promise<PhotoRecord[]> {
     const { data, error } = await this.supabase
       .from("photos")
@@ -97,21 +124,19 @@ export class SupabasePhotoRepository implements PhotoRepository {
 
   async getBlob(photo: PhotoRecord): Promise<Blob | null> {
     if (!photo.storagePath) return null;
-    const url = photo.url || (await this.signedUrlFor(photo.storagePath));
-    if (!url) return null;
-    try {
-      const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) return null;
-      return await response.blob();
-    } catch {
-      return null;
-    }
+    // Signed display URLs expire; retry with a fresh signature when the stored one fails.
+    const fromRecord = await this.fetchBlobFromUrl(photo.url);
+    if (fromRecord) return fromRecord;
+    const freshUrl = await this.signedUrlFor(photo.storagePath);
+    if (!freshUrl || freshUrl === photo.url) return null;
+    return this.fetchBlobFromUrl(freshUrl);
   }
 
   async save(userId: string, photo: SavePhotoRecord, blob: Blob): Promise<PhotoRecord> {
     const id = photo.id ?? newId();
     const ext = EXTENSIONS[photo.mimeType] ?? "jpg";
     const storagePath = `${userId}/${photo.itemId}/${id}.${ext}`;
+    const existedBefore = await this.objectExists(storagePath);
     const { error: uploadError } = await this.supabase.storage
       .from(this.bucket)
       .upload(storagePath, blob, {
@@ -143,8 +168,15 @@ export class SupabasePhotoRepository implements PhotoRepository {
       .select("*")
       .single();
     if (error) {
-      // Best-effort cleanup when metadata persistence fails.
-      await this.supabase.storage.from(this.bucket).remove([storagePath]);
+      // Only remove objects created by this attempt. If this save overwrote an existing
+      // object (cover changes / re-enhance reuse ids) keep it so existing metadata stays valid.
+      if (existedBefore === false) {
+        try {
+          await this.supabase.storage.from(this.bucket).remove([storagePath]);
+        } catch {
+          // Best-effort cleanup of an orphaned new object.
+        }
+      }
       throw new Error(error.message || "Could not save photo metadata.");
     }
     const url = await this.signedUrlFor(storagePath);

@@ -182,11 +182,35 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     let offerId: string | null = null;
     const existing = (existingRes.data ?? {}) as OfferListResponse;
     const offer = existing.offers?.[0];
-    if (offer?.status === "PUBLISHED" && offer.listing?.listingId) {
-      throw new AppError(
-        `SKU ${sku} already has a published eBay listing (${offer.listing.listingId}). Update or end it in eBay Seller Hub before republishing.`,
-        { code: "EBAY_ALREADY_PUBLISHED", status: 409 },
-      );
+    if (offer?.status === "PUBLISHED") {
+      const listingId = offer.listing?.listingId;
+      if (!listingId) {
+        throw new AppError(
+          `SKU ${sku} has a published eBay offer but no listing ID was returned. Check eBay Seller Hub before retrying.`,
+          { code: "EBAY_PUBLISHED_OFFER_INCOMPLETE", status: 409 },
+        );
+      }
+      const alreadyRecorded =
+        item.publication?.mode === "live" && item.publication.status === "published";
+      if (alreadyRecorded) {
+        throw new AppError(
+          `SKU ${sku} is already published on eBay as listing ${listingId}. Edit or end it in the eBay workspace or Seller Hub instead of republishing.`,
+          { code: "EBAY_ALREADY_PUBLISHED", status: 409 },
+        );
+      }
+      // A previous publish may have reached eBay and then failed before FlipKit
+      // saved the publication. Recover that live listing instead of creating a duplicate.
+      const hosts = ebayHosts(config.environment);
+      return {
+        marketplace: "ebay",
+        mode: "live",
+        status: "published",
+        externalId: listingId,
+        listingUrl: `${hosts.web}/itm/${listingId}`,
+        publishedAt: now.toISOString(),
+        message: `Recovered existing eBay ${config.environment} listing ${listingId} for SKU ${sku} instead of creating a duplicate.`,
+        error: null,
+      };
     }
     if (offer?.offerId) {
       const updateRes = await ebayFetch(config, {

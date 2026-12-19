@@ -34,6 +34,8 @@ In connected mode, the browser never calls OpenCode, OpenRouter, or eBay directl
 3. **`(app)/layout.tsx`** wraps the workspace in `WorkspaceProvider` (inside a Suspense boundary for `usePathname`).
    - Local: creates Dexie-backed repositories + providers resolved from runtime config (demo by default, OpenCode Console when its key exists in local testing) + the `DemoEbayGateway` + a `resetLocalData` callback (which also resets demo eBay state) and sample loader.
    - Connected: waits for `supabase.auth.getUser()`, creates Supabase repositories + either remote or explicitly-demo providers. It never renders workspace children without an authenticated user. Live eBay uses `RemoteEbayGateway` unless `MARKETPLACE_PROVIDER=demo`.
+   - Connected inventory/settings/photo hooks end loading and surface errors with retry actions when initial Supabase reads fail; failed photo URL resolution does not loop state updates.
+   - `/auth/callback` resolves `next` with `resolveSafeNextUrl` (same-origin only; rejects protocol-relative, backslash, control-character, and absolute off-site redirects).
 4. **`AppShell`** renders a desktop dark sidebar (Home, Inventory, eBay, Capture CTA, workspace mode, Settings) and a mobile top bar + bottom navigation (Home, Inventory, elevated Capture action, eBay, Settings). Mobile is the primary layout; desktop adds a persistent sidebar and wider multi-column workspaces.
 
 Next.js 16 Cache Components / Partial Prefetching are enabled. Pages are client-rendered inside a static shell that shows the branded loading screen until runtime config resolves. React Activity preserves recently visited routes as hidden DOM; all form controls use `useId()`-scoped ids so preserved hidden pages cannot collide with visible ones. Shared pre-rendering is intentionally opted out of instant-navigation auto-validation via `experimental.instantInsights.validationLevel = "manual-warning"` because the client shell renders after runtime config loads.
@@ -69,14 +71,14 @@ CapturePage
 | Save price                    | Recomputes pricing for new cost basis, updates asking + target prices, recalculates shipping for the new price, syncs listing price/strategy/package.                                                                                                                                          |
 | Save shipping                 | Recalculates estimates using packed weight/dimensions/fragility, updates item and listing package + strategy + label cost.                                                                                                                                                                     |
 | Generate / regenerate listing | Calls listing provider with current item snapshot; resets draft status to ready when title/description/price are valid. Preserves collected provenance on manual saves.                                                                                                                        |
-| Publish                       | Demo: marks `publication.mode = "demo"`, status `demo_listed`, ref `DEMO-…`. Live: server-authenticated eBay Sell flow; success sets `listed`, failure surfaces a toast and leaves item state intact.                                                                                          |
+| Publish                       | Demo: marks `publication.mode = "demo"`, status `demo_listed`, ref `DEMO-…`. Live: server persists publication + `listed` status before responding; interrupted attempts recover the existing published eBay listing by SKU. Failure surfaces a toast and leaves item state intact.            |
 | Delete item                   | Removes Storage blobs + photo metadata first, then the item; local cascade removes photos/blobs inside a Dexie transaction.                                                                                                                                                                    |
 
 ## Data model
 
 ### `InventoryItem` (core columns + JSONB documents)
 
-Core: `id`, `userId`, `sku` (`FK-XXXXXX`), `title`, `category`, `brand`, `model`, `description`, `status`, `conditionGrade`, `conditionScore`, `conditionSummary`, `conditionNotes`, `defects[]`, `costBasisCents`, `targetPriceCents`, `listingPriceCents`, `currency`, `quantity`, `tags[]`, `location`, `acquisitionSource`, `acquisitionDate`, `weightOz`, `dimensions`, `fragile`, timestamps.
+Core: `id`, `userId`, `sku` (`FK-` + full uppercase UUID hex, 32 chars; legacy 6-char SKUs accepted), `title`, `category`, `brand`, `model`, `description`, `status`, `conditionGrade`, `conditionScore`, `conditionSummary`, `conditionNotes`, `defects[]`, `costBasisCents`, `targetPriceCents`, `listingPriceCents`, `currency`, `quantity`, `tags[]`, `location`, `acquisitionSource`, `acquisitionDate`, `weightOz`, `dimensions`, `fragile`, timestamps.
 
 Derived JSON documents:
 
@@ -93,15 +95,15 @@ Derived JSON documents:
 
 - `ready`: analysis/research/pricing exist; draft may or may not exist.
 - `demo_listed`: only ever set by `DemoMarketplaceAdapter`; always rendered with an explicit "Demo only" label.
-- `listed`: only set after a successful live eBay publish response.
+- `listed`: only set after a successful live eBay publish is persisted on the server.
 
 ### Photos
 
 `PhotoRecord`: `id`, `itemId`, `userId`, `parentId`, `role ("original" | "enhanced")`, `fileName`, `mimeType`, dimensions, `sizeBytes`, `sortOrder`, `storagePath`, `createdAt`, optional transient `url`.
 
 - Local: metadata in `photos`, blob in `photoBlobs` keyed by photo id.
-- Connected: blob in private bucket at `{userId}/{itemId}/{photoId}.{ext}`, metadata in `public.photos`, short-lived signed URLs generated on read.
-- Gallery slots are computed by grouping enhanced records under their original (`groupPhotoSlots`). Deleting an original deletes its enhanced copy; cover selection works by lowering the original's `sortOrder`.
+- Connected: blob in private bucket at `{userId}/{itemId}/{photoId}.{ext}`, metadata in `public.photos`, short-lived signed URLs generated on read. Blob operations retry with a freshly signed URL when the retained URL has expired. On metadata failure after upload, cleanup removes the storage object only if it was created by that attempt (existing objects reused by cover/re-enhance updates are kept).
+- Gallery slots are computed by grouping enhanced records under their original (`groupPhotoSlots`). Deleting an original deletes its enhanced copy; cover selection works by lowering the original's `sortOrder`. Inventory cards resolve only the cover record rather than every photo blob.
 - Re-enhancing overwrites the existing enhanced record id (keeps one enhanced copy per original).
 
 ### Supabase schema (`supabase/migrations/0001_initial_schema.sql`)
@@ -141,32 +143,33 @@ Derived JSON documents:
 - **Sell publishing**:
   1. Validate numeric category id + 1–24 image URLs.
   2. `PUT /sell/inventory/v1/inventory_item/{sku}` (condition mapping: new→NEW, like_new→LIKE_NEW, good→USED_GOOD, fair→USED_ACCEPTABLE, for_parts→FOR_PARTS_OR_NOT_WORKING; product title/description/aspects/imageUrls; quantity availability).
-  3. `GET /sell/inventory/v1/offer?sku=…&marketplace_id=…&format=FIXED_PRICE` — if an offer is already PUBLISHED, return HTTP 409-style error; if UNPUBLISHED, `PUT /sell/inventory/v1/offer/{offerId}`; else `POST /sell/inventory/v1/offer` with policies, price, location, description, `includeCatalogProductDetails: false`.
+  3. `GET /sell/inventory/v1/offer?sku=…&marketplace_id=…&format=FIXED_PRICE` — if an offer is PUBLISHED and the item does not already record a live publication, recover that existing listing (publication with its `listingId`) to reconcile an interrupted attempt; if already recorded as live, return a 409 already-published error; if UNPUBLISHED, `PUT /sell/inventory/v1/offer/{offerId}`; else `POST /sell/inventory/v1/offer` with policies, price, location, description, `includeCatalogProductDetails: false`.
   4. `POST /sell/inventory/v1/offer/{offerId}/publish` → `{ listingId }`; returns live publication with listing URL.
   - All requests include `Accept`, `Content-Type`, `Content-Language: en-US`, and marketplace header.
 - **Listing management** (`listing-service.ts`): `listAllActiveListings`, `getEbayListingDetail`, `reviseEbayListing`, `endEbayListing`, plus `findPublishedInventoryOffer` for FlipKit `FK-` listings. Exposed through authenticated API routes. XML node shapes are normalized in tests with mocked requests/responses.
-- `POST /api/marketplace/publish` requires a server-verified Supabase user, loads the item from `items` (user-scoped), builds 7-day signed URLs from the private bucket for the cover/display photo of each slot, then invokes the adapter.
+- `POST /api/marketplace/publish` requires a server-verified Supabase user who is explicitly allowlisted for the connected eBay seller account (`assertAuthorizedEbaySeller`), loads the item from `items` (user-scoped), builds 7-day signed URLs from the private bucket for the cover/display photo of each slot, invokes the adapter, then **persists** the publication, listing status, and `listed` item status on the server before returning. If persisting fails after eBay succeeded, retrying reconciles the existing published offer by SKU.
 
 ### eBay listings workspace (`/ebay`)
 
-- **Listing**: `EbayInventoryGateway.list()` → local `DemoEbayGateway` (4 deterministic listings: 3 imported + 1 FlipKit `FK-` listing, persisted edits/ended state in localStorage) or connected `GET /api/ebay/listings` → `listAllActiveListings` through Trading API `GetMyEbaySelling` (ActiveList, paginated 200/page, up to 50 pages). SKU prefix `FK-XXXXXX` classifies a listing as `flipkit`; everything else (including listings made directly on eBay) is `external`.
+- **Listing**: `EbayInventoryGateway.list()` → local `DemoEbayGateway` (4 deterministic listings: 3 imported + 1 FlipKit `FK-` listing, persisted edits/ended state in localStorage) or connected `GET /api/ebay/listings` → `listAllActiveListings` through Trading API `GetMyEbaySelling` (ActiveList, paginated 200/page, up to 50 pages). SKU prefix `FK-` (6–80 alphanumeric chars; full UUID hex for new items) classifies a listing as `flipkit`; everything else (including listings made directly on eBay) is `external`.
 - **Detail**: `GET /api/ebay/listings/[id]` → Trading API `GetItem` (`DetailLevel=ReturnAll`, `IncludeItemSpecifics=true`), parsed with `fast-xml-parser` (`removeNSPrefix`). HTML descriptions are converted to readable plain text; item specifics are flattened to `Name: Value`.
 - **AI refresh**: `POST /api/ebay/listings/[id]/ai-edit` loads detail, resolves a `ListingRevisionProvider` via the same AI routing, runs market research when available, applies FlipKit's `calculatePricing` formula (`conditionGradeFromEbayText`), and assembles an `EbayListingAiEditDraft` via `assembleEbayEditDraft` (before/after changes with reasons, pricing rationales, warnings, source/disclaimer). Applying returns a minimal patch via `patchFromDraft`. If research is unavailable, pricing is skipped with a warning and current price is kept.
 - **Revise**: `PATCH /api/ebay/listings/[id]` → `reviseEbayListing` validates the patch (title ≤80, price >0 and fixed-price only, non-empty description/specifics). FlipKit-origin listings update the Sell Inventory API `inventory_item/{sku}` then `offer/{offerId}` (preserving existing offer policies, location, availability, package); external listings send Trading API `ReviseFixedPriceItem` (fixed price) or `ReviseItem` (other formats) XML with XML-escaped title/HTML description/condition description/item specifics/StartPrice. The UI requires confirmation before applying in live mode.
 - **End**: `DELETE /api/ebay/listings/[id]` → `endEbayListing`. FlipKit-origin listings find the published offer and `POST /sell/inventory/v1/offer/{offerId}/withdraw`; external listings send `EndFixedPriceItem`/`EndItem` with `EndingReason=NotAvailable`. UI requires an explicit confirmation dialog.
-- **Config gate**: API routes require a server-verified Supabase user, connected mode, `MARKETPLACE_PROVIDER != demo`, and eBay OAuth credentials (`EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN`). Publishing additionally requires policies/merchant location. Errors map to safe messages; no secrets or tokens are echoed.
+- **Config gate**: API routes require a server-verified Supabase user who is listed in `EBAY_SELLER_USER_IDS` (the deployment-wide seller-token owner allowlist; missing allowlist = unconfigured 503, other signed-in users = 403), connected mode, `MARKETPLACE_PROVIDER != demo`, and eBay OAuth credentials (`EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN`). Publishing additionally requires policies/merchant location. Errors map to safe messages; no secrets or tokens are echoed.
 
 ## Error handling & UX
 
 - Typed `AppError` subclasses convey HTTP status and stable codes; API routes use `jsonError` with user-safe messages (no stack traces or provider bodies beyond short error messages).
-- Toasts confirm mutations and surface failures; item/photo saves happen before navigation so partial failures keep data.
+- Toasts confirm mutations and surface failures; item/photo saves happen before navigation so partial failures keep data. If original-photo persistence fails during capture, FlipKit rolls back the newly created item and any saved photos so retrying does not leave a stuck `analyzing` duplicate.
 - Demo and estimate disclaimers are persistent inline components (`Notice` / `DemoNotice`), not transient toasts.
-- Loading, processing, empty, not-found, and error states exist for all primary flows. Capture shows a step-by-step progress panel; photos show per-photo and “enhance all” progress; item detail shows skeleton loaders.
+- Loading, processing, empty, not-found, and error states exist for all primary flows. Capture shows a step-by-step progress panel; photos show per-photo and “enhance all” progress; item detail shows skeleton loaders. Connected read failures end loading and show retry actions on Home, Inventory, Item, and Settings.
 
 ## Test architecture
 
 - Vitest resolves `@/` and stubs `server-only` so Sharp and server adapter modules can be imported in Node. `fake-indexeddb/auto` backs Dexie tests. Each local repository test uses its own uniquely named database and deletes it afterwards.
 - Deterministic clock injection (`now`) in pricing, shipping, listing, demo providers, demo eBay data, sample builder, and capture pipeline keeps snapshots and assertions stable.
 - AI gateways are tested by stubbing `global.fetch` and asserting request URLs, methods, headers (`x-opencode-session`, OpenRouter attribution, bearer keys), structured-output payloads, and error mapping without leaking credentials.
-- eBay adapters are tested with mocked OAuth/Trading XML/Inventory API HTTP responses covering pagination, detail parsing, revisions, withdrawals/endings, validation, and errors.
+- eBay adapters are tested with mocked OAuth/Trading XML/Inventory API HTTP responses covering pagination, detail parsing, revisions, withdrawals/endings, validation, interrupted-publish reconciliation, and errors.
+- Auth redirect sanitization, seller-owner allowlist authorization, capture rollback on photo failure, and connected photo repository signed-URL refresh/cleanup have dedicated unit tests.
 - Playwright runs two Chromium projects (Pixel 7 mobile profile and 1440×900 desktop) against a local-mode dev server (with `AI_PROVIDER=demo`/`LISTING_PROVIDER=demo` forced for determinism) and covers the eBay workspace draft/apply/manual-edit/end flow. Because React Activity keeps hidden routes mounted, E2E selectors are scoped to visible routes; this mirrors the real rendered DOM.

@@ -1,6 +1,7 @@
 import type { MarketResearchProvider } from "@/features/research/types";
 import { AppError } from "@/lib/errors";
 import { requireServerUser } from "@/lib/supabase/server";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import { generateEbayListingEditDraft } from "@/server/ebay/ai-edit-service";
 import { getEbayListingDetail } from "@/server/ebay/listing-service";
 import { jsonError, jsonOk } from "@/server/http";
@@ -25,7 +26,8 @@ function normalizeListingId(raw: string): string {
 
 export async function POST(_request: Request, context: Context) {
   try {
-    await requireServerUser();
+    const { user } = await requireServerUser();
+    assertAuthorizedEbaySeller(user);
     const config = resolveEbayListingConfig();
     const listingId = normalizeListingId((await context.params).listingId);
     const listing = await getEbayListingDetail(config, listingId);

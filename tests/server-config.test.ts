@@ -57,6 +57,7 @@ const ENV_KEYS = [
   "EBAY_MERCHANT_LOCATION_KEY",
   "EBAY_MARKETPLACE_ID",
   "EBAY_TRADING_COMPATIBILITY_LEVEL",
+  "EBAY_SELLER_USER_IDS",
 ] as const;
 
 const saved = new Map<string, string | undefined>();
@@ -100,6 +101,7 @@ function configureEbay(extra: Record<string, string> = {}) {
   process.env.EBAY_PAYMENT_POLICY_ID = "payment-1";
   process.env.EBAY_RETURN_POLICY_ID = "return-1";
   process.env.EBAY_MERCHANT_LOCATION_KEY = "warehouse-1";
+  process.env.EBAY_SELLER_USER_IDS = "seller-user-id";
   Object.assign(process.env, extra);
 }
 
@@ -329,8 +331,22 @@ describe("eBay configuration status", () => {
     });
     expect(config.providers.marketplace.note).toContain("EBAY_REFRESH_TOKEN");
     expect(config.providers.marketplace.note).toContain("EBAY_MERCHANT_LOCATION_KEY");
+    expect(config.providers.marketplace.note).toContain("EBAY_SELLER_USER_IDS");
     expect(getEbayConfig().publishConfigured).toBe(false);
     expect(getEbayConfig().listingManagementConfigured).toBe(false);
+  });
+
+  it("requires an explicit authorized seller user before enabling live eBay actions", () => {
+    process.env.APP_MODE = "connected";
+    configureSupabase();
+    configureEbay({ EBAY_SELLER_USER_IDS: "" });
+    const config = getPublicConfig();
+    expect(config.providers.research.configured).toBe(true);
+    expect(config.providers.marketplace.configured).toBe(false);
+    expect(config.providers.marketplace.note).toContain("EBAY_SELLER_USER_IDS");
+    expect(config.providers.marketplace.envVars).toContain("EBAY_SELLER_USER_IDS");
+    expect(getEbayConfig().listingManagementConfigured).toBe(false);
+    expect(getEbayConfig().publishConfigured).toBe(false);
   });
 
   it("exposes configured eBay listing management without leaking any secret values", () => {

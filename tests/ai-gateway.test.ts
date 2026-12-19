@@ -5,6 +5,7 @@ import {
   type SampleSeed,
 } from "@/features/demo/sample-inventory";
 import { ProviderRequestError } from "@/lib/errors";
+import { listingDraftSchema } from "@/lib/schemas";
 import type { AiGatewayConfig } from "@/lib/config/server";
 import { GatewayAnalysisProvider } from "@/server/ai/gateway-analysis-provider";
 import { GatewayListingProvider } from "@/server/ai/gateway-listing-provider";
@@ -284,6 +285,17 @@ describe("OpenRouter gateway (production provider)", () => {
     expect(calls[0]?.headers["x-openrouter-title"]).toBe("FlipKit");
     expect(calls[0]?.headers["x-opencode-session"]).toBeUndefined();
     expect(JSON.parse(calls[0]!.body!).model).toBe("openai/gpt-6-luna");
+  });
+
+  it("truncates oversized condition descriptions to the listing schema contract", async () => {
+    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
+    stubFetch(() =>
+      chatResponse({ ...listingPayload, conditionDescription: "c".repeat(1200) }),
+    );
+    const provider = new GatewayListingProvider(openRouterConfig);
+    const listing = await provider.generate(item);
+    expect(listing.conditionDescription).toHaveLength(1000);
+    expect(listingDraftSchema.safeParse(listing).success).toBe(true);
   });
 
   it("creates OpenRouter listing drafts, truncates titles, and drops non-numeric category IDs", async () => {

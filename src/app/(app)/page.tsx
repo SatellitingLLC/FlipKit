@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   ImagePlus,
   PackageOpen,
+  RefreshCw,
   ScanSearch,
   Sparkles,
   Tag,
@@ -22,6 +23,7 @@ import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryStatusMeta, type InventoryItem } from "@/features/inventory/types";
 import { effectivePriceCents, ItemCard } from "@/features/inventory/components/item-card";
@@ -70,8 +72,9 @@ const PIPELINE_STEPS = [
 
 export default function HomePage() {
   const { loadSamples, config, resetLocalData } = useFlipKit();
-  const { items, loading, refresh } = useInventoryItems();
-  const { settings } = useSettings();
+  const { items, loading, error: inventoryError, refresh } = useInventoryItems();
+  const { settings, error: settingsError, refresh: refreshSettings } = useSettings();
+  const loadError = inventoryError ?? settingsError;
   const [seeding, setSeeding] = useState(false);
 
   const active = items.filter((item) => !["sold", "archived"].includes(item.status));
@@ -135,8 +138,27 @@ export default function HomePage() {
     }
   }
 
+  async function handleRetryLoad() {
+    await Promise.all([refresh(), refreshSettings()]);
+  }
+
   if (loading) {
     return <HomeSkeleton />;
+  }
+
+  if (loadError && items.length === 0) {
+    return (
+      <div className="mx-auto flex min-h-[60dvh] w-full max-w-lg flex-col items-center justify-center px-4 py-16 text-center">
+        <div className="w-full">
+          <Notice tone="danger" title="Could not load your workspace">
+            {loadError}
+          </Notice>
+        </div>
+        <Button className="mt-4" onClick={() => void handleRetryLoad()}>
+          <RefreshCw className="size-4" /> Try again
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -158,6 +180,26 @@ export default function HomePage() {
           View all inventory <ArrowRight className="size-4" />
         </Link>
       </div>
+
+      {loadError ? (
+        <div className="mb-5">
+          <Notice
+            tone="danger"
+            title="Could not refresh workspace data"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleRetryLoad()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {loadError}
+          </Notice>
+        </div>
+      ) : null}
 
       {/* Hero */}
       <section className="gradient-forest relative overflow-hidden rounded-4xl p-6 text-paper shadow-dark sm:p-8 lg:p-10">
