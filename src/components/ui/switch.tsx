@@ -11,7 +11,7 @@ export function Switch({
   return (
     <SwitchPrimitive.Root
       className={cn(
-        "peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-line-strong transition-colors outline-none focus-visible:ring-4 focus-visible:ring-forest/15 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-forest",
+        "peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-control bg-control transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-forest data-[state=checked]:bg-forest",
         className,
       )}
       {...props}

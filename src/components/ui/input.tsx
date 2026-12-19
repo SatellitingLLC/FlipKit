@@ -1,10 +1,12 @@
+"use client";
+
 import * as React from "react";
 import * as LabelPrimitive from "@radix-ui/react-label";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const fieldBase =
-  "w-full rounded-2xl border border-line bg-white px-4 text-base text-ink shadow-[inset_0_1px_2px_rgb(22_35_29/0.03)] transition-[border-color,box-shadow] placeholder:text-muted-soft focus:border-forest focus:ring-4 focus:ring-forest/10 focus:outline-none disabled:cursor-not-allowed disabled:bg-canvas disabled:opacity-70 sm:text-sm";
+  "w-full rounded-2xl border border-control bg-white px-4 text-base text-ink shadow-[inset_0_1px_2px_rgb(22_35_29/0.03)] transition-[border-color,box-shadow] placeholder:text-muted-soft focus:border-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:bg-canvas disabled:opacity-70 sm:text-sm";
 
 export function Input({
   className,
@@ -52,16 +54,41 @@ export function Field({
   className?: string;
   children: React.ReactNode;
 }) {
+  const generatedId = React.useId();
+  const controlId = htmlFor ?? generatedId;
+  const hintId = `${controlId}-hint`;
+  const errorId = `${controlId}-error`;
+  const describedBy =
+    [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(" ") || undefined;
+
+  let control = children;
+  if (React.isValidElement<Record<string, unknown>>(children)) {
+    const childProps = children.props;
+    const existingDescribedBy =
+      typeof childProps["aria-describedby"] === "string"
+        ? childProps["aria-describedby"]
+        : undefined;
+    control = React.cloneElement(children, {
+      id: (childProps.id as string | undefined) ?? controlId,
+      "aria-invalid": error ? true : childProps["aria-invalid"],
+      "aria-describedby":
+        [describedBy, existingDescribedBy].filter(Boolean).join(" ") || undefined,
+    });
+  }
+
   return (
     <div className={cn("flex flex-col gap-2", className)}>
-      <Label htmlFor={htmlFor}>{label}</Label>
-      {children}
+      <Label htmlFor={controlId}>{label}</Label>
+      {control}
       {error ? (
-        <p className="text-xs font-medium text-danger" role="alert">
+        <p id={errorId} className="text-xs font-medium text-danger" role="alert">
           {error}
         </p>
-      ) : hint ? (
-        <p className="text-xs leading-relaxed text-muted">{hint}</p>
+      ) : null}
+      {hint ? (
+        <p id={hintId} className="text-xs leading-relaxed text-muted">
+          {hint}
+        </p>
       ) : null}
     </div>
   );
@@ -107,7 +134,7 @@ export function InputAffix({
   return (
     <div
       className={cn(
-        "flex h-12 items-center rounded-2xl border border-line bg-white shadow-[inset_0_1px_2px_rgb(22_35_29/0.03)] transition-[border-color,box-shadow] focus-within:border-forest focus-within:ring-4 focus-within:ring-forest/10",
+        "flex h-12 items-center rounded-2xl border border-control bg-white shadow-[inset_0_1px_2px_rgb(22_35_29/0.03)] transition-[border-color,box-shadow] focus-within:border-forest has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-forest",
         className,
       )}
     >
@@ -116,7 +143,7 @@ export function InputAffix({
       ) : null}
       <input
         className={cn(
-          "h-full min-w-0 flex-1 bg-transparent px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-muted-soft focus:outline-none sm:text-sm",
+          "h-full min-w-0 flex-1 rounded-xl bg-transparent px-3 text-base font-semibold text-ink placeholder:font-normal placeholder:text-muted-soft focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-forest sm:text-sm",
           inputClassName,
         )}
         {...props}

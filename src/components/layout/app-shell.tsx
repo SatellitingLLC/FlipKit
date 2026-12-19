@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Logo, LogoMark } from "@/components/brand/logo";
+import { hasDemoProviders } from "@/components/providers/provider-summary";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import { cn } from "@/lib/utils";
 
@@ -40,7 +41,7 @@ function isActivePath(pathname: string, href: NavItem["href"]): boolean {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
   const { config } = useFlipKit();
-  const demoProvider = Object.values(config.providers).some((provider) => provider.demo);
+  const demoProvider = hasDemoProviders(config.providers);
 
   return (
     <div className="min-h-dvh">
@@ -65,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Logo inverted />
         </Link>
 
-        <p className="relative mt-10 px-2 text-[10px] font-extrabold tracking-[0.22em] text-paper/40 uppercase">
+        <p className="relative mt-10 px-2 text-[10px] font-extrabold tracking-[0.22em] text-paper/80 uppercase">
           Resale desk
         </p>
         <nav className="relative mt-3 flex flex-col gap-1" aria-label="Primary">
@@ -81,11 +82,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   "group relative flex h-11 items-center gap-3 rounded-2xl px-3.5 text-sm font-semibold transition-colors",
                   active
                     ? "bg-white/[0.11] text-paper"
-                    : "text-paper/65 hover:bg-white/[0.06] hover:text-paper",
+                    : "text-paper/80 hover:bg-white/[0.06] hover:text-paper",
                 )}
               >
                 <Icon
-                  className={cn("size-[18px]", active ? "text-lime" : "text-paper/55")}
+                  className={cn("size-[18px]", active ? "text-lime" : "text-paper/80")}
                 />
                 {item.label}
                 {active ? (
@@ -125,7 +126,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="text-xs font-bold text-paper">Connected workspace</span>
               <span className="size-2 rounded-full bg-tangerine" aria-hidden="true" />
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-paper/55">
+            <p className="mt-2 text-[11px] leading-relaxed text-paper/80">
               Synced through Supabase with private per-user data.
             </p>
             {demoProvider ? (
@@ -137,17 +138,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <Link
             href="/settings"
+            aria-current={isActivePath(pathname, "/settings") ? "page" : undefined}
             className={cn(
               "flex h-11 items-center gap-3 rounded-2xl px-3.5 text-sm font-semibold transition-colors",
               isActivePath(pathname, "/settings")
                 ? "bg-white/[0.11] text-paper"
-                : "text-paper/65 hover:bg-white/[0.06] hover:text-paper",
+                : "text-paper/80 hover:bg-white/[0.06] hover:text-paper",
             )}
           >
             <Settings2
               className={cn(
                 "size-[18px]",
-                isActivePath(pathname, "/settings") ? "text-lime" : "text-paper/55",
+                isActivePath(pathname, "/settings") ? "text-lime" : "text-paper/80",
               )}
             />
             Settings

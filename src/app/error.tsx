@@ -16,7 +16,7 @@ export default function GlobalRouteError({
   }, [error]);
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-10 text-ink">
+    <main className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-10 text-ink">
       <div className="w-full max-w-md rounded-4xl border border-line bg-paper p-7 text-center shadow-soft sm:p-8">
         <LogoMark className="mx-auto size-12" />
         <h1 className="mt-5 font-display text-3xl leading-tight font-semibold">
@@ -47,6 +47,6 @@ export default function GlobalRouteError({
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
