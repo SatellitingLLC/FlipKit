@@ -23,11 +23,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
+import { resolveLoginNextPath } from "./login-redirect";
 
 function readNextPath(): string {
   if (typeof window === "undefined") return "/";
   const value = new URLSearchParams(window.location.search).get("next");
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/";
+  return resolveLoginNextPath(value, window.location.origin);
 }
 
 export default function LoginPage() {
