@@ -58,7 +58,24 @@ type TradingError = {
   ErrorCode?: unknown;
   ShortMessage?: unknown;
   LongMessage?: unknown;
+  Error?: TradingError | TradingError[];
 };
+
+function collectTradingErrors(root: Record<string, unknown>): TradingError[] {
+  const errors: TradingError[] = [];
+  for (const entry of asArray(root.Errors as TradingError | TradingError[] | undefined)) {
+    if (!entry || typeof entry !== "object") continue;
+    // Trading API errors put ErrorCode/ShortMessage/LongMessage directly inside each
+    // repeated <Errors> element. Keep a defensive fallback for nested <Error> payloads.
+    const nested = asArray(entry.Error).filter(
+      (candidate): candidate is TradingError =>
+        Boolean(candidate && typeof candidate === "object"),
+    );
+    if (nested.length > 0) errors.push(...nested);
+    else errors.push(entry);
+  }
+  return errors;
+}
 
 /**
  * Low-level Trading API XML call. Uses OAuth via X-EBAY-API-IAF-TOKEN (never the legacy
@@ -121,9 +138,7 @@ export async function ebayTradingCall<T = Record<string, unknown>>(
     );
   }
   const ack = typeof root.Ack === "string" ? root.Ack : "";
-  const errors = asArray(root.Errors as { Error?: TradingError[] } | undefined).flatMap(
-    (container) => asArray(container?.Error),
-  );
+  const errors = collectTradingErrors(root);
   if (ack === "Failure" || (!ack && errors.length > 0)) {
     const first = errors[0];
     const message =

@@ -7,6 +7,7 @@ import {
   listAllActiveListings,
   reviseEbayListing,
 } from "@/server/ebay/listing-service";
+import { ebayTradingCall } from "@/server/ebay/trading-client";
 
 const NS = "urn:ebay:apis:eBLBaseComponents";
 let uniqueCounter = 0;
@@ -318,7 +319,7 @@ describe("eBay Trading API: list every active listing", () => {
       if (token) return token;
       return {
         status: 200,
-        body: `<?xml version="1.0"?><GetMyeBaySellingResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><Error><ErrorCode>932</ErrorCode><ShortMessage>Auth token is invalid.</ShortMessage><LongMessage>Invalid access token. Check the refresh token scopes.</LongMessage></Error></Errors></GetMyeBaySellingResponse>`,
+        body: `<?xml version="1.0"?><GetMyeBaySellingResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><ErrorCode>932</ErrorCode><ShortMessage>Auth token is invalid.</ShortMessage><LongMessage>Invalid access token. Check the refresh token scopes.</LongMessage></Errors></GetMyeBaySellingResponse>`,
       };
     });
     await expect(listAllActiveListings(config(failingClient))).rejects.toThrow(
@@ -480,7 +481,7 @@ describe("eBay Trading API: detail, revisions, and ending external listings", ()
         if (failEnd) {
           return {
             status: 200,
-            body: `<?xml version="1.0"?><EndFixedPriceItemResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><Error><ShortMessage>Cannot end listing</ShortMessage><LongMessage>Listing has bids in the last 12 hours.</LongMessage></Error></Errors></EndFixedPriceItemResponse>`,
+            body: `<?xml version="1.0"?><EndFixedPriceItemResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><ErrorCode>2115</ErrorCode><ShortMessage>Cannot end listing</ShortMessage><LongMessage>Listing has bids in the last 12 hours.</LongMessage></Errors></EndFixedPriceItemResponse>`,
           };
         }
         return {
@@ -754,5 +755,57 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
     await expect(failure).rejects.toThrow(
       "eBay inventory update failed (400): Aspect 'Lens' is not allowed in this category.",
     );
+  });
+});
+
+describe("eBay Trading API error parsing", () => {
+  it("reads direct <Errors> elements and prefers LongMessage over ShortMessage", async () => {
+    const clientId = unique("errors-direct");
+    const { calls } = stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      return {
+        status: 200,
+        body: `<?xml version="1.0"?><ReviseFixedPriceItemResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><ErrorCode>10007</ErrorCode><ShortMessage>Internal error to the application.</ShortMessage><LongMessage>Invalid access token. Check the refresh token scopes.</LongMessage></Errors><Errors><ErrorCode>932</ErrorCode><ShortMessage>Auth token is invalid.</ShortMessage></Errors></ReviseFixedPriceItemResponse>`,
+      };
+    });
+    await expect(
+      ebayTradingCall(
+        config(clientId),
+        "ReviseFixedPriceItem",
+        "<ItemID>123456789001</ItemID>",
+      ),
+    ).rejects.toThrow(
+      "eBay ReviseFixedPriceItem failed: Invalid access token. Check the refresh token scopes.",
+    );
+    expect(calls).toHaveLength(2);
+
+    const shortClientId = unique("errors-short");
+    stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      return {
+        status: 200,
+        body: `<?xml version="1.0"?><EndFixedPriceItemResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><ErrorCode>1047</ErrorCode><ShortMessage>Listing has ended.</ShortMessage></Errors></EndFixedPriceItemResponse>`,
+      };
+    });
+    await expect(
+      ebayTradingCall(config(shortClientId), "EndFixedPriceItem", "<ItemID>123456789001</ItemID>"),
+    ).rejects.toThrow("eBay EndFixedPriceItem failed: Listing has ended.");
+  });
+
+  it("keeps a defensive fallback for nested <Error> payloads", async () => {
+    const clientId = unique("errors-nested");
+    stubFetch((call) => {
+      const token = tokenResponse(call);
+      if (token) return token;
+      return {
+        status: 200,
+        body: `<?xml version="1.0"?><ReviseItemResponse xmlns="${NS}"><Ack>Failure</Ack><Errors><Error><ErrorCode>10</ErrorCode><ShortMessage>Nested error</ShortMessage><LongMessage>Nested long message.</LongMessage></Error></Errors></ReviseItemResponse>`,
+      };
+    });
+    await expect(
+      ebayTradingCall(config(clientId), "ReviseItem", "<ItemID>123456789001</ItemID>"),
+    ).rejects.toThrow("eBay ReviseItem failed: Nested long message.");
   });
 });

@@ -83,7 +83,7 @@ export class RemoteEbayGateway implements EbayInventoryGateway {
       "GET",
       `/api/ebay/listings/${encodeURIComponent(listingId)}`,
     );
-    return ebayListingDetailSchema.parse(data);
+    return ebayListingDetailSchema.parse((data as { listing: unknown }).listing);
   }
 
   async revise(listingId: string, patch: EbayListingPatch): Promise<EbayListingDetail> {
