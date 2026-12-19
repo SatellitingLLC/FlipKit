@@ -487,9 +487,7 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       existingOffers: [{ offerId: "offer-live", status: "PUBLISHED" }],
     });
     const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    await expect(
-      adapter.publish(cameraPublicationRequest()),
-    ).rejects.toMatchObject({
+    await expect(adapter.publish(cameraPublicationRequest())).rejects.toMatchObject({
       code: "EBAY_PUBLISHED_OFFER_INCOMPLETE",
       status: 409,
     });

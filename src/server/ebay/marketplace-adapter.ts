@@ -195,9 +195,12 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     const offers = existing.offers ?? [];
     // Prefer any published offer even if the lookup returns other offers first, so an
     // interrupted attempt is reconciled instead of publishing a duplicate listing.
-    const publishedOffers = offers.filter((candidate) => candidate.status === "PUBLISHED");
+    const publishedOffers = offers.filter(
+      (candidate) => candidate.status === "PUBLISHED",
+    );
     const publishedOffer =
-      publishedOffers.find((candidate) => candidate.listing?.listingId) ?? publishedOffers[0];
+      publishedOffers.find((candidate) => candidate.listing?.listingId) ??
+      publishedOffers[0];
     const offer = publishedOffer ?? offers[0];
     if (publishedOffer) {
       const listingId = publishedOffer.listing?.listingId;

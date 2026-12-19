@@ -78,7 +78,8 @@ vi.mock("@/features/photos/supabase-repository", () => ({
 vi.mock("@/server/providers", () => ({
   resolveMarketplaceAdapter: (...args: unknown[]) =>
     mocks.resolveMarketplaceAdapter(...args),
-  resolveEbayListingConfig: (...args: unknown[]) => mocks.resolveEbayListingConfig(...args),
+  resolveEbayListingConfig: (...args: unknown[]) =>
+    mocks.resolveEbayListingConfig(...args),
   resolveListingRevisionProvider: (...args: unknown[]) =>
     mocks.resolveListingRevisionProvider(...args),
   resolveResearchProvider: (...args: unknown[]) => mocks.resolveResearchProvider(...args),
@@ -289,13 +290,21 @@ const sellerRouteCases = [
   {
     name: "PATCH /api/ebay/listings/[listingId]",
     invoke: () =>
-      listingPATCH(makeRequest({ patch: { title: "Updated title" } }, "PATCH"), listingContext()),
+      listingPATCH(
+        makeRequest({ patch: { title: "Updated title" } }, "PATCH"),
+        listingContext(),
+      ),
     blockedSpies: [mocks.resolveEbayListingConfig, mocks.reviseEbayListing],
   },
   {
     name: "DELETE /api/ebay/listings/[listingId]",
     invoke: () =>
-      listingDELETE(new Request(`http://localhost/api/ebay/listings/${LISTING_ID}`, { method: "DELETE" }), listingContext()),
+      listingDELETE(
+        new Request(`http://localhost/api/ebay/listings/${LISTING_ID}`, {
+          method: "DELETE",
+        }),
+        listingContext(),
+      ),
     blockedSpies: [mocks.resolveEbayListingConfig, mocks.endEbayListing],
   },
   {
@@ -365,7 +374,11 @@ describe("POST /api/marketplace/publish server-side persistence", () => {
   it("persists publication, listing state, price, and listed status before returning", async () => {
     const item = sampleItem();
     currentItem = item;
-    const draftListing = { ...item.listing!, categoryId: "15230", status: "draft" as const };
+    const draftListing = {
+      ...item.listing!,
+      categoryId: "15230",
+      status: "draft" as const,
+    };
     const updatedItem = {
       ...item,
       listing: { ...draftListing, status: "ready" as const },
