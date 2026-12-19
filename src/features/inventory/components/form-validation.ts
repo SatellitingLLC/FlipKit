@@ -5,6 +5,7 @@ import {
   draftReadyForPublish,
 } from "@/features/listings/generation";
 import type { ListingDraft, ListingReadinessCheck } from "@/features/listings/types";
+import { hasShippingMeasurements } from "@/features/shipping/service";
 import { parseMoneyToCents } from "@/lib/format";
 import { listingDraftSchema } from "@/lib/schemas";
 import type { InventoryItem } from "../types";
@@ -43,24 +44,9 @@ export function validatePricingInputs(
 export const MAX_PACKAGE_WEIGHT_OZ = 1120;
 export const MAX_PACKAGE_DIMENSION_IN = 108;
 
-export function hasShippingMeasurements(input: {
-  weightOz: number | null;
-  dimensions: { lengthIn: number; widthIn: number; heightIn: number } | null;
-}): boolean {
-  if (
-    typeof input.weightOz !== "number" ||
-    !Number.isFinite(input.weightOz) ||
-    input.weightOz <= 0
-  ) {
-    return false;
-  }
-  if (!input.dimensions) return false;
-  return [
-    input.dimensions.lengthIn,
-    input.dimensions.widthIn,
-    input.dimensions.heightIn,
-  ].every((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
-}
+// Re-export the single shared shipping-measurement guard so UI validation and the
+// shipping/pipeline/listing services cannot drift (preserves fragile=false semantics).
+export { hasShippingMeasurements };
 
 export type ShippingInputs = {
   weight: string;

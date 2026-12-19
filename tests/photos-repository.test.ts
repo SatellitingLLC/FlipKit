@@ -194,3 +194,76 @@ describe("SupabasePhotoRepository save cleanup", () => {
     });
   });
 });
+
+describe("SupabasePhotoRepository metadata-only sort order updates", () => {
+  it("updates sort_order for the owning user without touching Storage objects", async () => {
+    const calls: string[] = [];
+    const row = {
+      id: "photo-1",
+      item_id: "item-1",
+      user_id: "user-1",
+      parent_id: null,
+      role: "original",
+      file_name: "photo-1.jpg",
+      mime_type: "image/jpeg",
+      width: 100,
+      height: 100,
+      size_bytes: 10,
+      sort_order: -1,
+      storage_path: "user-1/item-1/photo-1.jpg",
+      created_at: "2026-12-18T12:00:00.000Z",
+    };
+    const client = {
+      from(table: string) {
+        if (table !== "photos") throw new Error(`Unexpected table ${table}`);
+        return {
+          update(patch: unknown) {
+            calls.push(`update:${JSON.stringify(patch)}`);
+            return {
+              eq(column: string, value: unknown) {
+                calls.push(`eq:${column}=${String(value)}`);
+                return {
+                  eq(nextColumn: string, nextValue: unknown) {
+                    calls.push(`eq:${nextColumn}=${String(nextValue)}`);
+                    return {
+                      select() {
+                        calls.push("select");
+                        return {
+                          async maybeSingle() {
+                            calls.push("maybeSingle");
+                            return { data: row, error: null };
+                          },
+                        };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+      storage: {
+        from() {
+          throw new Error("Storage must not be touched for metadata-only sort updates");
+        },
+      },
+    } as unknown as SupabaseClient;
+
+    const repo = new SupabasePhotoRepository(client);
+    const updated = await repo.updateSortOrder("user-1", "photo-1", -1);
+    expect(updated).toMatchObject({
+      id: "photo-1",
+      userId: "user-1",
+      sortOrder: -1,
+      storagePath: "user-1/item-1/photo-1.jpg",
+    });
+    expect(calls).toEqual([
+      'update:{"sort_order":-1}',
+      "eq:id=photo-1",
+      "eq:user_id=user-1",
+      "select",
+      "maybeSingle",
+    ]);
+  });
+});

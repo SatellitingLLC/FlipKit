@@ -30,6 +30,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("RemoteMarketplaceAdapter configuration", () => {
+  it("reflects runtime marketplace configured/label options", () => {
+    expect(new RemoteMarketplaceAdapter().configured).toBe(false);
+    expect(new RemoteMarketplaceAdapter().label).toBe("eBay Sell API");
+    const configured = new RemoteMarketplaceAdapter({
+      configured: true,
+      label: "eBay Sell + Trading APIs",
+    });
+    expect(configured.configured).toBe(true);
+    expect(configured.label).toBe("eBay Sell + Trading APIs");
+  });
+});
+
 describe("RemoteMarketplaceAdapter authoritative publish response", () => {
   it("parses the persisted item alongside the publication", async () => {
     const item = buildSampleItem(cameraSeed, "seller-owner", NOW);

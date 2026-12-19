@@ -157,6 +157,18 @@ class InMemoryPhotoRepository implements PhotoRepository {
     return record;
   }
 
+  async updateSortOrder(
+    userId: string,
+    photoId: string,
+    sortOrder: number,
+  ): Promise<PhotoRecord | null> {
+    const photo = this.photos.get(photoId);
+    if (!photo || photo.userId !== userId) return null;
+    const updated = { ...photo, sortOrder };
+    this.photos.set(photoId, updated);
+    return updated;
+  }
+
   async delete(userId: string, photoId: string): Promise<void> {
     const photo = this.photos.get(photoId);
     if (!photo || photo.userId !== userId) return;

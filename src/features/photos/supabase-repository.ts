@@ -185,6 +185,22 @@ export class SupabasePhotoRepository implements PhotoRepository {
     return mapRow(data as PhotoRow, url);
   }
 
+  async updateSortOrder(
+    userId: string,
+    photoId: string,
+    sortOrder: number,
+  ): Promise<PhotoRecord | null> {
+    const { data, error } = await this.supabase
+      .from("photos")
+      .update({ sort_order: sortOrder })
+      .eq("id", photoId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error, "Could not update the photo order.");
+    return data ? mapRow(data as PhotoRow, null) : null;
+  }
+
   async delete(userId: string, photoId: string): Promise<void> {
     const { data: photo, error: fetchError } = await this.supabase
       .from("photos")

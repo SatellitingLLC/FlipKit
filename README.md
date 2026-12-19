@@ -104,7 +104,7 @@ supabase/migrations/             0001_initial_schema.sql + 0002_audit_hardening.
 ### Service boundaries
 
 - `InventoryRepository` — `list`, `get`, `create`, `update`, `delete`, `clear` (Storage objects removed before rows)
-- `PhotoRepository` — `listByItem`, `getBlob`, `save`, `delete`, `deleteByItem`
+- `PhotoRepository` — `listByItem`, `getBlob`, `save`, `updateSortOrder` (metadata-only cover reorder), `delete`, `deleteByItem`
 - `SettingsRepository` — `get`, `update`, `reset`
 - `AiAnalysisProvider` — `analyze(AnalysisInput) → AiAnalysis`
 - `MarketResearchProvider` — `research(ResearchInput) → MarketResearch`
@@ -157,12 +157,13 @@ Every item, photo, and settings row belongs to a Supabase user (`auth.uid()`), e
 
 ## Testing
 
-Current verified suite: **286 Vitest unit/integration tests** across 32 files. Tests run in Node with mocked HTTP/XML/Supabase; no live credentials are assumed.
+Current verified suite: **359 Vitest unit/integration tests** across 41 files. Tests run in Node with mocked HTTP/XML/Supabase; no live credentials are assumed.
 
 - **Config, routing and security headers:** `tests/server-config.test.ts` (strict enums, Preview `VERCEL_ENV=preview`, Supabase key guard/service-role validation, signup default, explicit OpenCode session header, secret redaction), `tests/provider-routing.test.ts` (fail-closed AI/eBay resolution, explicit demo overrides, seller allowlist), `tests/security-headers.test.ts` (CSP/HSTS).
 - **Routes and auth:** `tests/auth-callback-route.test.ts`, `tests/auth-redirect.test.ts`, `tests/login-redirect.test.ts`, `tests/proxy-redirect.test.ts` (cookie refresh propagation, same-origin redirects, auth gate), `tests/platform-routes.test.ts` (`/api/config`, `/api/health`), `tests/readiness.test.ts` (`/api/ready`), `tests/rate-limit-routes.test.ts` (429/Retry-After and fail-closed RPC across all four guarded routes), `tests/http-error.test.ts` (Retry-After header propagation), `tests/ai-routes.test.ts` (ids-only analyze, minimal listing DTO, bounded enhance bodies).
 - **Account privacy & storage cleanup:** `tests/account-service.test.ts` (storage remove/verify before rows/auth, abort on failure, no cross-user), `tests/account-routes.test.ts` (auth, confirmation, service-role required, audit logs), `tests/inventory-cleanup.test.ts` (Storage objects removed before item row/bulk clear), `tests/photos-repository.test.ts` (signed-URL refresh, cleanup only new objects, opaque filename), `tests/settings-repository.test.ts` (minimized fields, schema validation), `tests/capture-service.test.ts` (in-memory pipeline, rollback, title clamp, photoIds reanalysis), `tests/image-enhance.test.ts` (Sharp output/limits), `tests/analyze-images.test.ts` (server-side photo loading/thumbnail bounds).
 - **AI and eBay adapters:** `tests/ai-gateway.test.ts`, `tests/ebay-demo.test.ts`, `tests/ebay-listing-service.test.ts`, `tests/ebay-ai-edit.test.ts`, `tests/live-adapters.test.ts`, `tests/marketplace-routes.test.ts`, `tests/remote-ebay-gateway.test.ts`, `tests/remote-marketplace.test.ts`, `tests/ebay-components.test.ts`, `tests/demo-providers.test.ts`, `tests/pricing.test.ts`, `tests/shipping.test.ts` (including live shipping measurement requirements).
+- **Frontend accessibility, forms and state:** `tests/accessibility-components.test.ts`, `tests/theme-contrast.test.ts`, `tests/form-validation.test.ts`, `tests/capture-progress.test.ts`, `tests/photo-urls.test.ts`, `tests/provider-summary.test.ts`, `tests/request-tracker.test.ts`, `tests/frontend-a11y-source.test.ts`, `tests/frontend-settings-source.test.ts`.
 
 ## CI & GitHub workflow
 

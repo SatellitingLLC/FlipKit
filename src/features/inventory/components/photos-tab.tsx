@@ -56,36 +56,6 @@ function baseNameEnhanced(fileName: string): string {
   return `${fileName.replace(/\.[a-z0-9]+$/i, "") || "photo"}-enhanced.jpg`;
 }
 
-function saveRecord(record: PhotoRecord): {
-  id: string;
-  itemId: string;
-  parentId: string | null;
-  role: PhotoRecord["role"];
-  fileName: string;
-  mimeType: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
-  sortOrder: number;
-  storagePath: string | null;
-  createdAt: string;
-} {
-  return {
-    id: record.id,
-    itemId: record.itemId,
-    parentId: record.parentId,
-    role: record.role,
-    fileName: record.fileName,
-    mimeType: record.mimeType,
-    width: record.width,
-    height: record.height,
-    sizeBytes: record.sizeBytes,
-    sortOrder: record.sortOrder,
-    storagePath: record.storagePath,
-    createdAt: record.createdAt,
-  };
-}
-
 export function PhotosTab({
   item,
   photos,
@@ -293,17 +263,17 @@ export function PhotosTab({
     const key = `cover:${slot.original.id}`;
     setBusy(key);
     try {
-      const blob = await photoRepo.getBlob(slot.original);
-      if (!blob) throw new Error("The original photo file could not be read.");
       const minSort = slots.reduce(
         (min, current) => Math.min(min, current.original.sortOrder),
         slot.original.sortOrder,
       );
-      await photoRepo.save(
+      // Metadata-only reorder; avoids downloading/re-uploading the existing photo blob.
+      const updated = await photoRepo.updateSortOrder(
         userId,
-        { ...saveRecord(slot.original), sortOrder: minSort - 1 },
-        blob,
+        slot.original.id,
+        minSort - 1,
       );
+      if (!updated) throw new Error("The photo could not be found.");
       await onPhotosChanged();
       toast.success("Cover photo updated");
     } catch (error) {

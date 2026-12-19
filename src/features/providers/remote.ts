@@ -112,9 +112,16 @@ export type RemoteMarketplacePublishResult = {
 
 export class RemoteMarketplaceAdapter implements MarketplaceAdapter {
   readonly id = "ebay" as const;
-  readonly label = "eBay Sell API";
+  readonly label: string;
   readonly mode = "live" as const;
-  readonly configured = true;
+  readonly configured: boolean;
+
+  constructor(options?: { configured?: boolean; label?: string }) {
+    this.label = options?.label ?? "eBay Sell API";
+    // Reflect runtime marketplace configuration; never claim live routes are ready
+    // when `/api/config` reports the marketplace provider unconfigured.
+    this.configured = options?.configured ?? false;
+  }
 
   /** Full authoritative publish response, including the server-persisted inventory item. */
   async publishWithResult(
