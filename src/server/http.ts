@@ -19,12 +19,28 @@ export async function parseJsonBody<T>(request: Request, schema: ZodType<T>): Pr
   return parsed.data;
 }
 
+function retryAfterHeader(error: AppError): string | null {
+  if (error instanceof RateLimitError) return String(error.retryAfterSeconds);
+  if (error.status !== 429) return null;
+  const raw = (error as { retryAfter?: unknown }).retryAfter;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return String(Math.ceil(raw));
+  }
+  if (typeof raw === "string") {
+    const safe = raw
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim()
+      .slice(0, 64);
+    return safe.length > 0 ? safe : null;
+  }
+  return null;
+}
+
 export function jsonError(error: unknown): NextResponse {
   if (error instanceof AppError) {
     const headers: Record<string, string> = {};
-    if (error instanceof RateLimitError) {
-      headers["Retry-After"] = String(error.retryAfterSeconds);
-    }
+    const retryAfter = retryAfterHeader(error);
+    if (retryAfter) headers["Retry-After"] = retryAfter;
     return NextResponse.json(
       { error: { code: error.code, message: error.message } },
       { status: error.status, headers },

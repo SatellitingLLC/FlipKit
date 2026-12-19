@@ -22,7 +22,7 @@ import { demoResearchProvider } from "@/features/research/demo-provider";
 import type { MarketResearchProvider } from "@/features/research/types";
 import { SupabaseSettingsRepository } from "@/features/settings/supabase-repository";
 import type { SettingsRepository } from "@/features/settings/types";
-import { DemoEbayGateway } from "@/features/ebay/demo-gateway";
+import { clearDemoEbayStateForUser, DemoEbayGateway } from "@/features/ebay/demo-gateway";
 import { RemoteEbayGateway } from "@/features/ebay/remote-gateway";
 import type { EbayInventoryGateway } from "@/features/ebay/types";
 import type { PublicConfig } from "@/lib/config/types";
@@ -86,7 +86,7 @@ function buildWorkspace(
     ...clientProviders(config),
     ebay:
       config.providers.marketplace.id === "demo"
-        ? new DemoEbayGateway()
+        ? new DemoEbayGateway({ userId })
         : new RemoteEbayGateway(),
   };
 }
@@ -129,6 +129,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [config, supabase]);
+
+  // Clear per-user demo eBay browser state whenever the Supabase session signs out.
+  useEffect(() => {
+    if (!supabase || !workspace?.userId) return;
+    const userId = workspace.userId;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") clearDemoEbayStateForUser(userId);
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [supabase, workspace?.userId]);
 
   if (error === "SUPABASE_NOT_CONFIGURED") {
     return (

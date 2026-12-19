@@ -81,8 +81,30 @@ grant select, insert, update, delete on public.photos to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- SKU uniqueness is seller-account/deployment scoped (global across items), and
--- SKU format is validated at the database layer.
+-- SKU format is validated at the database layer. Check for duplicate SKUs first
+-- so the migration fails with an actionable message instead of a raw index error.
 -- ---------------------------------------------------------------------------
+do $$
+declare
+  duplicate_skus text;
+begin
+  select string_agg(s.sku, ', ' order by s.sku)
+  into duplicate_skus
+  from (
+    select sku
+    from public.items
+    group by sku
+    having count(*) > 1
+    order by sku
+    limit 20
+  ) s;
+
+  if duplicate_skus is not null then
+    raise exception 'Cannot create global unique index on public.items(sku): duplicate SKUs exist (first 20): %. Resolve duplicate SKUs before re-running this migration.', duplicate_skus;
+  end if;
+end
+$$;
+
 do $$
 begin
   if exists (
