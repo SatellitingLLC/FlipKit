@@ -4,7 +4,7 @@
   "private": true,
   "description": "FlipKit — mobile-first, AI-assisted resale inventory and listing studio.",
   "engines": {
-    "node": ">=24.0.0"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "next dev",

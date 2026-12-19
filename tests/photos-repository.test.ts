@@ -8,13 +8,20 @@ type CallLog = {
   removes: string[][];
   lists: Array<{ folder: string; search: string | undefined }>;
   signed: string[];
+  upserts: unknown[];
 };
 
 function makeSupabase(options: {
   existingObject?: boolean;
   metadataError?: { message: string } | null;
 }): { client: SupabaseClient; calls: CallLog } {
-  const calls: CallLog = { uploads: [], removes: [], lists: [], signed: [] };
+  const calls: CallLog = {
+    uploads: [],
+    removes: [],
+    lists: [],
+    signed: [],
+    upserts: [],
+  };
   const bucket = {
     async upload(path: string) {
       calls.uploads.push(path);
@@ -40,13 +47,14 @@ function makeSupabase(options: {
     },
   };
   const photosTable = {
-    upsert() {
+    upsert(row: unknown) {
+      calls.upserts.push(row);
       return {
         select() {
           return {
             async single() {
               return {
-                data: null,
+                data: options.metadataError ? null : row,
                 error: options.metadataError ?? null,
               };
             },
@@ -167,5 +175,22 @@ describe("SupabasePhotoRepository save cleanup", () => {
     expect(calls.uploads).toEqual(["user-1/item-1/photo-1.jpg"]);
     expect(calls.lists).toEqual([{ folder: "user-1/item-1", search: "photo-1.jpg" }]);
     expect(calls.removes).toEqual([]);
+  });
+
+  it("persists an opaque generated filename instead of the original upload filename", async () => {
+    const { client, calls } = makeSupabase({});
+    const repo = new SupabasePhotoRepository(client);
+    const saved = await repo.save(
+      "user-1",
+      { ...saveInput, fileName: "vacation-original-private-name.jpg" },
+      blob,
+    );
+    expect(saved.fileName).toBe("photo-1.jpg");
+    expect(saved.storagePath).toBe("user-1/item-1/photo-1.jpg");
+    expect(JSON.stringify(calls.upserts)).not.toContain("vacation-original");
+    expect(calls.upserts[0]).toMatchObject({
+      file_name: "photo-1.jpg",
+      storage_path: "user-1/item-1/photo-1.jpg",
+    });
   });
 });

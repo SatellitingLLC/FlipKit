@@ -135,7 +135,9 @@ export class SupabasePhotoRepository implements PhotoRepository {
   async save(userId: string, photo: SavePhotoRecord, blob: Blob): Promise<PhotoRecord> {
     const id = photo.id ?? newId();
     const ext = EXTENSIONS[photo.mimeType] ?? "jpg";
-    const storagePath = `${userId}/${photo.itemId}/${id}.${ext}`;
+    // Never persist user-supplied original filenames; use an opaque id-based name.
+    const opaqueFileName = `${id}.${ext}`;
+    const storagePath = `${userId}/${photo.itemId}/${opaqueFileName}`;
     const existedBefore = await this.objectExists(storagePath);
     const { error: uploadError } = await this.supabase.storage
       .from(this.bucket)
@@ -153,7 +155,7 @@ export class SupabasePhotoRepository implements PhotoRepository {
       user_id: userId,
       parent_id: photo.parentId ?? null,
       role: photo.role,
-      file_name: photo.fileName,
+      file_name: opaqueFileName,
       mime_type: photo.mimeType,
       width: photo.width,
       height: photo.height,

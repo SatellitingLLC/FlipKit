@@ -17,11 +17,14 @@ export type PublicConfig = {
     configured: boolean;
     note: string;
   };
-  /** Public Supabase connection details (URL + anon/publishable key). Null when env vars are missing. */
+  /** Public Supabase connection details (URL + anon/publishable key). Null when missing or rejected. */
   supabase: {
     url: string;
     anonKey: string;
   } | null;
+  auth: {
+    signupEnabled: boolean;
+  };
   providers: {
     ai: ProviderStatus;
     research: ProviderStatus;

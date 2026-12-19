@@ -1,7 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
-import { AppError, ValidationError } from "@/lib/errors";
+import { AppError, RateLimitError, ValidationError } from "@/lib/errors";
 
 export async function parseJsonBody<T>(request: Request, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
@@ -21,9 +21,13 @@ export async function parseJsonBody<T>(request: Request, schema: ZodType<T>): Pr
 
 export function jsonError(error: unknown): NextResponse {
   if (error instanceof AppError) {
+    const headers: Record<string, string> = {};
+    if (error instanceof RateLimitError) {
+      headers["Retry-After"] = String(error.retryAfterSeconds);
+    }
     return NextResponse.json(
       { error: { code: error.code, message: error.message } },
-      { status: error.status },
+      { status: error.status, headers },
     );
   }
   if (process.env.NODE_ENV !== "test") {

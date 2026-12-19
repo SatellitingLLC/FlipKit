@@ -1,103 +1,151 @@
 # FlipKit Deployment Setup (Vercel + Supabase)
 
-FlipKit is a deployed Next.js app. Configure environment variables in Vercel and
-test on preview or production deployments — there is no local setup path. Secrets
-stay server-side; never commit `.env` files or real credentials.
+FlipKit is a deployed Next.js app. Configure environment variables in Vercel and test
+on preview deployments — there is no local setup path. Secrets stay server-side;
+never commit `.env*` files (only `.env.example` is tracked) or real credentials.
+
+## Environment matrix (keep credentials isolated)
+
+| Set            | Production (`VERCEL_ENV=production`)                                                                             | Preview (`VERCEL_ENV=preview`)                                                                         | Development (`VERCEL_ENV=development`) |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| Supabase       | Production project URL + anon/publishable key; optional service-role key only if account erasure is enabled      | Use a **separate** Supabase project/branch, never production service-role key                          | Optional separate dev project          |
+| AI             | `OPENROUTER_API_KEY` (production `auto` route)                                                                   | Separate budgeted `OPENCODE_API_KEY` for preview `auto`, or `AI_PROVIDER=demo`/`LISTING_PROVIDER=demo` | OpenCode key or explicit demo          |
+| eBay           | Only after sandbox verification; production keyset/token                                                         | **Sandbox keyset only**, never production refresh token                                                | Sandbox or explicit `demo` overrides   |
+| Required enums | `AI_PROVIDER`, `LISTING_PROVIDER`, `RESEARCH_PROVIDER`, `MARKETPLACE_PROVIDER`; `EBAY_ENVIRONMENT` for live eBay | Same strict values                                                                                     | Same strict values                     |
+
+Never share production Supabase/OpenRouter/eBay credentials with Preview deployments.
+Provider selections are strict after trim/case-normalization; unset/invalid values fail
+closed as unconfigured. Vercel Preview runs `NODE_ENV=production`, so FlipKit checks
+`VERCEL_ENV=preview` to route `auto` AI to OpenCode Console (or explicit demo) rather
+than production OpenRouter. Environment variable changes require a redeploy.
 
 ## 1. Supabase set (required)
 
-Supabase provides authentication, Postgres storage, and private photo storage.
-
 1. Create a project in the [Supabase dashboard](https://supabase.com/dashboard).
-2. Open **Project Settings → API** and copy:
+2. Open **Project Settings → API** (or **Data API**) and copy:
    - **Project URL** → `SUPABASE_URL`
-   - **anon / publishable key** → `SUPABASE_ANON_KEY`
-     Do not use the `service_role` key in the browser or app environment.
-3. Apply the database migration [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql):
-   - Paste it into the Supabase **SQL Editor** and run it, or
-   - Use the Supabase CLI (`supabase db push`) after linking your project.
-     This creates `items`, `photos`, `app_settings`, row-level security policies,
-     grants, the private `item-photos` bucket, and per-user Storage policies.
-4. In **Authentication → URL Configuration**, set:
-   - **Site URL**: `https://<your-vercel-production-domain>`
-   - **Redirect URLs**: `https://<your-vercel-production-domain>/auth/callback` and
-     each preview domain `https://<your-preview-domain>/auth/callback`.
-     Under **Authentication → Providers**, keep the **Email** provider enabled. Email
-     confirmation links redirect through `/auth/callback`.
-5. To find a user's Supabase UUID for `EBAY_SELLER_USER_IDS`, open
-   **Authentication → Users**, select the user, and copy their **User UID**.
+   - **anon / publishable key** → `SUPABASE_ANON_KEY` (aliases accepted:
+     `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`,
+     `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
+     Service-role JWTs and `sb_secret_` values are rejected from this public slot.
+3. Apply both migrations **in order in the Supabase SQL Editor** — this project uses
+   the SQL Editor setup path only (no CLI config/link/push):
+   - Open **SQL Editor → New query**, paste and run
+     [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql).
+   - Run [`supabase/migrations/0002_audit_hardening.sql`](supabase/migrations/0002_audit_hardening.sql)
+     next (idempotent; tightens photo RLS, reasserts private bucket settings, enforces
+     SKU/title constraints, adds rate-limit table/RPC).
+4. In **Authentication → URL Configuration**:
+   - **Site URL:** `https://<your-vercel-production-domain>`
+   - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback`
+     and each preview callback `https://<your-preview-domain>/auth/callback`.
+   - Keep **Email** provider enabled; confirmation links go through `/auth/callback`.
+5. In **Authentication → Sign In / Providers** (or project Auth settings), **disable
+   public signups**. FlipKit's `AUTH_SIGNUP_ENABLED` defaults to `false` and controls
+   the app signup UI; Supabase Auth is the enforcement point.
+6. Find a user's Supabase UUID in **Authentication → Users** (select user → copy
+   User UID) for `EBAY_SELLER_USER_IDS`.
+7. **Optional server-only service role (required only for account erasure):**
+   - In Supabase **Project Settings → API**, copy the `service_role` secret (or
+     create an `sb_secret_...` key) → `SUPABASE_SERVICE_ROLE_KEY`.
+   - Add it only to the Vercel environment where `DELETE /api/account` will be used;
+     never expose it to browser/public config, and never share it with previews.
+   - If absent/invalid, account deletion fails closed with HTTP 503 before touching
+     any data. The key is validated to be a service-role/secret key, not an anon key.
 
 ## 2. Vercel set
 
 1. Create a [Vercel](https://vercel.com) account and connect your GitHub account.
-2. **Add New → Project**, import the `FlipKit` GitHub repository, and keep the
-   detected **Next.js** framework defaults.
+2. **Add New → Project**, import the `FlipKit` repository, and keep the detected
+   **Next.js** framework defaults.
 3. In **Project Settings → Environment Variables**, add variables for **Production**,
-   **Preview**, and **Development** as needed:
+   **Preview**, and **Development** separately following the matrix above:
    - Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
-   - Optional: `OPENROUTER_API_KEY`, and the live eBay variables (section 4).
-   - Optional overrides: `AI_PROVIDER`, `LISTING_PROVIDER`, `OPENROUTER_MODEL`,
-     `MARKETPLACE_PROVIDER`, `RESEARCH_PROVIDER`.
-     Environment variable changes take effect on the next deployment — redeploy after
-     editing them.
-4. Deploy. Use **preview deployments** for testing before promoting changes to
-   production; add each preview domain to Supabase Authentication redirect URLs.
+   - Required strict enums: `AI_PROVIDER`, `LISTING_PROVIDER`, `RESEARCH_PROVIDER`,
+     `MARKETPLACE_PROVIDER`; `EBAY_ENVIRONMENT` if using live eBay.
+   - Optional: `OPENROUTER_API_KEY`, `OPENCODE_API_KEY` (preview/non-production),
+     `SUPABASE_SERVICE_ROLE_KEY` (server-only, account deletion), `AUTH_SIGNUP_ENABLED=false`,
+     and the live eBay variables (section 4).
+4. Deploy. Use **preview deployments** for testing before promoting to production;
+   add each preview domain to Supabase Authentication redirect URLs.
 5. **Vercel CLI automation (optional, not runtime config):** create a token under
    **Account Settings → Tokens**, and find **Organization ID** / **Project ID** under
-   **Project Settings**. These are only needed if you deploy from the Vercel CLI; do
-   not add them to the app's runtime environment variables.
+   **Project Settings**. These are only needed if deploying from the Vercel CLI; do
+   not add them to the runtime environment. Environment changes take effect on the
+   next deployment/redeploy.
 
-## 3. AI set (required for live AI)
-
-FlipKit routes AI analysis, listing drafts, and eBay refresh copy through the
-configured server-side gateway.
+## 3. AI set
 
 1. Create an [OpenRouter](https://openrouter.ai) account, open **API Keys**, and
-   create a key.
-2. Add it as `OPENROUTER_API_KEY` in Vercel (Production; also Preview if live AI is
-   wanted there). Production/default model: `openai/gpt-6-luna`; override with
-   `OPENROUTER_MODEL` if needed.
-3. `AI_PROVIDER` and `LISTING_PROVIDER` default to `auto`: production routes to
-   OpenRouter. Non-production deployments route auto to OpenCode Console when
-   `OPENCODE_API_KEY` is configured.
-4. For preview/demo testing without a paid AI key, explicitly set
-   `AI_PROVIDER=demo` and `LISTING_PROVIDER=demo`. Demo AI is deterministic and
-   clearly labeled in the UI; no external model is called.
+   create a key for Production → `OPENROUTER_API_KEY`. Default model:
+   `openai/gpt-6-luna`; override with `OPENROUTER_MODEL`.
+2. **Production** `AI_PROVIDER=auto`/`LISTING_PROVIDER=auto` routes to OpenRouter.
+   **Preview / non-production** auto routes to OpenCode Console: obtain an OpenCode
+   Console API key and set `OPENCODE_API_KEY`; optional `OPENCODE_MODEL` (default
+   `gpt-6-luna`), `OPENCODE_SESSION_ID` (sent as `x-opencode-session`, default
+   `ses_flipkit_gateway`), `OPENCODE_BASE_URL` (default
+   `https://opencode.ai/inference/openai/v1`).
+3. Valid values for `AI_PROVIDER`/`LISTING_PROVIDER`: `auto`, `opencode`,
+   `openrouter`, `demo` (case-insensitive). Legacy `openai` and unknown/unset values
+   fail closed as unconfigured; legacy `OPENAI_*` env vars are ignored.
+4. For preview/demo testing without paid AI keys, explicitly set `AI_PROVIDER=demo`
+   and `LISTING_PROVIDER=demo`. Demo AI is deterministic and clearly labeled; no
+   external model is called.
 
 ## 4. eBay set (optional; start with sandbox)
 
-Live eBay seller features are optional. Without eBay credentials, leave the eBay
-variables unset or explicitly set `MARKETPLACE_PROVIDER=demo` /
-`RESEARCH_PROVIDER=demo` for labeled demo comps, demo eBay listings, and demo
-publishing.
+Live eBay actions are deployment-wide and restricted to `EBAY_SELLER_USER_IDS`.
+Leave eBay credentials unset or use explicit `RESEARCH_PROVIDER=demo` /
+`MARKETPLACE_PROVIDER=demo` for labeled demo testing.
 
 1. Join the [eBay Developers Program](https://developer.ebay.com) and create an
-   application with a **sandbox** keyset.
-2. Copy the keyset values:
-   - **App ID (Client ID)** → `EBAY_CLIENT_ID`
-   - **Cert ID (Client Secret)** → `EBAY_CLIENT_SECRET`
-3. Create a sandbox seller OAuth **refresh token** with the Sell Inventory and
-   Trading API scopes required by the listing-management and publishing flows. Use
-   eBay's OAuth consent flow for your sandbox user, then exchange the authorization
-   code at the token endpoint (using Basic auth with the client credentials) and
-   store the returned refresh token in `EBAY_REFRESH_TOKEN`.
-4. Create the seller's business policies (fulfillment, payment, and return) and a
-   merchant location key in eBay Seller Hub / the Account API:
-   - Fulfillment policy ID → `EBAY_FULFILLMENT_POLICY_ID`
-   - Payment policy ID → `EBAY_PAYMENT_POLICY_ID`
-   - Return policy ID → `EBAY_RETURN_POLICY_ID`
+   application with a **sandbox keyset**. Copy **App ID (Client ID)** → `EBAY_CLIENT_ID`
+   and **Cert ID (Client Secret)** → `EBAY_CLIENT_SECRET`.
+2. In the keyset's **User Tokens / Auth Accepted URL** configuration, set the
+   Auth Accepted URL (e.g., `https://<your-domain>/auth/callback` or a dedicated
+   local callback page you control) and note the **RuName** (Redirect URI alias).
+   The RuName — not the raw callback URL — is passed as `redirect_uri` to eBay OAuth.
+3. Open the consent URL in a browser as the sandbox seller:
+   - Sandbox: `https://auth.sandbox.ebay.com/oauth2/authorize?client_id=<AppID>&redirect_uri=<RuName>&response_type=code&scope=<space-separated scopes>&state=<random>`
+   - Production (only after sandbox verification):
+     `https://auth.ebay.com/oauth2/authorize` with the same query parameters.
+   - Required scopes (URL-encode each):
+     - `https://api.ebay.com/oauth/api_scope` (Trading API base)
+     - `https://api.ebay.com/oauth/api_scope/sell.inventory` (Inventory/offer/publish)
+     - `https://api.ebay.com/oauth/api_scope/sell.account` (business policies/locations)
+4. Exchange the returned `code` for tokens (Basic auth `Base64(<AppID>:<CertID>)`,
+   `Content-Type: application/x-www-form-urlencoded`):
+   - Sandbox: `POST https://api.sandbox.ebay.com/identity/v1/oauth2/token`
+   - Production: `POST https://api.ebay.com/identity/v1/oauth2/token`
+   - Body: `grant_type=authorization_code&code=<code>&redirect_uri=<RuName>`.
+     Store the returned `refresh_token` as `EBAY_REFRESH_TOKEN` (server-only secret).
+     The app refreshes access tokens with `grant_type=refresh_token` at the same token
+     endpoint; access tokens are cached in server memory only.
+5. In eBay Seller Hub / Account API, create and copy:
+   - Fulfillment policy → `EBAY_FULFILLMENT_POLICY_ID`
+   - Payment policy → `EBAY_PAYMENT_POLICY_ID`
+   - Return policy → `EBAY_RETURN_POLICY_ID`
    - Merchant location key → `EBAY_MERCHANT_LOCATION_KEY`
-   - Optional: a fulfillment policy that offers free shipping →
-     `EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID`. This is required for drafts using
-     `free_shipping`; unset free-shipping policies fail closed before any eBay call.
-   - Marketplace ID defaults to `EBAY_US` via `EBAY_MARKETPLACE_ID`.
-5. Add the Supabase user UUID(s) allowed to use this seller account as a
-   comma/whitespace-separated list in `EBAY_SELLER_USER_IDS`. Live seller routes
-   reject other authenticated users with 403 and fail closed if the allowlist is
-   missing. Refresh token, policies, and location are deployment-wide, so only
-   allowlist accounts that should control this seller.
-6. Start with `EBAY_ENVIRONMENT=sandbox` and a low-risk item. Live adapters are
-   exercised with mocked HTTP/XML tests in this repo and have not been verified
-   against a real eBay account. For preview/demo testing without live eBay keys,
-   set explicit `MARKETPLACE_PROVIDER=demo` and `RESEARCH_PROVIDER=demo`.
-   `AI_PROVIDER=demo` / `LISTING_PROVIDER=demo` provide labeled demo AI as well.
+   - Optional free-shipping fulfillment policy → `EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID`
+     (required for `free_shipping` drafts; fails closed before any eBay call if unset)
+   - `EBAY_MARKETPLACE_ID=EBAY_US` (default) and `EBAY_ENVIRONMENT=sandbox`.
+6. Add allowed Supabase user UUID(s) (from Authentication → Users) as a
+   comma/whitespace-separated list in `EBAY_SELLER_USER_IDS`. Missing allowlist =
+   HTTP 503 unconfigured; authenticated users not listed = HTTP 403. Other users can
+   still use their own inventory with demo providers.
+7. Set `RESEARCH_PROVIDER=ebay_browse` and `MARKETPLACE_PROVIDER=ebay` (strict
+   values); invalid/unset values fail closed. **Configured does not equal verified**:
+   all adapters are tested with mocked HTTP/XML only in this repo. Start with
+   `EBAY_ENVIRONMENT=sandbox` and one low-risk listing before production.
+
+## Third-party data flows
+
+- **Supabase** stores auth/email session data, inventory items, minimized settings,
+  private photos + metadata, and rate-limit counters; RLS scopes each user's rows.
+- **OpenRouter (Production) / OpenCode Console (Preview/non-production)** receives
+  item hints, listing fields, requested analysis text, and up to four compressed
+  photo data URLs to generate analysis/drafts. Explicit `demo` sends nothing.
+- **eBay** receives OAuth credentials, listing fields (title, description, condition,
+  specifics, price/quantity, policy/location IDs, SKU, category ID), and signed photo
+  URLs for enabled research/listing/publish actions. Explicit `demo` sends nothing.
+- No analytics, ads, or other third-party processors are included.

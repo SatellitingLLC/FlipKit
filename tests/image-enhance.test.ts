@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { AppError } from "@/lib/errors";
-import { enhanceImage } from "@/server/images/enhance";
+import { enhanceImage, MAX_ENHANCE_INPUT_BYTES } from "@/server/images/enhance";
 
 describe("Sharp image enhancement service", () => {
+  it("keeps the input cap below Vercel's ~4.5 MB serverless payload limit", () => {
+    expect(MAX_ENHANCE_INPUT_BYTES).toBeLessThan(4.5 * 1024 * 1024);
+    expect(MAX_ENHANCE_INPUT_BYTES).toBe(4 * 1024 * 1024);
+  });
   it("returns real JPEG bytes, preserves small dimensions, and flattens transparency", async () => {
     const input = await sharp({
       create: {

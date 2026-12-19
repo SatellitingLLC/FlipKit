@@ -6,10 +6,12 @@ import {
 } from "@/server/images/enhance";
 import { requireServerUser } from "@/lib/supabase/server";
 import { jsonError } from "@/server/http";
+import { enforceUserRateLimit, RATE_LIMITS } from "@/server/rate-limit";
 
 export async function POST(request: Request) {
   try {
-    await requireServerUser();
+    const { supabase } = await requireServerUser();
+    await enforceUserRateLimit(supabase, RATE_LIMITS.imageEnhance);
 
     let form: FormData;
     try {
@@ -39,7 +41,7 @@ export async function POST(request: Request) {
       });
     }
     if (file.size > MAX_ENHANCE_INPUT_BYTES) {
-      throw new AppError("Image is too large. Maximum size is 15 MB.", {
+      throw new AppError("Image is too large. Maximum size is 4 MB.", {
         code: "IMAGE_TOO_LARGE",
         status: 413,
       });

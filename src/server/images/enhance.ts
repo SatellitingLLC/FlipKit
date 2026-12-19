@@ -2,7 +2,8 @@ import "server-only";
 import sharp from "sharp";
 import { AppError } from "@/lib/errors";
 
-export const MAX_ENHANCE_INPUT_BYTES = 15 * 1024 * 1024;
+// Keep request bodies below Vercel's ~4.5 MB serverless payload limit.
+export const MAX_ENHANCE_INPUT_BYTES = 4 * 1024 * 1024;
 export const ALLOWED_ENHANCE_MIME_TYPES = [
   "image/jpeg",
   "image/png",
@@ -43,7 +44,7 @@ export async function enhanceImage(
     });
   }
   if (input.length > MAX_ENHANCE_INPUT_BYTES) {
-    throw new AppError("Image is too large. Maximum size is 15 MB.", {
+    throw new AppError("Image is too large. Maximum size is 4 MB.", {
       code: "IMAGE_TOO_LARGE",
       status: 413,
     });

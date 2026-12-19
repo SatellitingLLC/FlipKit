@@ -91,7 +91,7 @@ export async function captureNewItem(
   progress("saving");
   const itemId = newId();
   const createdAt = clock().toISOString();
-  const initialTitle = input.hint.trim() || "Untitled item";
+  const initialTitle = (input.hint.trim() || "Untitled item").slice(0, 200);
   const item = await deps.inventory.create({
     id: itemId,
     userId: input.userId,

@@ -178,11 +178,12 @@ export class SupabaseInventoryRepository implements InventoryRepository {
   async create(input: InventoryCreateInput): Promise<InventoryItem> {
     const now = new Date().toISOString();
     const id = input.id ?? newId();
-    const item: InventoryItem = {
+    const rawTitle = input.title?.trim() || input.hint?.trim() || "Untitled item";
+    const item: InventoryItem = inventoryItemSchema.parse({
       id,
       userId: input.userId,
       sku: input.sku ?? generateSku(id),
-      title: input.title?.trim() || input.hint?.trim() || "Untitled item",
+      title: rawTitle.slice(0, 200),
       category: input.category ?? "",
       brand: input.brand ?? "",
       model: input.model ?? "",
@@ -213,7 +214,7 @@ export class SupabaseInventoryRepository implements InventoryRepository {
       publication: input.publication ?? null,
       createdAt: input.createdAt ?? now,
       updatedAt: input.updatedAt ?? now,
-    };
+    });
     const { data, error } = await this.supabase
       .from("items")
       .insert(toRow(item))
@@ -230,7 +231,7 @@ export class SupabaseInventoryRepository implements InventoryRepository {
   ): Promise<InventoryItem> {
     const existing = await this.get(userId, id);
     if (!existing) throw new Error("Inventory item not found.");
-    const updated: InventoryItem = {
+    const updated: InventoryItem = inventoryItemSchema.parse({
       ...existing,
       ...patch,
       id: existing.id,
@@ -238,7 +239,7 @@ export class SupabaseInventoryRepository implements InventoryRepository {
       sku: existing.sku,
       createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),
-    };
+    });
     const { data, error } = await this.supabase
       .from("items")
       .update(toRow(updated))
@@ -250,7 +251,28 @@ export class SupabaseInventoryRepository implements InventoryRepository {
     return mapRow(data as ItemRow);
   }
 
+  private async removeStoredPhotoFiles(userId: string, itemId?: string): Promise<void> {
+    let query = this.supabase.from("photos").select("storage_path").eq("user_id", userId);
+    if (itemId) query = query.eq("item_id", itemId);
+    const { data, error } = await query;
+    throwIfError(error, "Could not load item photos for cleanup.");
+    const paths = ((data ?? []) as Array<{ storage_path?: unknown }>)
+      .map((row) => row.storage_path)
+      .filter((path): path is string => typeof path === "string" && path.length > 0);
+    for (let index = 0; index < paths.length; index += 100) {
+      const batch = paths.slice(index, index + 100);
+      const { error: removeError } = await this.supabase.storage
+        .from("item-photos")
+        .remove(batch);
+      if (removeError) {
+        throw new Error(removeError.message || "Could not remove photo files.");
+      }
+    }
+  }
+
   async delete(userId: string, id: string): Promise<void> {
+    // Remove Storage objects before deleting the row (which cascades photo metadata).
+    await this.removeStoredPhotoFiles(userId, id);
     const { error } = await this.supabase
       .from("items")
       .delete()
@@ -260,6 +282,8 @@ export class SupabaseInventoryRepository implements InventoryRepository {
   }
 
   async clear(userId: string): Promise<void> {
+    // Bulk deletion must not orphan Storage blobs.
+    await this.removeStoredPhotoFiles(userId);
     const { error } = await this.supabase.from("items").delete().eq("user_id", userId);
     throwIfError(error, "Could not clear inventory.");
   }

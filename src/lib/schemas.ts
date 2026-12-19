@@ -187,8 +187,13 @@ export const dimensionsSchema = z.object({
 export const inventoryItemSchema = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
-  sku: z.string().min(1),
-  title: z.string().min(1),
+  sku: z
+    .string()
+    .regex(
+      /^FK-[A-Z0-9]{6,80}$/,
+      "SKU must be FK- followed by 6–80 uppercase letters or digits.",
+    ),
+  title: z.string().min(1).max(200),
   category: z.string(),
   brand: z.string(),
   model: z.string(),
@@ -221,17 +226,32 @@ export const inventoryItemSchema = z.object({
   updatedAt: isoDateString,
 });
 
-export const settingsSchema = z.object({
-  displayName: z.string().max(80),
-  storeName: z.string().max(100),
-  location: z.string().max(120),
-  originZip: z.string().regex(/^\d{0,10}$/, "Use a valid ZIP or postal code"),
-  handlingTimeDays: z.number().int().min(1).max(30),
-  defaultMarketplace: z.literal("ebay"),
-  acceptOffers: z.boolean(),
-  currency: z.literal("USD"),
-  updatedAt: isoDateString,
-}) satisfies z.ZodType<AppSettings>;
+export const settingsSchema = z
+  .object({
+    displayName: z.string().trim().max(80),
+    storeName: z.string().trim().max(100),
+    defaultMarketplace: z.literal("ebay"),
+    currency: z.literal("USD"),
+    updatedAt: isoDateString,
+  })
+  .strict() satisfies z.ZodType<AppSettings>;
+
+/** Only privacy-minimized profile fields are patchable; unknown fields are rejected. */
+export const settingsPatchSchema = z
+  .object({
+    displayName: z.string().trim().max(80).optional(),
+    storeName: z.string().trim().max(100).optional(),
+  })
+  .strict();
+
+/** Explicit confirmation required for destructive account erasure. */
+export const accountDeletionRequestSchema = z
+  .object({
+    confirmation: z.literal("DELETE", {
+      message: 'Type "DELETE" to confirm account erasure.',
+    }),
+  })
+  .strict();
 
 // ---- API request schemas -------------------------------------------------
 
@@ -414,7 +434,7 @@ export const ebayAiEditDraftSchema = z.object({
 });
 
 export const itemDetailsPatchSchema = z.object({
-  title: z.string().trim().min(1, "Title is required").max(120, "Title is too long"),
+  title: z.string().trim().min(1, "Title is required").max(200, "Title is too long"),
   brand: z.string().trim().max(80),
   model: z.string().trim().max(80),
   category: z.string().trim().max(140),
