@@ -572,8 +572,7 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     expect(publication.message).toContain("return policy ret-1");
 
     const createOffer = calls.find(
-      (call) =>
-        call.method === "POST" && call.url.endsWith("/sell/inventory/v1/offer"),
+      (call) => call.method === "POST" && call.url.endsWith("/sell/inventory/v1/offer"),
     );
     expect(createOffer).toBeDefined();
     const offerBody = JSON.parse(createOffer!.body!);
@@ -629,7 +628,9 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       "GET /sell/inventory/v1/offer",
     ]);
     expect(
-      calls.some((call) => call.method === "PUT" && call.url.includes("/inventory_item/")),
+      calls.some(
+        (call) => call.method === "PUT" && call.url.includes("/inventory_item/"),
+      ),
     ).toBe(false);
     expect(
       calls.some((call) => call.method === "POST" && call.url.endsWith("/offer")),
