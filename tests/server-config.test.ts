@@ -438,6 +438,18 @@ describe("strict configuration and AI routing", () => {
     });
   });
 
+  it("omits x-opencode-session unless OPENCODE_SESSION_ID is explicitly configured", () => {
+    process.env.OPENCODE_API_KEY = "oc_sk_session_test";
+    const gateway = getAiGatewayConfig("opencode");
+    expect(gateway?.extraHeaders).toEqual({});
+    expect(gateway?.extraHeaders).not.toHaveProperty("x-opencode-session");
+
+    process.env.OPENCODE_SESSION_ID = "ses_explicit";
+    expect(getAiGatewayConfig("opencode")?.extraHeaders).toEqual({
+      "x-opencode-session": "ses_explicit",
+    });
+  });
+
   it("uses the OpenCode model for both roles when only OPENCODE_MODEL is set", () => {
     process.env.OPENCODE_API_KEY = "oc_sk_shared_model";
     process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";

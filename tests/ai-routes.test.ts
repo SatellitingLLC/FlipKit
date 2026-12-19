@@ -114,7 +114,12 @@ function demoAnalysis() {
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.requireServerUser.mockResolvedValue({
-    supabase: {},
+    supabase: {
+      rpc: vi.fn(async () => ({
+        data: [{ allowed: true, retry_after_seconds: 0, remaining: 10 }],
+        error: null,
+      })),
+    },
     user: { id: USER_ID },
   });
   mocks.photoListByItem.mockResolvedValue([]);
