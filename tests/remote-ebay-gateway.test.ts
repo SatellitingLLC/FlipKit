@@ -39,7 +39,13 @@ function stubFetch(handler: (call: MockCall) => { status?: number; body: unknown
       headers[key.toLowerCase()] = value;
     });
     const body = typeof init?.body === "string" ? init.body : null;
-    const call: MockCall = { url, method: init?.method ?? "GET", headers, body, cache: init?.cache };
+    const call: MockCall = {
+      url,
+      method: init?.method ?? "GET",
+      headers,
+      body,
+      cache: init?.cache,
+    };
     calls.push(call);
     const mocked = handler(call);
     return new Response(JSON.stringify(mocked.body ?? null), {

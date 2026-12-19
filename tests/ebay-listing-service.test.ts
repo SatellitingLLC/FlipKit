@@ -790,7 +790,11 @@ describe("eBay Trading API error parsing", () => {
       };
     });
     await expect(
-      ebayTradingCall(config(shortClientId), "EndFixedPriceItem", "<ItemID>123456789001</ItemID>"),
+      ebayTradingCall(
+        config(shortClientId),
+        "EndFixedPriceItem",
+        "<ItemID>123456789001</ItemID>",
+      ),
     ).rejects.toThrow("eBay EndFixedPriceItem failed: Listing has ended.");
   });
 

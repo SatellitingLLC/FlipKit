@@ -67,9 +67,8 @@ function collectTradingErrors(root: Record<string, unknown>): TradingError[] {
     if (!entry || typeof entry !== "object") continue;
     // Trading API errors put ErrorCode/ShortMessage/LongMessage directly inside each
     // repeated <Errors> element. Keep a defensive fallback for nested <Error> payloads.
-    const nested = asArray(entry.Error).filter(
-      (candidate): candidate is TradingError =>
-        Boolean(candidate && typeof candidate === "object"),
+    const nested = asArray(entry.Error).filter((candidate): candidate is TradingError =>
+      Boolean(candidate && typeof candidate === "object"),
     );
     if (nested.length > 0) errors.push(...nested);
     else errors.push(entry);
