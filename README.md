@@ -99,7 +99,7 @@ Then add provider credentials for whichever live services you want:
   - Model/base overrides: `OPENCODE_MODEL`/`OPENCODE_VISION_MODEL`/`OPENCODE_TEXT_MODEL`/`OPENCODE_BASE_URL` and `OPENROUTER_MODEL`/`OPENROUTER_VISION_MODEL`/`OPENROUTER_TEXT_MODEL`/`OPENROUTER_BASE_URL`.
   - Force a provider with `AI_PROVIDER`/`LISTING_PROVIDER` set to `opencode`, `openrouter`, or `demo`. The legacy value `openai` is treated as `auto` (it no longer calls OpenAI directly). Explicit `demo` runs clearly labeled deterministic providers inside a connected workspace.
 - **eBay research:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` (application keyset with Buy API access). `RESEARCH_PROVIDER=ebay_browse` is the default; set `RESEARCH_PROVIDER=demo` to fall back explicitly.
-- **eBay listing management + publishing:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN` (user token with Sell Inventory and Trading API scopes), `EBAY_FULFILLMENT_POLICY_ID`, `EBAY_PAYMENT_POLICY_ID`, `EBAY_RETURN_POLICY_ID`, `EBAY_MERCHANT_LOCATION_KEY`, **`EBAY_SELLER_USER_IDS` (comma-separated Supabase user UUIDs allowed to use the connected eBay seller account)**, and optionally `EBAY_MARKETPLACE_ID` (default `EBAY_US`), `EBAY_ENVIRONMENT` (`production` or `sandbox`), and `EBAY_TRADING_COMPATIBILITY_LEVEL` (default `1323`). `MARKETPLACE_PROVIDER=ebay` is the default; set `MARKETPLACE_PROVIDER=demo` to simulate the eBay workspace and publishing in connected mode.
+- **eBay listing management + publishing:** `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_REFRESH_TOKEN` (user token with Sell Inventory and Trading API scopes), `EBAY_FULFILLMENT_POLICY_ID`, `EBAY_PAYMENT_POLICY_ID`, `EBAY_RETURN_POLICY_ID`, `EBAY_MERCHANT_LOCATION_KEY`, **`EBAY_SELLER_USER_IDS` (comma-separated Supabase user UUIDs allowed to use the connected eBay seller account)**, and optionally `EBAY_MARKETPLACE_ID` (default `EBAY_US`), `EBAY_ENVIRONMENT` (`production` or `sandbox`), `EBAY_TRADING_COMPATIBILITY_LEVEL` (default `1323`), and `EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID` (fulfillment policy offering free shipping for `free_shipping` drafts; `buyer_pays` drafts use `EBAY_FULFILLMENT_POLICY_ID`, and unset free-shipping policies fail closed with 409 `EBAY_FULFILLMENT_POLICY_UNSUPPORTED`). `MARKETPLACE_PROVIDER=ebay` is the default; set `MARKETPLACE_PROVIDER=demo` to simulate the eBay workspace and publishing in connected mode.
   - FlipKit uses one deployment-wide eBay seller refresh token, so live eBay publishing, listing sync, AI refresh, revisions, and endings are **restricted to the Supabase user IDs listed in `EBAY_SELLER_USER_IDS`**. If the variable is missing, live eBay actions report unconfigured; an authenticated user not on the list receives HTTP 403. Other signed-in users can still use their own personal inventory (with `MARKETPLACE_PROVIDER=demo` or non-eBay providers).
   - The eBay workspace lists every active listing and handles external listing edits/endings through the Trading API (`GetMyeBaySelling`, `GetItem`, `ReviseFixedPriceItem`/`ReviseItem`, `EndFixedPriceItem`/`EndItem`), so identity/policies are not required for those read/revise/end calls — only OAuth credentials with a refresh token. Publishing, and revisions/endings for FlipKit-created (`FK-`) listings, additionally use the Sell Inventory API with your policies and merchant location.
 - Missing credentials do **not** silently fall back. `/api/config` reports the provider as not configured with the missing environment variable names, and the UI disables the action with an explanation. In local mode, `auto` AI without an OpenCode key falls back to demo with an explicit label; connected mode reports it as unconfigured (HTTP 503).
@@ -121,7 +121,7 @@ Visit `/login`, create an account, confirm your email if required, and sign in. 
 - Live publishing requires a **numeric eBay category ID** in the Listing editor (`Category ID` field). Demo drafts leave it blank on purpose.
 - Publishing is persisted on the server before the response is returned so a closed tab cannot leave the item looking unpublished after eBay succeeded; retrying an interrupted attempt recovers the existing published eBay listing by SKU instead of creating a duplicate.
 - Publishing uses the item's stable FlipKit SKU (the full item UUID hex, e.g. `FK-…`). If that SKU already has a published offer recorded as live, FlipKit stops with a clear message rather than creating a duplicate listing.
-- Business policies, merchant location, and the refresh token must already exist in your eBay account. Price edits are only supported for fixed-price listings; multi-variation listings are shown and revised at the listing level only.
+- Business policies, merchant location, and the refresh token must already exist in your eBay account. Publishing selects the fulfillment policy from the draft shipping strategy: `buyer_pays` uses `EBAY_FULFILLMENT_POLICY_ID`, while `free_shipping` requires optional `EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID` and fails closed before any eBay request when it is unset. Publication messages report the applied fulfillment/return policy IDs and note that draft shipping cost and return notes are not sent separately. Price edits are only supported for fixed-price listings; multi-variation listings are shown and revised at the listing level only.
 - **Start with `EBAY_ENVIRONMENT=sandbox`.** The live adapters have only been exercised against mocked HTTP responses in tests, not a real eBay account. The AI refresh and listing management flows make real changes to your live seller account when applied — review every draft carefully.
 
 ### Integration status matrix
@@ -247,7 +247,7 @@ More detail is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Testing
 
-Current verified suite: **104 Vitest unit/integration tests** across 15 files and **8 Playwright E2E runs** (4 end-to-end scenarios × mobile + desktop Chromium).
+Current verified suite: **166 Vitest unit/integration tests** across 19 files and **8 Playwright E2E runs** (4 end-to-end scenarios × mobile + desktop Chromium).
 
 - **Vitest** (Node + `fake-indexeddb`):
   - `tests/pricing.test.ts` — charm pricing, percentiles, quotes, condition multipliers, determinism
@@ -259,12 +259,16 @@ Current verified suite: **104 Vitest unit/integration tests** across 15 files an
   - `tests/server-config.test.ts` — runtime mode, OpenCode/OpenRouter routing, legacy `openai` alias, eBay config status, no secret leakage
   - `tests/provider-routing.test.ts` — server AI/eBay provider resolution, seller-owner allowlist authorization, explicit demo overrides, no silent connected fallback
   - `tests/auth-redirect.test.ts` — post-auth redirect sanitization (protocol-relative, backslash, off-site, and control-character targets)
+  - `tests/login-redirect.test.ts` — login `next` sanitization using the shared same-origin resolver (query/hash preservation and hostile targets)
+  - `tests/proxy-redirect.test.ts` — authenticated `/login` proxy redirects preserve query/hash and fall back to `/` for hostile targets
   - `tests/photos-repository.test.ts` — connected photo signed-URL refresh and safe object cleanup on metadata failures
   - `tests/ai-gateway.test.ts` — mocked HTTP verification of OpenCode Console (`x-opencode-session`) and OpenRouter (model slugs + attribution headers) structured-output gateways and safe error mapping
   - `tests/ebay-demo.test.ts` — demo eBay seller account (imported + FlipKit listings), AI refresh drafts, revisions/persistence, ending, reset, draft patch diffing
   - `tests/ebay-listing-service.test.ts` — mocked trading XML (`GetMyeBaySelling` pagination, `GetItem`, `Revise*`, `End*`) and Inventory API offer revise/withdraw flows + errors
   - `tests/ebay-ai-edit.test.ts` — AI edit service combining provider copy + FlipKit pricing formula, warnings when research fails, OpenAI-compatible revision gateway validation
   - `tests/live-adapters.test.ts` — mocked HTTP verification of eBay Browse research and Sell publishing adapter payloads/errors
+  - `tests/marketplace-routes.test.ts` — seller-scoped eBay route tests for authentication, allowlist 503/403/owner access, and publish persistence/error paths
+  - `tests/remote-ebay-gateway.test.ts` — connected eBay gateway envelope unwrapping, request methods/paths, and schema-valid response parsing
 - **Playwright** (`tests/e2e/flipkit.spec.ts`, mobile Chrome + desktop Chrome):
   - First-run onboarding, sample data, search/filter, profile persistence, cancel/confirm reset
   - Full capture flow with real upload, Sharp enhance, demo analysis, edits, persistence through reloads, second photo, enhance all, compare, cover, custom price/cost, shipping weight, listing edit, demo publish
@@ -288,6 +292,7 @@ The initial build lives on the feature branch `feat/flipkit-initial-product` and
 - **Trading API compatibility.** `EBAY_TRADING_COMPATIBILITY_LEVEL` defaults to `1323`; override it on the server if your eBay app requires a different Trading API version.
 - **Research depth.** eBay Browse gives active asking prices; real sold comps require Marketplace Insights access. Sell-through/days-to-sell figures only exist for demo comps.
 - **eBay category IDs.** FlipKit does not bundle an eBay taxonomy lookup; live publish requires entering a numeric category ID. A category search/autocomplete backed by eBay's Taxonomy API is a natural next step.
+- **eBay publishing policies.** Fulfillment policy is selected by draft shipping strategy (`free_shipping` requires optional `EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID`; unset fails closed with 409 `EBAY_FULFILLMENT_POLICY_UNSUPPORTED`). Payment and return policies come from deployment config, and draft shipping cost/return notes are not sent separately — publication results report the applied policy IDs and disclose this.
 - **Fees & shipping** are planning estimates, not carrier or category-exact rates.
 - **Image enhancement** is a single conservative studio preset. Cropping, background removal, and before/after slider are future enhancements.
 - **Local mode** is per-browser/device with no sync or export/import yet. Multiple users are supported in connected mode via RLS; local mode is intentionally single-owner.
