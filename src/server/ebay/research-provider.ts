@@ -7,7 +7,7 @@ import type {
   ResearchInput,
 } from "@/features/research/types";
 import type { EbayServerConfig } from "./client";
-import { ebayErrorMessage, ebayFetch } from "./client";
+import { EbayRateLimitError, ebayErrorMessage, ebayFetch } from "./client";
 import { ProviderRequestError } from "@/lib/errors";
 
 type BrowseItemSummary = {
@@ -44,7 +44,7 @@ export class EbayBrowseResearchProvider implements MarketResearchProvider {
       limit: "20",
       filter: "buyingOptions:{FIXED_PRICE}",
     });
-    const { status, data } = await ebayFetch(this.config, {
+    const { status, data, retryAfter } = await ebayFetch(this.config, {
       method: "GET",
       path: `/buy/browse/v1/item_summary/search?${params.toString()}`,
       tokenKind: "app",
@@ -58,13 +58,14 @@ export class EbayBrowseResearchProvider implements MarketResearchProvider {
         );
       }
       if (status === 429) {
-        throw new ProviderRequestError(
-          "eBay rate-limited the research request. Try again shortly.",
-          429,
+        const suffix = retryAfter ? ` Retry-After: ${retryAfter}.` : "";
+        throw new EbayRateLimitError(
+          `eBay rate-limited the research request. Try again shortly.${suffix}`,
+          retryAfter,
         );
       }
       throw new ProviderRequestError(
-        `eBay Browse research failed (${status}): ${ebayErrorMessage(data, "unexpected response")}`,
+        `eBay Browse research failed (${status}): ${ebayErrorMessage(data, "unexpected response", [this.config.clientSecret, this.config.refreshToken])}`,
         502,
       );
     }

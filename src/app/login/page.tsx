@@ -195,7 +195,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
               proper listing.
             </span>
           </h2>
-          <p className="mt-5 text-[15px] leading-relaxed text-paper/65">
+          <p className="mt-5 text-[15px] leading-relaxed text-paper/80">
             Capture items from your phone, let FlipKit handle the research and copy, and
             keep every draft, photo, and price in one calm workspace.
           </p>
@@ -212,7 +212,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
             ))}
           </ul>
         </div>
-        <p className="relative text-[11px] text-paper/40">
+        <p className="relative text-[11px] text-paper/80">
           FlipKit · Connected workspace · Sign in to access your private inventory.
         </p>
       </aside>
@@ -229,33 +229,45 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
             <ShieldCheck className="size-4 text-success" /> Secure workspace sign-in
           </div>
 
-          <div className="inline-flex rounded-full border border-line bg-paper p-1">
+          <div
+            className="inline-flex rounded-full border border-line bg-paper p-1"
+            role="group"
+            aria-label="Account access mode"
+          >
             <button
               type="button"
+              aria-pressed={mode === "signin"}
               onClick={() => {
                 setMode("signin");
                 setError(null);
               }}
-              className={`h-9 cursor-pointer rounded-full px-4 text-[13px] font-bold transition-colors ${
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest ${
                 mode === "signin"
                   ? "bg-forest text-paper shadow-sm"
-                  : "text-muted hover:text-ink"
+                  : "text-muted hover:bg-ink/[0.05] hover:text-ink"
               }`}
             >
+              {mode === "signin" ? (
+                <CheckCircle2 className="size-3.5" aria-hidden="true" />
+              ) : null}
               Sign in
             </button>
             <button
               type="button"
+              aria-pressed={mode === "signup"}
               onClick={() => {
                 setMode("signup");
                 setError(null);
               }}
-              className={`h-9 cursor-pointer rounded-full px-4 text-[13px] font-bold transition-colors ${
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest ${
                 mode === "signup"
                   ? "bg-forest text-paper shadow-sm"
-                  : "text-muted hover:text-ink"
+                  : "text-muted hover:bg-ink/[0.05] hover:text-ink"
               }`}
             >
+              {mode === "signup" ? (
+                <CheckCircle2 className="size-3.5" aria-hidden="true" />
+              ) : null}
               Create account
             </button>
           </div>
@@ -272,7 +284,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
           </p>
 
           {urlError ? (
-            <Notice tone="warning" className="mt-4" compact>
+            <Notice tone="warning" role="status" className="mt-4" compact>
               {urlError}
             </Notice>
           ) : null}
@@ -353,8 +365,13 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
           </form>
 
           {submitting ? (
-            <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted">
-              <Loader2 className="size-3.5 animate-spin" /> Talking to Supabase Auth…
+            <p
+              className="mt-3 flex items-center justify-center gap-2 text-xs text-muted"
+              role="status"
+              aria-live="polite"
+            >
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />{" "}
+              {mode === "signin" ? "Signing in…" : "Creating your account…"}
             </p>
           ) : null}
 
@@ -383,7 +400,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
 
 function AuthFrame({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
+    <main className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
       <div className="mb-6">
         <Logo />
       </div>
@@ -391,6 +408,6 @@ function AuthFrame({ children }: { children: React.ReactNode }) {
       <p className="mt-6 text-center text-[11px] text-muted-soft">
         FlipKit · Mobile-first resale inventory studio
       </p>
-    </div>
+    </main>
   );
 }

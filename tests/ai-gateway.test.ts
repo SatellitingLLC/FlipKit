@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
-import { ProviderRequestError } from "@/lib/errors";
+import { ProviderRequestError, ValidationError } from "@/lib/errors";
 import { analysisSchema, listingDraftSchema } from "@/lib/schemas";
-import type { AiGatewayConfig } from "@/lib/config/server";
+import { getAiGatewayConfig, type AiGatewayConfig } from "@/lib/config/server";
 import { GatewayAnalysisProvider } from "@/server/ai/gateway-analysis-provider";
 import { GatewayListingProvider } from "@/server/ai/gateway-listing-provider";
 
@@ -47,6 +47,7 @@ function stubFetch(handler: (call: MockCall) => MockResponse) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const cameraSeed: SampleSeed = {
@@ -75,7 +76,7 @@ const openCodeConfig: AiGatewayConfig = {
   visionModel: "gpt-6-luna",
   textModel: "gpt-6-luna",
   extraHeaders: { "x-opencode-session": "ses_flipkit_test" },
-  role: "local",
+  role: "preview",
 };
 
 const openRouterConfig: AiGatewayConfig = {
@@ -139,7 +140,7 @@ const sampleImage = {
   dataUrl: "data:image/jpeg;base64,AAAA",
 };
 
-describe("OpenCode Console gateway (local testing provider)", () => {
+describe("OpenCode Console gateway (non-production / preview provider)", () => {
   it("calls the OpenCode Console endpoint with its key + session header and maps vision analysis", async () => {
     const { calls } = stubFetch(() => chatResponse(analysisPayload));
     const provider = new GatewayAnalysisProvider(openCodeConfig);
@@ -197,19 +198,23 @@ describe("OpenCode Console gateway (local testing provider)", () => {
     expect(analysisSchema.safeParse(analysis).success).toBe(true);
   });
 
-  it("rejects whitespace-only analysis titles instead of returning schema-invalid output", async () => {
+  it("rejects whitespace-only analysis titles with a safe 502 provider error", async () => {
     stubFetch(() => chatResponse({ ...analysisPayload, title: "   " }));
-    await expect(
-      new GatewayAnalysisProvider(openCodeConfig).analyze({
-        hint: "Nikon camera",
-        photoCount: 1,
-        images: [sampleImage],
-      }),
-    ).rejects.toThrow("did not match the expected format");
+    const failure = new GatewayAnalysisProvider(openCodeConfig).analyze({
+      hint: "Nikon camera",
+      photoCount: 1,
+      images: [sampleImage],
+    });
+    await expect(failure).rejects.toBeInstanceOf(ProviderRequestError);
+    await expect(failure).rejects.toMatchObject({
+      code: "PROVIDER_REQUEST_FAILED",
+      status: 502,
+    });
+    await expect(failure).rejects.toThrow("did not match the expected format");
   });
 
   it("writes listing drafts through OpenCode Console with the configured text model", async () => {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const item = buildSampleItem(cameraSeed, "preview-user", NOW);
     const { calls } = stubFetch(() => chatResponse(listingPayload));
     const provider = new GatewayListingProvider(openCodeConfig);
     const listing = await provider.generate(item);
@@ -224,12 +229,117 @@ describe("OpenCode Console gateway (local testing provider)", () => {
     expect(JSON.parse(calls[0]!.body!).model).toBe("gpt-6-luna");
   });
 
-  it("requires a photo for live vision analysis without calling the API", async () => {
+  it("requires a photo for live vision analysis with a ValidationError(400) without calling the API", async () => {
     const { fn } = stubFetch(() => chatResponse({}));
     const provider = new GatewayAnalysisProvider(openCodeConfig);
-    await expect(
-      provider.analyze({ hint: "camera", photoCount: 0, images: [] }),
-    ).rejects.toThrow("at least one attached photo");
+    const failure = provider.analyze({ hint: "camera", photoCount: 0, images: [] });
+    await expect(failure).rejects.toBeInstanceOf(ValidationError);
+    await expect(failure).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      status: 400,
+    });
+    await expect(failure).rejects.toThrow("at least one attached photo");
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("never echoes provider-controlled error bodies or refusal text into client errors", async () => {
+    const marker = "SYNTHETIC-PII-MARKER-9f3a";
+    stubFetch(() => ({
+      status: 500,
+      body: { error: { message: `upstream failure for ${marker}` } },
+    }));
+    const failure = new GatewayAnalysisProvider(openCodeConfig).analyze({
+      hint: "camera",
+      photoCount: 1,
+      images: [sampleImage],
+    });
+    await expect(failure).rejects.toBeInstanceOf(ProviderRequestError);
+    await expect(failure).rejects.toThrow("request failed (500)");
+    await expect(failure).rejects.not.toThrow(marker);
+
+    stubFetch(() => ({
+      status: 200,
+      body: {
+        choices: [{ message: { refusal: `I cannot process ${marker}`, content: null } }],
+      },
+    }));
+    const refusalFailure = new GatewayAnalysisProvider(openCodeConfig).analyze({
+      hint: "camera",
+      photoCount: 1,
+      images: [sampleImage],
+    });
+    await expect(refusalFailure).rejects.toBeInstanceOf(ProviderRequestError);
+    await expect(refusalFailure).rejects.toMatchObject({
+      code: "PROVIDER_REQUEST_FAILED",
+      status: 502,
+    });
+    await expect(refusalFailure).rejects.not.toThrow(marker);
+  });
+
+  it("omits x-opencode-session by default so two users never share a static identifier", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "oc_sk_preview_only");
+    vi.stubEnv("OPENCODE_SESSION_ID", "");
+    const config = getAiGatewayConfig("opencode");
+    expect(config).not.toBeNull();
+    expect(config!.extraHeaders["x-opencode-session"]).toBeUndefined();
+
+    const { calls } = stubFetch(() => chatResponse(analysisPayload));
+    await new GatewayAnalysisProvider(config!).analyze({
+      hint: "user A camera",
+      photoCount: 1,
+      images: [sampleImage],
+    });
+    await new GatewayAnalysisProvider(config!).analyze({
+      hint: "user B camera",
+      photoCount: 1,
+      images: [sampleImage],
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.headers["x-opencode-session"]).toBeUndefined();
+    expect(calls[1]!.headers["x-opencode-session"]).toBeUndefined();
+
+    vi.stubEnv("OPENCODE_SESSION_ID", "ses_explicit_operator");
+    const explicit = getAiGatewayConfig("opencode");
+    expect(explicit?.extraHeaders["x-opencode-session"]).toBe("ses_explicit_operator");
+  });
+
+  it("does not send internal condition notes or sensitive inventory fields to the live listing prompt", async () => {
+    const item = {
+      ...buildSampleItem(cameraSeed, "preview-user", NOW),
+      conditionNotes: "INTERNAL-NOTES-MARKER-7c1b",
+      costBasisCents: 987654,
+      acquisitionSource: "ACQUISITION-MARKER",
+      acquisitionDate: "2025-05-05",
+      location: "LOCATION-MARKER",
+    };
+    const { calls } = stubFetch(() => chatResponse(listingPayload));
+    const listing = await new GatewayListingProvider(openCodeConfig).generate(item);
+    const outbound = calls[0]!.body!;
+    expect(outbound).not.toContain("INTERNAL-NOTES-MARKER-7c1b");
+    expect(outbound).not.toContain("ACQUISITION-MARKER");
+    expect(outbound).not.toContain("LOCATION-MARKER");
+    expect(outbound).not.toContain("conditionNotes");
+    expect(outbound).not.toContain("costBasisCents");
+    expect(outbound).not.toContain("987654");
+    expect(listing.description).not.toContain("INTERNAL-NOTES-MARKER-7c1b");
+  });
+
+  it("requires explicit shipping measurements for live listing generation instead of demo defaults", async () => {
+    const item = {
+      ...buildSampleItem(cameraSeed, "preview-user", NOW),
+      weightOz: null,
+      dimensions: null,
+      fragile: false,
+      shipping: null,
+    };
+    const { fn } = stubFetch(() => chatResponse(listingPayload));
+    const failure = new GatewayListingProvider(openCodeConfig).generate(item);
+    await expect(failure).rejects.toBeInstanceOf(ValidationError);
+    await expect(failure).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      status: 400,
+    });
+    await expect(failure).rejects.toThrow("packed weight and package dimensions");
     expect(fn).not.toHaveBeenCalled();
   });
 
@@ -306,7 +416,7 @@ describe("OpenRouter gateway (production provider)", () => {
   });
 
   it("truncates oversized condition descriptions to the listing schema contract", async () => {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const item = buildSampleItem(cameraSeed, "preview-user", NOW);
     stubFetch(() =>
       chatResponse({ ...listingPayload, conditionDescription: "c".repeat(1200) }),
     );
@@ -318,7 +428,7 @@ describe("OpenRouter gateway (production provider)", () => {
 
   it("normalizes every listing draft field to the shared listingDraftSchema bounds", async () => {
     const item = {
-      ...buildSampleItem(cameraSeed, "local-owner", NOW),
+      ...buildSampleItem(cameraSeed, "preview-user", NOW),
       quantity: 150,
     };
     stubFetch(() =>
@@ -355,8 +465,20 @@ describe("OpenRouter gateway (production provider)", () => {
     expect(listingDraftSchema.safeParse(listing).success).toBe(true);
   });
 
+  it("maps listing response format mismatches to a safe 502 ProviderRequestError", async () => {
+    const item = buildSampleItem(cameraSeed, "preview-user", NOW);
+    stubFetch(() => chatResponse({ title: "" }));
+    const failure = new GatewayListingProvider(openRouterConfig).generate(item);
+    await expect(failure).rejects.toBeInstanceOf(ProviderRequestError);
+    await expect(failure).rejects.toMatchObject({
+      code: "PROVIDER_REQUEST_FAILED",
+      status: 502,
+    });
+    await expect(failure).rejects.toThrow("did not match the expected format");
+  });
+
   it("creates OpenRouter listing drafts, truncates titles, and drops non-numeric category IDs", async () => {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const item = buildSampleItem(cameraSeed, "preview-user", NOW);
     const { calls } = stubFetch(() =>
       chatResponse({ ...listingPayload, categoryId: "cameras-not-a-number" }),
     );

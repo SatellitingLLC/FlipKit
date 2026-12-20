@@ -11,7 +11,7 @@ import {
   Truck,
   Weight,
 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ import { Notice } from "@/components/ui/notice";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { InventoryItem, ItemDimensions } from "../types";
+import { validateShippingInputs } from "./form-validation";
 
 function numToInput(value: number | null | undefined): string {
   if (value === null || value === undefined) return "";
@@ -49,6 +50,9 @@ export function ShippingTab({
 }) {
   const uid = useId();
   const weightId = `${uid}-shipping-weight`;
+  const lengthId = `${uid}-shipping-length`;
+  const widthId = `${uid}-shipping-width`;
+  const heightId = `${uid}-shipping-height`;
   const shipping = item.shipping;
   const [weight, setWeight] = useState(() =>
     numToInput(item.weightOz ?? shipping?.package.weightOz),
@@ -80,31 +84,30 @@ export function ShippingTab({
     setFragile(item.fragile ?? current?.package.fragile ?? false);
   }
 
-  const parsed = useMemo(() => {
-    const w = Number(weight);
-    const l = Number(length);
-    const wd = Number(width);
-    const h = Number(height);
-    const valid = [w, l, wd, h].every((value) => Number.isFinite(value) && value > 0);
-    return { w, l, wd, h, valid };
-  }, [weight, length, width, height]);
+  const validation = validateShippingInputs({ weight, length, width, height });
+  const fieldIds = {
+    weight: weightId,
+    length: lengthId,
+    width: widthId,
+    height: heightId,
+  };
 
   async function handleSave() {
-    if (!parsed.valid) {
-      toast.error("Enter a weight and package dimensions greater than zero.");
-      return;
-    }
-    if (parsed.w > 1120 || parsed.l > 108 || parsed.wd > 108 || parsed.h > 108) {
-      toast.error(
-        "Those measurements exceed standard parcel limits. Double-check inches and ounces.",
-      );
+    if (!validation.valid || !validation.parsed) {
+      if (validation.firstInvalid) {
+        document.getElementById(fieldIds[validation.firstInvalid])?.focus();
+      }
       return;
     }
     setSaving(true);
     try {
       await onSaveShipping(
-        Math.round(parsed.w),
-        { lengthIn: parsed.l, widthIn: parsed.wd, heightIn: parsed.h },
+        Math.round(validation.parsed.w),
+        {
+          lengthIn: validation.parsed.l,
+          widthIn: validation.parsed.wd,
+          heightIn: validation.parsed.h,
+        },
         fragile,
       );
       toast.success("Shipping plan updated", {
@@ -122,13 +125,16 @@ export function ShippingTab({
   if (!shipping) {
     return (
       <div className="space-y-5">
-        <Notice tone="info" title="Build a shipping plan">
-          Add the packed weight and box dimensions and FlipKit will estimate carrier
-          costs, suggest who pays shipping, and add packaging notes. These are planning
-          estimates, not live carrier rates.
+        <Notice tone="warning" role="status" title="Shipping measurements missing">
+          Add the packed weight and box dimensions below to calculate a shipping estimate.
+          FlipKit will not generate estimates from demo defaults. Estimates are planning
+          guidance, not live carrier rates.
         </Notice>
         <PackageForm
           weightId={weightId}
+          lengthId={lengthId}
+          widthId={widthId}
+          heightId={heightId}
           weight={weight}
           setWeight={setWeight}
           length={length}
@@ -141,6 +147,7 @@ export function ShippingTab({
           setFragile={setFragile}
           saving={saving}
           disabled={busy !== null}
+          errors={validation.errors}
           onSave={handleSave}
           buttonLabel="Calculate shipping plan"
         />
@@ -163,6 +170,7 @@ export function ShippingTab({
       {stale ? (
         <Notice
           tone="warning"
+          role="status"
           title="Your asking price changed since this estimate"
           action={
             <Button
@@ -197,24 +205,24 @@ export function ShippingTab({
                 >
                   {recommended.carrier} {recommended.service}
                 </p>
-                <p className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-paper/65">
+                <p className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-paper/80">
                   <span className="font-bold text-paper">
                     {formatMoney(recommended.costCents)} estimated label
                   </span>
-                  <span className="text-paper/25">|</span>
+                  <span className="text-paper/80">|</span>
                   <span>
                     {recommended.daysMin}–{recommended.daysMax} business days
                   </span>
                   {recommended.tracking ? (
                     <>
-                      <span className="text-paper/25">|</span>
+                      <span className="text-paper/80">|</span>
                       <span>Tracking included</span>
                     </>
                   ) : null}
                 </p>
               </div>
               <div className="rounded-3xl bg-white/[0.08] p-4 sm:min-w-[210px]">
-                <p className="text-[10px] font-extrabold tracking-[0.14em] text-paper/50 uppercase">
+                <p className="text-[10px] font-extrabold tracking-[0.14em] text-paper/80 uppercase">
                   Suggested listing strategy
                 </p>
                 <p className="mt-1.5 text-lg font-bold text-lime">
@@ -222,14 +230,14 @@ export function ShippingTab({
                     ? "Offer free shipping"
                     : "Buyer pays shipping"}
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-paper/60">
+                <p className="mt-1 text-xs leading-relaxed text-paper/80">
                   {shipping.freeShippingSuggested
                     ? `Absorb the ${formatMoney(shipping.recommendedCostCents)} label — about ${Math.round((shipping.recommendedCostCents / Math.max(1, shipping.listingPriceCentsUsed)) * 100)}% of your asking price.`
                     : `Charge buyers ${formatMoney(shipping.buyerShippingCents)} at checkout.`}
                 </p>
               </div>
             </div>
-            <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-white/10 pt-4 text-xs font-semibold text-paper/65">
+            <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-white/10 pt-4 text-xs font-semibold text-paper/80">
               <span className="inline-flex items-center gap-1.5">
                 <Box className="size-3.5 text-lime" /> {shipping.package.label} ·{" "}
                 {shipping.package.lengthIn} × {shipping.package.widthIn} ×{" "}
@@ -339,6 +347,9 @@ export function ShippingTab({
         <div className="space-y-5">
           <PackageForm
             weightId={weightId}
+            lengthId={lengthId}
+            widthId={widthId}
+            heightId={heightId}
             weight={weight}
             setWeight={setWeight}
             length={length}
@@ -351,6 +362,7 @@ export function ShippingTab({
             setFragile={setFragile}
             saving={saving}
             disabled={busy !== null}
+            errors={validation.errors}
             onSave={handleSave}
             buttonLabel="Save & recalculate"
             compact
@@ -385,6 +397,9 @@ export function ShippingTab({
 
 function PackageForm({
   weightId,
+  lengthId,
+  widthId,
+  heightId,
   weight,
   setWeight,
   length,
@@ -397,11 +412,15 @@ function PackageForm({
   setFragile,
   saving,
   disabled,
+  errors,
   onSave,
   buttonLabel,
   compact = false,
 }: {
   weightId: string;
+  lengthId: string;
+  widthId: string;
+  heightId: string;
   weight: string;
   setWeight: (value: string) => void;
   length: string;
@@ -414,10 +433,12 @@ function PackageForm({
   setFragile: (value: boolean) => void;
   saving: boolean;
   disabled: boolean;
+  errors: Partial<Record<"weight" | "length" | "width" | "height", string>>;
   onSave: () => void;
   buttonLabel: string;
   compact?: boolean;
 }) {
+  const hasErrors = Object.values(errors).some(Boolean);
   return (
     <Card>
       <CardHeader>
@@ -433,6 +454,7 @@ function PackageForm({
         <Field
           label="Packed weight"
           htmlFor={weightId}
+          error={errors.weight}
           hint="Ounces (16 oz = 1 lb). Include box and packing material."
         >
           <InputAffix
@@ -446,42 +468,39 @@ function PackageForm({
           />
         </Field>
         <div className="grid grid-cols-3 gap-2.5">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-bold text-ink">Length</span>
+          <Field label="Length" htmlFor={lengthId} error={errors.length}>
             <InputAffix
+              id={lengthId}
               inputMode="decimal"
               suffix="in"
               value={length}
               onChange={(event) => setLength(event.target.value)}
               placeholder="12"
-              aria-label="Package length in inches"
               inputClassName="px-2.5"
             />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-bold text-ink">Width</span>
+          </Field>
+          <Field label="Width" htmlFor={widthId} error={errors.width}>
             <InputAffix
+              id={widthId}
               inputMode="decimal"
               suffix="in"
               value={width}
               onChange={(event) => setWidth(event.target.value)}
               placeholder="10"
-              aria-label="Package width in inches"
               inputClassName="px-2.5"
             />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-bold text-ink">Height</span>
+          </Field>
+          <Field label="Height" htmlFor={heightId} error={errors.height}>
             <InputAffix
+              id={heightId}
               inputMode="decimal"
               suffix="in"
               value={height}
               onChange={(event) => setHeight(event.target.value)}
               placeholder="6"
-              aria-label="Package height in inches"
               inputClassName="px-2.5"
             />
-          </label>
+          </Field>
         </div>
         <div className="flex items-center justify-between gap-3 rounded-2xl bg-canvas/70 px-4 py-3">
           <div>
@@ -499,7 +518,7 @@ function PackageForm({
         <Button
           className="w-full"
           loading={saving}
-          disabled={disabled}
+          disabled={disabled || hasErrors}
           onClick={onSave}
           data-testid="save-shipping"
         >

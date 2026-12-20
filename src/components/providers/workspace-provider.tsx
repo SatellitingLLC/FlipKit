@@ -22,7 +22,7 @@ import { demoResearchProvider } from "@/features/research/demo-provider";
 import type { MarketResearchProvider } from "@/features/research/types";
 import { SupabaseSettingsRepository } from "@/features/settings/supabase-repository";
 import type { SettingsRepository } from "@/features/settings/types";
-import { DemoEbayGateway } from "@/features/ebay/demo-gateway";
+import { clearDemoEbayStateForUser, DemoEbayGateway } from "@/features/ebay/demo-gateway";
 import { RemoteEbayGateway } from "@/features/ebay/remote-gateway";
 import type { EbayInventoryGateway } from "@/features/ebay/types";
 import type { PublicConfig } from "@/lib/config/types";
@@ -65,7 +65,10 @@ function clientProviders(config: PublicConfig) {
   const marketplace =
     config.providers.marketplace.id === "demo"
       ? demoMarketplaceAdapter
-      : new RemoteMarketplaceAdapter();
+      : new RemoteMarketplaceAdapter({
+          configured: config.providers.marketplace.configured,
+          label: config.providers.marketplace.label,
+        });
   return { ai, research, listing, marketplace };
 }
 
@@ -86,7 +89,7 @@ function buildWorkspace(
     ...clientProviders(config),
     ebay:
       config.providers.marketplace.id === "demo"
-        ? new DemoEbayGateway()
+        ? new DemoEbayGateway({ userId })
         : new RemoteEbayGateway(),
   };
 }
@@ -95,6 +98,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { config, supabase, reload } = useRuntime();
   const [workspace, setWorkspace] = useState<FlipKitWorkspace | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
 
   useEffect(() => {
     if (!config) return;
@@ -117,6 +121,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           window.location.replace(`/login?next=${encodeURIComponent(next)}`);
           return;
         }
+        setError(null);
         setWorkspace(buildWorkspace(supabase, user.id, config));
       } catch (err) {
         if (!cancelled)
@@ -128,7 +133,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [config, supabase]);
+  }, [config, supabase, retryAttempt]);
+
+  function retryBootstrap() {
+    setError(null);
+    setWorkspace(null);
+    setRetryAttempt((attempt) => attempt + 1);
+    reload();
+  }
+
+  // Clear per-user demo eBay browser state whenever the Supabase session signs out.
+  useEffect(() => {
+    if (!supabase || !workspace?.userId) return;
+    const userId = workspace.userId;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") clearDemoEbayStateForUser(userId);
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [supabase, workspace?.userId]);
 
   if (error === "SUPABASE_NOT_CONFIGURED") {
     return (
@@ -174,7 +200,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
           <p className="mt-2 text-sm text-muted">{error}</p>
           <button
             type="button"
-            onClick={reload}
+            onClick={retryBootstrap}
             className="mt-5 inline-flex h-11 items-center rounded-full bg-forest px-6 text-sm font-semibold text-paper"
           >
             Try again

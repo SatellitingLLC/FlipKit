@@ -2,6 +2,8 @@ import type { EnhancedPhoto } from "@/features/capture/capture-service";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_IMAGE_DIMENSION = 1800;
+/** Kept below the 4.5 MB platform request-body limit for the enhancement upload. */
+export const MAX_ENHANCE_UPLOAD_BYTES = Math.floor(3.5 * 1024 * 1024);
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 export type PreparedImage = {
@@ -120,13 +122,16 @@ export async function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 /**
- * Calls the local Sharp enhancement endpoint. Runs on the Next.js server (same origin) and returns
+ * Calls the same-origin Sharp enhancement endpoint. Runs on the Next.js server and returns
  * a real processed JPEG; nothing is sent to a third party.
  */
 export async function enhanceImageBlob(
   blob: Blob,
   fileName: string,
 ): Promise<EnhancedPhoto> {
+  if (blob.size > MAX_ENHANCE_UPLOAD_BYTES) {
+    throw new Error("Photo is too large to enhance. Maximum size is 3.5 MB.");
+  }
   const form = new FormData();
   form.append("file", blob, fileName);
   let response: Response;

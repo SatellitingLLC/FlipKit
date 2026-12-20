@@ -7,6 +7,7 @@ import type {
   ListingRevisionProposal,
 } from "@/features/ebay/types";
 import type { AiGatewayConfig } from "@/lib/config/server";
+import { ProviderRequestError } from "@/lib/errors";
 import { ebayAiEditDraftSchema } from "@/lib/schemas";
 import {
   buildDemoResearch,
@@ -503,12 +504,16 @@ describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
       ),
     );
     const provider = new GatewayListingRevisionProvider(config);
-    await expect(provider.revise({ listing: lamp, pricing: null })).rejects.toThrow(
-      "did not match the expected format",
-    );
+    const failure = provider.revise({ listing: lamp, pricing: null });
+    await expect(failure).rejects.toBeInstanceOf(ProviderRequestError);
+    await expect(failure).rejects.toMatchObject({
+      code: "PROVIDER_REQUEST_FAILED",
+      status: 502,
+    });
+    await expect(failure).rejects.toThrow("did not match the expected format");
   });
 
-  it("rejects schema-invalid model output", async () => {
+  it("rejects schema-invalid model output with a safe 502 ProviderRequestError", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -522,8 +527,12 @@ describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
       ),
     );
     const provider = new GatewayListingRevisionProvider(config);
-    await expect(provider.revise({ listing: lamp, pricing: null })).rejects.toThrow(
-      "did not match the expected format",
-    );
+    const failure = provider.revise({ listing: lamp, pricing: null });
+    await expect(failure).rejects.toBeInstanceOf(ProviderRequestError);
+    await expect(failure).rejects.toMatchObject({
+      code: "PROVIDER_REQUEST_FAILED",
+      status: 502,
+    });
+    await expect(failure).rejects.toThrow("did not match the expected format");
   });
 });

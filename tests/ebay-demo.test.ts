@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DemoEbayGateway, type DemoKeyValueStorage } from "@/features/ebay/demo-gateway";
+import {
+  clearDemoEbayStateForUser,
+  DemoEbayGateway,
+  demoEbayStorageKey,
+  type DemoKeyValueStorage,
+} from "@/features/ebay/demo-gateway";
 import { buildManualEbayEditDraft, patchFromDraft } from "@/features/ebay/edit-draft";
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
@@ -17,10 +22,10 @@ class TestStorage implements DemoKeyValueStorage {
   }
 }
 
-function gateway(storage = new TestStorage()) {
+function gateway(storage = new TestStorage(), userId = "user-a") {
   return {
     storage,
-    ebay: new DemoEbayGateway({ storage, now: () => NOW }),
+    ebay: new DemoEbayGateway({ storage, now: () => NOW, userId }),
   };
 }
 
@@ -186,6 +191,52 @@ describe("demo eBay inventory gateway", () => {
     expect((await reopened.ebay.get("204800000102")).title).toBe(
       "Mid Century Ceramic Table Lamp Working",
     );
+  });
+
+  it("isolates demo state between two users with opaque non-PII storage keys", async () => {
+    const shared = new TestStorage();
+    const userA = gateway(shared, "user-a@example.com");
+    const userB = gateway(shared, "user-b@example.com");
+    const keyA = demoEbayStorageKey("user-a@example.com");
+    const keyB = demoEbayStorageKey("user-b@example.com");
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toContain("user-a");
+    expect(keyA).not.toContain("example.com");
+    expect(keyB).not.toContain("user-b");
+
+    await userA.ebay.end("204800000102");
+    await userA.ebay.revise("204800000101", { title: "User A changed" });
+    expect((await userA.ebay.list()).listings).toHaveLength(3);
+
+    expect((await userB.ebay.list()).listings).toHaveLength(4);
+    expect((await userB.ebay.get("204800000101")).title).toBe(
+      "Vintage Levis 501 Denim Jeans 34x32",
+    );
+    expect((await userB.ebay.get("204800000102")).title).toContain("Lamp");
+
+    userA.ebay.reset();
+    expect((await userA.ebay.list()).listings).toHaveLength(4);
+    await userB.ebay.revise("204800000101", { title: "User B changed" });
+    clearDemoEbayStateForUser("user-b@example.com", shared);
+    expect((await userB.ebay.get("204800000101")).title).toBe(
+      "Vintage Levis 501 Denim Jeans 34x32",
+    );
+  });
+
+  it("clears only the signing-out user's demo state and removes legacy shared keys", async () => {
+    const shared = new TestStorage();
+    shared.setItem("flipkit-demo-ebay-v2", JSON.stringify({ overrides: {}, ended: [] }));
+    const userA = gateway(shared, "user-a");
+    const userB = gateway(shared, "user-b");
+    await userA.ebay.revise("204800000101", { title: "A title" });
+    await userB.ebay.revise("204800000101", { title: "B title" });
+
+    clearDemoEbayStateForUser("user-a", shared);
+    expect(shared.getItem("flipkit-demo-ebay-v2")).toBeNull();
+    expect((await userA.ebay.get("204800000101")).title).toBe(
+      "Vintage Levis 501 Denim Jeans 34x32",
+    );
+    expect((await userB.ebay.get("204800000101")).title).toBe("B title");
   });
 
   it("produces minimal patches from reviewed manual/AI drafts", async () => {

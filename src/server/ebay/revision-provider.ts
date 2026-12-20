@@ -14,7 +14,7 @@ import {
   truncateTitle,
 } from "@/features/listings/generation";
 import type { AiGatewayConfig } from "@/lib/config/server";
-import { callAiGatewayJson } from "../ai/gateway-client";
+import { callAiGatewayJson, providerFormatError } from "../ai/gateway-client";
 
 const revisionResponseSchema = z.object({
   title: z.string().min(1).max(160),
@@ -60,7 +60,7 @@ const JSON_SCHEMA = {
 
 /**
  * AI listing-refresh provider for existing eBay listings. Uses the same gateway routing as
- * FlipKit's listing writer (OpenCode locally, OpenRouter in production).
+ * FlipKit's listing writer (OpenCode Console for non-production/preview builds, OpenRouter in production).
  */
 export class GatewayListingRevisionProvider implements ListingRevisionProvider {
   readonly id: string;
@@ -132,18 +132,14 @@ export class GatewayListingRevisionProvider implements ListingRevisionProvider {
 
     const parsed = revisionResponseSchema.safeParse(raw);
     if (!parsed.success) {
-      throw new Error(
-        "The AI listing refresh response did not match the expected format.",
-      );
+      throw providerFormatError("listing refresh");
     }
     const data = parsed.data;
     const title = truncateTitle(data.title);
     const description = data.description.trim().slice(0, MAX_LISTING_DESCRIPTION_LENGTH);
     const summary = data.summary.trim();
     if (!title || !description || !summary) {
-      throw new Error(
-        "The AI listing refresh response did not match the expected format.",
-      );
+      throw providerFormatError("listing refresh");
     }
     const specifics = normalizeListingSpecifics(data.itemSpecifics);
     return {
@@ -159,7 +155,7 @@ export class GatewayListingRevisionProvider implements ListingRevisionProvider {
   }
 }
 
-/** Deterministic refresh for explicit demo mode in connected workspaces. */
+/** Deterministic refresh for explicit demo mode in deployed workspaces. */
 export class DemoListingRevisionProvider implements ListingRevisionProvider {
   readonly id = "demo";
   readonly label = "Demo refresh writer";

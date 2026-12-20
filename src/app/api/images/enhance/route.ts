@@ -1,19 +1,36 @@
 import { AppError } from "@/lib/errors";
+import { requireServerUser } from "@/lib/supabase/server";
+import { readRequestBodyWithLimit } from "@/server/ai/request-body";
+import { jsonError } from "@/server/http";
 import {
   ALLOWED_ENHANCE_MIME_TYPES,
+  ENHANCE_INPUT_TOO_LARGE_MESSAGE,
   MAX_ENHANCE_INPUT_BYTES,
+  MAX_ENHANCE_REQUEST_BYTES,
   enhanceImage,
 } from "@/server/images/enhance";
-import { requireServerUser } from "@/lib/supabase/server";
-import { jsonError } from "@/server/http";
+import { enforceUserRateLimit, RATE_LIMITS } from "@/server/rate-limit";
 
 export async function POST(request: Request) {
   try {
-    await requireServerUser();
+    const { supabase } = await requireServerUser();
+    await enforceUserRateLimit(supabase, RATE_LIMITS.imageEnhance);
 
+    const contentType = request.headers.get("content-type");
+    const rawBody = await readRequestBodyWithLimit(
+      request,
+      MAX_ENHANCE_REQUEST_BYTES,
+      ENHANCE_INPUT_TOO_LARGE_MESSAGE,
+    );
     let form: FormData;
     try {
-      form = await request.formData();
+      // Replay the bounded bytes so multipart parsing never buffers past the limit.
+      const replay = new Request("http://localhost/api/images/enhance", {
+        method: "POST",
+        headers: contentType ? { "content-type": contentType } : undefined,
+        body: new Uint8Array(rawBody).buffer,
+      });
+      form = await replay.formData();
     } catch {
       throw new AppError("Send the image as multipart form data.", {
         code: "INVALID_FORM",
@@ -39,7 +56,7 @@ export async function POST(request: Request) {
       });
     }
     if (file.size > MAX_ENHANCE_INPUT_BYTES) {
-      throw new AppError("Image is too large. Maximum size is 15 MB.", {
+      throw new AppError(ENHANCE_INPUT_TOO_LARGE_MESSAGE, {
         code: "IMAGE_TOO_LARGE",
         status: 413,
       });

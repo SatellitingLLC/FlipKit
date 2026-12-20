@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolveSafeNextUrl } from "@/lib/auth/redirect";
 import { getSupabaseConfig } from "@/lib/config/server";
 
-const PUBLIC_PATHS = ["/login", "/auth", "/api/config", "/api/health"];
+const PUBLIC_PATHS = ["/login", "/auth", "/api/config", "/api/health", "/api/ready"];
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some(
@@ -76,7 +76,14 @@ export async function proxy(request: NextRequest) {
 
   if (user && pathname === "/login") {
     const next = request.nextUrl.searchParams.get("next");
-    return NextResponse.redirect(resolveSafeNextUrl(next, request.nextUrl.origin));
+    const redirect = NextResponse.redirect(
+      resolveSafeNextUrl(next, request.nextUrl.origin),
+    );
+    // Preserve any refreshed Supabase session cookies written during getUser().
+    for (const cookie of response.cookies.getAll()) {
+      redirect.cookies.set(cookie);
+    }
+    return redirect;
   }
 
   return response;

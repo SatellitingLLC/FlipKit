@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AiAnalysisProvider } from "@/features/analysis/types";
-import { demoAiAnalysisProvider } from "@/features/analysis/demo-provider";
+import type { AiAnalysisProvider, AnalysisInput } from "@/features/analysis/types";
+import {
+  buildDemoAnalysis,
+  demoAiAnalysisProvider,
+} from "@/features/analysis/demo-provider";
 import {
   captureNewItem,
   type CaptureDeps,
@@ -154,6 +157,18 @@ class InMemoryPhotoRepository implements PhotoRepository {
     return record;
   }
 
+  async updateSortOrder(
+    userId: string,
+    photoId: string,
+    sortOrder: number,
+  ): Promise<PhotoRecord | null> {
+    const photo = this.photos.get(photoId);
+    if (!photo || photo.userId !== userId) return null;
+    const updated = { ...photo, sortOrder };
+    this.photos.set(photoId, updated);
+    return updated;
+  }
+
   async delete(userId: string, photoId: string): Promise<void> {
     const photo = this.photos.get(photoId);
     if (!photo || photo.userId !== userId) return;
@@ -212,7 +227,6 @@ function makeDeps(overrides: Partial<CaptureDeps> = {}): CaptureDeps {
       height: 1000,
       mimeType: "image/jpeg",
     })),
-    toDataUrl: vi.fn(async () => "data:image/jpeg;base64,AAAA"),
     now: () => NOW,
     ...overrides,
   };
@@ -361,6 +375,96 @@ describe("capture flow and analysis pipeline", () => {
     expect(deleteByItem).toHaveBeenCalledTimes(1);
     expect(await inventory.list(USER)).toEqual([]);
     expect(photos.count()).toBe(0);
+  });
+
+  it("clamps a 240-character hint to a <=200-character title while preserving the full hint", async () => {
+    const hint = `${"Vintage camera note ".repeat(11)}Vintage camera note!`;
+    expect(hint).toHaveLength(240);
+    const analyze = vi.fn(async (input: AnalysisInput) => buildDemoAnalysis(input, NOW));
+    const ai: AiAnalysisProvider = {
+      id: "opencode",
+      label: "Preview AI",
+      demo: false,
+      analyze,
+    };
+    const createSpy = vi.spyOn(inventory, "create");
+    const result = await captureNewItem(makeDeps({ ai }), {
+      userId: USER,
+      hint,
+      photos: [jpegPhoto],
+      autoEnhance: false,
+    });
+
+    expect(result.analysisFailed).toBe(false);
+    const createInput = createSpy.mock.calls[0]![0];
+    expect(createInput.hint).toBe(hint);
+    expect(createInput.title?.length).toBeGreaterThan(0);
+    expect(createInput.title!.length).toBeLessThanOrEqual(200);
+    expect(result.item.title.length).toBeLessThanOrEqual(200);
+    const stored = await inventory.get(USER, result.item.id);
+    expect(stored?.title.length).toBeLessThanOrEqual(200);
+    expect(analyze).toHaveBeenCalledTimes(1);
+    expect((analyze.mock.calls[0]![0] as AnalysisInput).hint).toBe(hint);
+  });
+
+  it("passes persisted photo ids to the AI provider instead of base64 image data", async () => {
+    const analyze = vi.fn(async (input: AnalysisInput) => buildDemoAnalysis(input, NOW));
+    const ai: AiAnalysisProvider = {
+      id: "opencode",
+      label: "Preview AI",
+      demo: false,
+      analyze,
+    };
+    const result = await captureNewItem(makeDeps({ ai }), {
+      userId: USER,
+      hint: "Nikon FG-20 camera",
+      photos: [jpegPhoto],
+      autoEnhance: false,
+    });
+    expect(result.analysisFailed).toBe(false);
+    const storedPhotos = await photos.listByItem(USER, result.item.id);
+    const originalIds = storedPhotos
+      .filter((photo) => photo.role === "original")
+      .map((photo) => photo.id);
+    expect(analyze).toHaveBeenCalledTimes(1);
+    const input = analyze.mock.calls[0]![0];
+    expect(input.itemId).toBe(result.item.id);
+    expect(input.photoIds).toEqual(originalIds);
+    expect(input.images).toEqual([]);
+    expect(JSON.stringify(input)).not.toContain("base64");
+  });
+
+  it("does not invent demo shipping defaults for a live analysis item with missing measurements", async () => {
+    const liveAnalysis = {
+      ...buildDemoAnalysis(
+        { hint: "Nikon FG-20 camera", photoCount: 1, images: [] },
+        NOW,
+      ),
+      source: "openrouter" as const,
+      demo: false,
+      profileId: "openrouter",
+    };
+    const ai: AiAnalysisProvider = {
+      id: "opencode",
+      label: "Preview AI",
+      demo: false,
+      analyze: vi.fn(async () => liveAnalysis),
+    };
+    const result = await captureNewItem(makeDeps({ ai }), {
+      userId: USER,
+      hint: "Nikon FG-20 camera",
+      photos: [jpegPhoto],
+      autoEnhance: false,
+    });
+    expect(result.analysisFailed).toBe(false);
+    expect(result.item.weightOz).toBeNull();
+    expect(result.item.dimensions).toBeNull();
+    expect(result.item.fragile).toBe(false);
+    expect(result.item.shipping).toBeNull();
+    expect(result.warnings.join(" ")).toMatch(
+      /Shipping estimate skipped: Shipping measurements are missing/,
+    );
+    expect(result.item.aiAnalysis?.demo).toBe(false);
   });
 
   it("rejects capture without photos or with too many photos", async () => {

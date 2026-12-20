@@ -16,20 +16,21 @@
   --color-lime: #d9f27a;
   --color-tangerine: #ff6b3d;
   --color-tangerine-hover: #ff8760;
-  --color-tangerine-deep: #dd4e21;
+  --color-tangerine-deep: #ad3f18;
   --color-tangerine-soft: #ffe5da;
   --color-butter: #fbefd2;
   --color-sky: #e6f0f4;
   --color-lilac: #ece7f8;
   --color-line: #e4ded3;
   --color-line-strong: #cfc8ba;
-  --color-muted: #68716b;
-  --color-muted-soft: #8c938e;
-  --color-success: #277451;
+  --color-control: #5f6963;
+  --color-muted: #59635d;
+  --color-muted-soft: #56605a;
+  --color-success: #226a48;
   --color-success-soft: #e2f1e8;
-  --color-warning: #9c6110;
+  --color-warning: #87530b;
   --color-warning-soft: #fbefd6;
-  --color-danger: #b8452f;
+  --color-danger: #a83d29;
   --color-danger-soft: #fbe6e1;
   --color-info: #35627a;
   --color-info-soft: #e6f0f4;
@@ -113,8 +114,12 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-tangerine);
+    outline: 2px solid var(--color-forest);
     outline-offset: 2px;
+  }
+
+  :is(.gradient-forest, .bg-forest, .bg-forest-deep, .glass-dark) :focus-visible {
+    outline-color: var(--color-lime);
   }
 
   button,
@@ -222,5 +227,24 @@
 
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .shimmer {
+    animation: none;
   }
 }

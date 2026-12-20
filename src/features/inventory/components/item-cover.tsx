@@ -5,7 +5,7 @@ import { ImageIcon } from "lucide-react";
 import { useMemo } from "react";
 import { useItemPhotos } from "@/features/inventory/hooks";
 import { groupPhotoSlots, type GallerySlot } from "@/features/photos/types";
-import { usePhotoUrlMap } from "@/features/photos/use-photo-urls";
+import { usePhotoUrlState } from "@/features/photos/use-photo-urls";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import { cn } from "@/lib/utils";
 
@@ -34,7 +34,7 @@ export function ItemCover({
     return slot ? (preferOriginal ? slot.original : slot.display) : null;
   }, [photos, preferOriginal]);
   const coverPhotos = useMemo(() => (record ? [record] : []), [record]);
-  const urls = usePhotoUrlMap(coverPhotos, photosRepo);
+  const { urls, retryPhoto } = usePhotoUrlState(coverPhotos, photosRepo);
   const url = record ? urls[record.id] : undefined;
 
   if (loading) {
@@ -59,10 +59,13 @@ export function ItemCover({
   return (
     <img
       src={url}
-      alt={title}
+      alt=""
       loading="lazy"
       decoding="async"
       className={cn("size-full object-cover", imageClassName, className)}
+      onError={() => {
+        if (record) retryPhoto(record.id);
+      }}
     />
   );
 }

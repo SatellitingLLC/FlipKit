@@ -11,7 +11,7 @@ const CONDITION_SCORES: Record<AiAnalysis["condition"]["grade"], number> = {
 };
 
 /**
- * Deterministic local-development analysis provider.
+ * Deterministic demo/preview analysis provider.
  * It maps the optional note to a curated demo profile; it does not perform computer vision.
  */
 export class DemoAiAnalysisProvider implements AiAnalysisProvider {

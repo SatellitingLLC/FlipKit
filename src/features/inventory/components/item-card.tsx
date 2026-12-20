@@ -38,7 +38,7 @@ export function ItemCard({
     <Link
       href={`/inventory/${item.id}`}
       className={cn(
-        "group relative flex flex-col overflow-hidden rounded-3xl border border-line/85 bg-paper shadow-soft transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift focus-visible:ring-2 focus-visible:ring-tangerine",
+        "group relative flex flex-col overflow-hidden rounded-3xl border border-line/85 bg-paper shadow-soft transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest",
         className,
       )}
       data-testid="item-card"

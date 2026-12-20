@@ -74,8 +74,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
   if (error || !config) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas px-5 text-ink">
-        <div className="w-full max-w-md rounded-3xl border border-line bg-paper p-7 text-center shadow-soft">
+      <main className="flex min-h-dvh items-center justify-center bg-canvas px-5 text-ink">
+        <div
+          className="w-full max-w-md rounded-3xl border border-line bg-paper p-7 text-center shadow-soft"
+          role="alert"
+        >
           <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-tangerine/15 text-2xl">
             !
           </div>
@@ -91,7 +94,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             Try again
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -116,7 +119,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
 export function RuntimeSplash() {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-forest text-paper">
+    <main className="flex min-h-dvh items-center justify-center bg-forest text-paper">
       <div className="flex flex-col items-center gap-4">
         <div className="flex items-center gap-2.5">
           <span className="flex size-10 items-center justify-center rounded-2xl bg-tangerine font-display text-2xl font-bold text-ink">
@@ -126,11 +129,15 @@ export function RuntimeSplash() {
             FlipKit
           </span>
         </div>
-        <span className="loading-dots text-xs font-semibold tracking-[0.22em] text-paper/55 uppercase">
+        <span
+          role="status"
+          aria-live="polite"
+          className="loading-dots text-xs font-semibold tracking-[0.22em] text-paper/80 uppercase"
+        >
           Preparing your resale desk
         </span>
       </div>
-    </div>
+    </main>
   );
 }
 

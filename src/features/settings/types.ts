@@ -1,11 +1,7 @@
 export type AppSettings = {
   displayName: string;
   storeName: string;
-  location: string;
-  originZip: string;
-  handlingTimeDays: number;
   defaultMarketplace: "ebay";
-  acceptOffers: boolean;
   currency: "USD";
   updatedAt: string;
 };
@@ -13,11 +9,7 @@ export type AppSettings = {
 export const defaultSettings: AppSettings = {
   displayName: "",
   storeName: "",
-  location: "",
-  originZip: "",
-  handlingTimeDays: 2,
   defaultMarketplace: "ebay",
-  acceptOffers: true,
   currency: "USD",
   updatedAt: "1970-01-01T00:00:00.000Z",
 };

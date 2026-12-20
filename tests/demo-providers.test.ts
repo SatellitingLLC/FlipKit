@@ -12,10 +12,12 @@ import { SAMPLE_ITEM_IDS, buildSampleItem, type SampleSeed } from "./helpers/sam
 import {
   buildDemoListing,
   checkListingReadiness,
+  defaultListingPackage,
   draftReadyForPublish,
   truncateTitle,
 } from "@/features/listings/generation";
 import { demoListingGenerationProvider } from "@/features/listings/generation";
+import { ValidationError } from "@/lib/errors";
 import { inventoryItemSchema, listingDraftSchema } from "@/lib/schemas";
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
@@ -112,7 +114,7 @@ describe("deterministic demo providers", () => {
   });
 
   it("writes deterministic demo listings under the 80-character title limit", async () => {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const item = buildSampleItem(cameraSeed, "preview-user", NOW);
     const listing = await demoListingGenerationProvider.generate(item);
     expect(listing.source).toBe("demo");
     expect(listing.demo).toBe(true);
@@ -129,7 +131,7 @@ describe("deterministic demo providers", () => {
   });
 
   it("keeps demo listings within shared schema bounds for extreme schema-valid item values", () => {
-    const base = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const base = buildSampleItem(cameraSeed, "preview-user", NOW);
     const item = {
       ...base,
       title: "   ",
@@ -156,6 +158,36 @@ describe("deterministic demo providers", () => {
     expect(listing.returns.length).toBeLessThanOrEqual(1000);
   });
 
+  it("does not use demo-profile package defaults for live listing package resolution", () => {
+    const base = buildSampleItem(cameraSeed, "preview-user", NOW);
+    const unmeasured = {
+      ...base,
+      weightOz: null,
+      dimensions: null,
+      shipping: null,
+      fragile: false,
+    };
+    expect(() => defaultListingPackage(unmeasured)).toThrow(ValidationError);
+    expect(() => defaultListingPackage(unmeasured)).toThrow(/measurements/i);
+    expect(defaultListingPackage(unmeasured, { allowDemoFallback: true }).weightOz).toBe(
+      base.weightOz,
+    );
+  });
+
+  it("never copies internal condition notes into public listing copy", () => {
+    const base = buildSampleItem(cameraSeed, "preview-user", NOW);
+    const marker = "INTERNAL-NOTES-MARKER-demo-44";
+    const item = {
+      ...base,
+      conditionNotes: marker,
+      conditionSummary: "Light cosmetic wear.",
+    };
+    const listing = buildDemoListing(item, NOW);
+    expect(listing.description).not.toContain(marker);
+    expect(listing.conditionDescription).not.toContain(marker);
+    expect(listing.description).toContain("Light cosmetic wear.");
+  });
+
   it("truncates long titles at a word boundary within 80 characters", () => {
     const long = "Vintage ".repeat(20).trim();
     const truncated = truncateTitle(long, 80);
@@ -166,7 +198,7 @@ describe("deterministic demo providers", () => {
   });
 
   it("computes draft and live readiness checks independently", () => {
-    const camera = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const camera = buildSampleItem(cameraSeed, "preview-user", NOW);
     const checks = checkListingReadiness(camera, true);
     expect(checks.filter((c) => c.requiredFor === "draft").every((c) => c.passed)).toBe(
       true,
@@ -183,7 +215,7 @@ describe("deterministic demo providers", () => {
   });
 
   it("sample items are complete and demo-labeled", () => {
-    const camera = buildSampleItem(cameraSeed, "local-owner", NOW);
+    const camera = buildSampleItem(cameraSeed, "preview-user", NOW);
     expect(camera.aiAnalysis?.demo).toBe(true);
     expect(camera.research?.demo).toBe(true);
     expect(camera.pricing?.recommendedCents).toBeGreaterThan(0);
@@ -192,7 +224,7 @@ describe("deterministic demo providers", () => {
     expect(camera.acquisitionSource).toBe("Sample inventory");
     expect(camera.publication).toBeNull();
 
-    const lamp = buildSampleItem(lampSeed, "local-owner", NOW);
+    const lamp = buildSampleItem(lampSeed, "preview-user", NOW);
     expect(lamp.aiAnalysis?.profileId).toBe("lamp");
     expect(lamp.listing).toBeNull();
     expect(lamp.status).toBe("draft");

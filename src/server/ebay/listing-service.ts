@@ -7,9 +7,9 @@ import type {
   EbayListingOrigin,
   EbayListingPatch,
 } from "@/features/ebay/types";
-import { AppError, NotFoundError, ProviderRequestError } from "@/lib/errors";
+import { AppError, NotFoundError } from "@/lib/errors";
 import type { EbayServerConfig } from "./client";
-import { ebayErrorMessage, ebayFetch } from "./client";
+import { ebayApiError, ebayFetch } from "./client";
 import {
   asArray,
   asNumber,
@@ -34,6 +34,19 @@ const OFFER_READ_ONLY_FIELDS = new Set([
   "soldQuantity",
 ]);
 
+function decodeNumericEntity(value: string, radix: 16 | 10): string {
+  const codePoint = Number.parseInt(value, radix);
+  if (
+    !Number.isFinite(codePoint) ||
+    codePoint < 0 ||
+    codePoint > 0x10ffff ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff)
+  ) {
+    return "";
+  }
+  return String.fromCodePoint(codePoint);
+}
+
 function cleanHtmlToText(input: string): string {
   return input
     .replace(/<\s*br\s*\/?\s*>/gi, "\n")
@@ -45,14 +58,8 @@ function cleanHtmlToText(input: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#0?39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) =>
-      Number.isFinite(Number.parseInt(hex, 16))
-        ? String.fromCodePoint(Number.parseInt(hex, 16))
-        : "",
-    )
-    .replace(/&#(\d+);/g, (_m, dec: string) =>
-      Number.isFinite(Number(dec)) ? String.fromCodePoint(Number(dec)) : "",
-    )
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => decodeNumericEntity(hex, 16))
+    .replace(/&#(\d+);/g, (_m, dec: string) => decodeNumericEntity(dec, 10))
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -337,13 +344,20 @@ async function findPublishedInventoryOffer(
     tokenKind: "user",
   });
   if (response.status < 200 || response.status >= 300) {
-    throw new ProviderRequestError(
-      `eBay offer lookup failed (${response.status}): ${ebayErrorMessage(response.data, "unexpected response")}`,
-      502,
+    throw ebayApiError(
+      "offer lookup",
+      response.status,
+      response.data,
+      response.retryAfter,
+      [config.clientSecret, config.refreshToken],
     );
   }
   const offers = ((response.data ?? {}) as { offers?: Dict[] }).offers ?? [];
-  const published = offers.filter((offer) => offer.status === "PUBLISHED");
+  const published = offers.filter((offer) => {
+    if (offer.status !== "PUBLISHED") return false;
+    const offerSku = asText(offer.sku);
+    return !offerSku || offerSku === sku;
+  });
   const match = listingId
     ? published.find(
         (offer) => asText((offer.listing as Dict | undefined)?.listingId) === listingId,
@@ -381,15 +395,19 @@ async function reviseInventoryApiListing(
     tokenKind: "user",
   });
   if (itemRes.status < 200 || itemRes.status >= 300) {
-    throw new ProviderRequestError(
-      `eBay inventory item lookup failed (${itemRes.status}): ${ebayErrorMessage(itemRes.data, "unexpected response")}`,
-      502,
+    throw ebayApiError(
+      "inventory item lookup",
+      itemRes.status,
+      itemRes.data,
+      itemRes.retryAfter,
+      [config.clientSecret, config.refreshToken],
     );
   }
   const inventory = (itemRes.data ?? {}) as Dict;
   const product = (inventory.product ?? {}) as Dict;
   const nextTitle = patch.title ?? current.title;
-  const nextDescription = patch.description ?? current.description;
+  const editedDescriptionHtml =
+    patch.description !== undefined ? plainTextToEbayHtml(patch.description) : null;
   const aspects = patch.itemSpecifics
     ? specificsToAspects(patch.itemSpecifics)
     : ((product.aspects as Record<string, string[]> | undefined) ??
@@ -400,7 +418,7 @@ async function reviseInventoryApiListing(
   const nextProduct = {
     ...product,
     title: nextTitle.slice(0, 80),
-    description: plainTextToEbayHtml(nextDescription),
+    ...(editedDescriptionHtml !== null ? { description: editedDescriptionHtml } : {}),
     aspects,
     imageUrls,
   };
@@ -428,9 +446,12 @@ async function reviseInventoryApiListing(
     body: inventoryPayload,
   });
   if (replaceRes.status < 200 || replaceRes.status >= 300) {
-    throw new ProviderRequestError(
-      `eBay inventory update failed (${replaceRes.status}): ${ebayErrorMessage(replaceRes.data, "unexpected response")}`,
-      502,
+    throw ebayApiError(
+      "inventory update",
+      replaceRes.status,
+      replaceRes.data,
+      replaceRes.retryAfter,
+      [config.clientSecret, config.refreshToken],
     );
   }
 
@@ -455,7 +476,16 @@ async function reviseInventoryApiListing(
     asNumber(offer.availableQuantity, current.quantityAvailable ?? current.quantity ?? 1),
   );
   offerPayload.categoryId = asText(offer.categoryId) || current.categoryId || "";
-  offerPayload.listingDescription = plainTextToEbayHtml(nextDescription);
+  const existingOfferDescription =
+    typeof offer.listingDescription === "string" && offer.listingDescription
+      ? offer.listingDescription
+      : null;
+  const preservedDescription =
+    typeof product.description === "string" && product.description
+      ? product.description
+      : plainTextToEbayHtml(current.description);
+  offerPayload.listingDescription =
+    editedDescriptionHtml ?? existingOfferDescription ?? preservedDescription;
   offerPayload.listingPolicies = {
     ...existingPolicies,
     fulfillmentPolicyId:
@@ -483,9 +513,12 @@ async function reviseInventoryApiListing(
     body: offerPayload,
   });
   if (offerRes.status < 200 || offerRes.status >= 300) {
-    throw new ProviderRequestError(
-      `eBay offer update failed (${offerRes.status}): ${ebayErrorMessage(offerRes.data, "unexpected response")}`,
-      502,
+    throw ebayApiError(
+      "offer update",
+      offerRes.status,
+      offerRes.data,
+      offerRes.retryAfter,
+      [config.clientSecret, config.refreshToken],
     );
   }
   return mergePatch(current, patch);
@@ -576,9 +609,12 @@ export async function endEbayListing(
       tokenKind: "user",
     });
     if (response.status < 200 || response.status >= 300) {
-      throw new ProviderRequestError(
-        `eBay offer withdraw failed (${response.status}): ${ebayErrorMessage(response.data, "unexpected response")}`,
-        502,
+      throw ebayApiError(
+        "offer withdraw",
+        response.status,
+        response.data,
+        response.retryAfter,
+        [config.clientSecret, config.refreshToken],
       );
     }
   } else {

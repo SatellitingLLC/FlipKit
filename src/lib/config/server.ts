@@ -6,18 +6,162 @@ function env(name: string): string | undefined {
   return value && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-export function getSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = env("SUPABASE_URL") ?? env("NEXT_PUBLIC_SUPABASE_URL");
-  const anonKey =
-    env("SUPABASE_ANON_KEY") ??
-    env("NEXT_PUBLIC_SUPABASE_ANON_KEY") ??
-    env("SUPABASE_PUBLISHABLE_KEY");
-  if (!url || !anonKey) return null;
-  return { url, anonKey };
+export type EnvParseResult<T> = { ok: true; value: T } | { ok: false; issue: string };
+
+function parseEnumValue<T extends string>(
+  raw: string | undefined,
+  allowed: readonly T[],
+  envVar: string,
+): EnvParseResult<T> {
+  if (!raw) {
+    return {
+      ok: false,
+      issue: `${envVar} is required and must be one of: ${allowed.join(", ")}.`,
+    };
+  }
+  const value = raw.trim().toLowerCase();
+  if ((allowed as readonly string[]).includes(value)) {
+    return { ok: true, value: value as T };
+  }
+  return {
+    ok: false,
+    issue: `${envVar} has an invalid value. Use one of: ${allowed.join(", ")}.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
-// AI routing: OpenCode Console for non-production, OpenRouter for production
+// Supabase configuration (public anon/publishable + server-only service role)
+// ---------------------------------------------------------------------------
+
+function decodeBase64Url(value: string): string {
+  const normalizedValue = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalizedValue.padEnd(
+    normalizedValue.length + ((4 - (normalizedValue.length % 4)) % 4),
+    "=",
+  );
+  return Buffer.from(padded, "base64").toString("utf8");
+}
+
+/** Rejects service-role / secret keys placed in a public client slot. */
+export function isServiceRoleOrSecretKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (/^sb_secret_/i.test(trimmed)) return true;
+  const parts = trimmed.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(decodeBase64Url(parts[1]!)) as { role?: unknown };
+    return payload.role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
+function isPublicSupabaseKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed || isServiceRoleOrSecretKey(trimmed)) return false;
+  if (/^sb_publishable_/i.test(trimmed)) return true;
+  const parts = trimmed.split(".");
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(decodeBase64Url(parts[1]!)) as { role?: unknown };
+      return payload.role === "anon" || payload.role === undefined;
+    } catch {
+      return false;
+    }
+  }
+  // Non-JWT publishable keys from third-party/proxy setups are accepted as long as
+  // they are not flagged as service-role/secret keys above.
+  return true;
+}
+
+function supabaseUrl(): string | undefined {
+  const raw = env("SUPABASE_URL") ?? env("NEXT_PUBLIC_SUPABASE_URL");
+  if (!raw) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+    return raw.replace(/\/+$/, "");
+  } catch {
+    return undefined;
+  }
+}
+
+function getSupabasePublicKeyStatus(): { key: string | null; issue: string | null } {
+  const candidates = [
+    env("SUPABASE_ANON_KEY"),
+    env("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
+    env("SUPABASE_PUBLISHABLE_KEY"),
+    env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"),
+  ].filter((value): value is string => Boolean(value));
+  if (candidates.length === 0) {
+    return {
+      key: null,
+      issue:
+        "Add SUPABASE_URL and SUPABASE_ANON_KEY (or a publishable key) on the server.",
+    };
+  }
+  const valid = candidates.find((candidate) => isPublicSupabaseKey(candidate));
+  if (!valid) {
+    return {
+      key: null,
+      issue:
+        "SUPABASE_ANON_KEY must be an anon/publishable key. Service-role or sb_secret_ keys are rejected from public client configuration.",
+    };
+  }
+  return { key: valid, issue: null };
+}
+
+export function getSupabaseConfigStatus(): {
+  config: { url: string; anonKey: string } | null;
+  error: string | null;
+} {
+  const url = supabaseUrl();
+  const { key, issue } = getSupabasePublicKeyStatus();
+  if (!url || !key) {
+    return {
+      config: null,
+      error: !url
+        ? "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable Supabase storage and authentication."
+        : (issue ?? "Supabase public configuration is incomplete."),
+    };
+  }
+  return { config: { url, anonKey: key }, error: null };
+}
+
+export function getSupabaseConfig(): { url: string; anonKey: string } | null {
+  return getSupabaseConfigStatus().config;
+}
+
+export function getSupabaseServiceRoleConfigStatus(): {
+  config: { url: string; serviceRoleKey: string } | null;
+  error: string | null;
+} {
+  const url = supabaseUrl();
+  const serviceRoleKey = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !serviceRoleKey) {
+    return {
+      config: null,
+      error:
+        "Account deletion requires SUPABASE_URL and the server-only SUPABASE_SERVICE_ROLE_KEY.",
+    };
+  }
+  if (!isServiceRoleOrSecretKey(serviceRoleKey)) {
+    return {
+      config: null,
+      error:
+        "SUPABASE_SERVICE_ROLE_KEY must be a server-only service-role key, not an anon/publishable key.",
+    };
+  }
+  return { config: { url, serviceRoleKey }, error: null };
+}
+
+export function getSignupEnabled(): boolean {
+  return env("AUTH_SIGNUP_ENABLED")?.toLowerCase() === "true";
+}
+
+// ---------------------------------------------------------------------------
+// AI routing: auto uses OpenCode Console for non-production (including Vercel
+// Preview) and OpenRouter for production. Explicit selections must be valid.
 // ---------------------------------------------------------------------------
 
 export type AiProviderId = "opencode" | "openrouter";
@@ -33,7 +177,7 @@ export type AiGatewayConfig = {
   visionModel: string;
   textModel: string;
   extraHeaders: Record<string, string>;
-  role: "local" | "production";
+  role: "preview" | "production";
 };
 
 const AI_ENV_VARS: Record<AiProviderId, string[]> = {
@@ -56,28 +200,57 @@ const AI_ENV_VARS: Record<AiProviderId, string[]> = {
   ],
 };
 
+const AI_PROVIDER_CHOICES: readonly AiProviderChoice[] = [
+  "auto",
+  "opencode",
+  "openrouter",
+  "demo",
+];
+
 /**
- * `auto` (the default) routes non-production builds to OpenCode Console and
- * production builds to OpenRouter. The legacy value `openai` is treated as `auto`
- * so older env files stop calling OpenAI directly and follow this routing instead.
+ * Strict parser: trim + case-normalize and fail closed on unset/invalid values.
+ * `auto` is only accepted when explicitly provided.
  */
-export function parseAiProviderChoice(raw: string | undefined): AiProviderChoice {
-  const value = raw?.trim().toLowerCase();
-  if (!value || value === "auto" || value === "openai") return "auto";
-  if (value === "demo" || value === "opencode" || value === "openrouter") return value;
-  return "auto";
+export function parseAiProviderChoice(
+  raw: string | undefined,
+  envVar = "AI_PROVIDER",
+): EnvParseResult<AiProviderChoice> {
+  return parseEnumValue(raw, AI_PROVIDER_CHOICES, envVar);
 }
 
-export function getAiProviderSelection(kind: "analysis" | "listing"): AiProviderChoice {
-  return parseAiProviderChoice(
-    env(kind === "analysis" ? "AI_PROVIDER" : "LISTING_PROVIDER"),
-  );
+export function getAiProviderSelection(
+  kind: "analysis" | "listing",
+): EnvParseResult<AiProviderChoice> {
+  const envVar = kind === "analysis" ? "AI_PROVIDER" : "LISTING_PROVIDER";
+  return parseAiProviderChoice(env(envVar), envVar);
 }
 
+/** Vercel Preview runs NODE_ENV=production; VERCEL_ENV disambiguates preview. */
 export function defaultAiProviderForEnvironment(
   nodeEnv: string | undefined = process.env.NODE_ENV,
+  vercelEnv: string | undefined = process.env.VERCEL_ENV,
 ): AiProviderId {
+  const normalizedVercel = vercelEnv?.trim().toLowerCase();
+  if (normalizedVercel === "preview" || normalizedVercel === "development") {
+    return "opencode";
+  }
+  if (normalizedVercel === "production") return "openrouter";
   return nodeEnv === "production" ? "openrouter" : "opencode";
+}
+
+function aiRouteLabel(
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+  vercelEnv: string | undefined = process.env.VERCEL_ENV,
+): string {
+  const normalizedVercel = vercelEnv?.trim().toLowerCase();
+  if (normalizedVercel === "preview") return "Preview route";
+  if (
+    normalizedVercel === "production" ||
+    (!normalizedVercel && nodeEnv === "production")
+  ) {
+    return "Production route";
+  }
+  return "Development route";
 }
 
 export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | null {
@@ -85,6 +258,11 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
     const apiKey = env("OPENCODE_API_KEY");
     if (!apiKey) return null;
     const sharedModel = env("OPENCODE_MODEL");
+    const extraHeaders: Record<string, string> = {};
+    // Only send a session header when an operator explicitly configures one; never fall
+    // back to a shared static identifier across users/requests.
+    const sessionId = env("OPENCODE_SESSION_ID");
+    if (sessionId) extraHeaders["x-opencode-session"] = sessionId;
     return {
       provider,
       label: "OpenCode Console",
@@ -95,12 +273,8 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
       ).replace(/\/+$/, ""),
       visionModel: env("OPENCODE_VISION_MODEL") ?? sharedModel ?? "gpt-6-luna",
       textModel: env("OPENCODE_TEXT_MODEL") ?? sharedModel ?? "gpt-6-luna",
-      extraHeaders: {
-        // Console uses this to route a conversation consistently and reuse its prompt cache.
-        // Go workspaces require it; pay-as-you-go workspaces accept it as well.
-        "x-opencode-session": env("OPENCODE_SESSION_ID") ?? "ses_flipkit_gateway",
-      },
-      role: "local",
+      extraHeaders,
+      role: "preview",
     };
   }
 
@@ -127,34 +301,68 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
   };
 }
 
-export type ResolvedAiProvider = {
-  /** Provider that will actually serve requests. `demo` is only used when explicitly selected. */
-  provider: "demo" | AiProviderId;
-  /** Live provider chosen by auto/explicit routing. Null when demo is selected explicitly. */
-  intended: AiProviderId | null;
-  explicit: boolean;
-};
+export type ResolvedAiProvider =
+  | {
+      provider: "invalid";
+      intended: null;
+      explicit: false;
+      error: string;
+    }
+  | {
+      /** Provider that will actually serve requests. `demo` is only used when explicitly selected. */
+      provider: "demo" | AiProviderId;
+      /** Live provider chosen by auto/explicit routing. Null when demo is selected explicitly. */
+      intended: AiProviderId | null;
+      explicit: boolean;
+      error: null;
+    };
 
 export function resolveAiProviderId(
   kind: "analysis" | "listing",
-  options?: { nodeEnv?: string },
+  options?: { nodeEnv?: string; vercelEnv?: string },
 ): ResolvedAiProvider {
-  const choice = getAiProviderSelection(kind);
-  if (choice === "demo") {
-    return { provider: "demo", intended: null, explicit: true };
+  const selection = getAiProviderSelection(kind);
+  if (!selection.ok) {
+    return {
+      provider: "invalid",
+      intended: null,
+      explicit: false,
+      error: selection.issue,
+    };
   }
-  if (choice === "opencode" || choice === "openrouter") {
-    return { provider: choice, intended: choice, explicit: true };
+  if (selection.value === "demo") {
+    return { provider: "demo", intended: null, explicit: true, error: null };
+  }
+  if (selection.value === "opencode" || selection.value === "openrouter") {
+    return {
+      provider: selection.value,
+      intended: selection.value,
+      explicit: true,
+      error: null,
+    };
   }
   const intended = defaultAiProviderForEnvironment(
     options?.nodeEnv ?? process.env.NODE_ENV,
+    options?.vercelEnv ?? process.env.VERCEL_ENV,
   );
-  return { provider: intended, intended, explicit: false };
+  return { provider: intended, intended, explicit: false, error: null };
 }
 
 function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
+  const envVar = kind === "analysis" ? "AI_PROVIDER" : "LISTING_PROVIDER";
   const resolved = resolveAiProviderId(kind);
   const noun = kind === "analysis" ? "analysis" : "listing writer";
+
+  if (resolved.provider === "invalid") {
+    return {
+      id: "invalid",
+      label: "AI configuration invalid",
+      demo: false,
+      configured: false,
+      note: resolved.error,
+      envVars: [envVar],
+    };
+  }
 
   if (resolved.provider === "demo") {
     const label = kind === "analysis" ? "Demo catalog analysis" : "Demo listing writer";
@@ -171,8 +379,7 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
   const provider = resolved.provider;
   const config = getAiGatewayConfig(provider);
   const labelName = provider === "opencode" ? "OpenCode Console" : "OpenRouter";
-  const route =
-    provider === "opencode" ? "Development (non-production) route" : "Production route";
+  const route = aiRouteLabel();
   const envKey = provider === "opencode" ? "OPENCODE_API_KEY" : "OPENROUTER_API_KEY";
   const keyMissing = !config;
   return {
@@ -191,8 +398,19 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
 // eBay / marketplace configuration
 // ---------------------------------------------------------------------------
 
-export function getEbayEnvironment(): "production" | "sandbox" {
-  return env("EBAY_ENVIRONMENT") === "sandbox" ? "sandbox" : "production";
+export type EbayEnvironment = "production" | "sandbox";
+
+function parseEbayEnvironment(): EnvParseResult<EbayEnvironment> {
+  return parseEnumValue(
+    env("EBAY_ENVIRONMENT"),
+    ["sandbox", "production"] as const,
+    "EBAY_ENVIRONMENT",
+  );
+}
+
+export function getEbayEnvironment(): EbayEnvironment | null {
+  const parsed = parseEbayEnvironment();
+  return parsed.ok ? parsed.value : null;
 }
 
 export function getAuthorizedEbaySellerUserIds(): string[] {
@@ -202,8 +420,33 @@ export function getAuthorizedEbaySellerUserIds(): string[] {
     .filter(Boolean);
 }
 
-export function getEbayConfig() {
-  const environment = getEbayEnvironment();
+export type EbayConfig = {
+  environment: EbayEnvironment;
+  environmentConfigured?: boolean;
+  environmentIssue?: string | null;
+  clientId: string | null;
+  clientSecret: string | null;
+  refreshToken: string | null;
+  fulfillmentPolicyId: string | null;
+  freeShippingFulfillmentPolicyId: string | null;
+  paymentPolicyId: string | null;
+  returnPolicyId: string | null;
+  merchantLocationKey: string | null;
+  marketplaceId: string;
+  tradingCompatibilityLevel: string;
+  researchConfigured: boolean;
+  listingManagementConfigured: boolean;
+  publishConfigured: boolean;
+};
+
+export function getEbayConfig(): EbayConfig {
+  const environmentParsed = parseEbayEnvironment();
+  const environmentConfigured = environmentParsed.ok;
+  // Compatibility placeholder for adapters; live flags are always false when unset/invalid,
+  // so this value is never used for an outbound request unless environmentConfigured is true.
+  const environment: EbayEnvironment = environmentParsed.ok
+    ? environmentParsed.value
+    : "production";
   const clientId = env("EBAY_CLIENT_ID");
   const clientSecret = env("EBAY_CLIENT_SECRET");
   const refreshToken = env("EBAY_REFRESH_TOKEN");
@@ -214,13 +457,14 @@ export function getEbayConfig() {
   const merchantLocationKey = env("EBAY_MERCHANT_LOCATION_KEY");
   const marketplaceId = env("EBAY_MARKETPLACE_ID") ?? "EBAY_US";
   const sellerConfigured = getAuthorizedEbaySellerUserIds().length > 0;
-  const researchConfigured = Boolean(clientId && clientSecret);
+  const researchConfigured = Boolean(environmentConfigured && clientId && clientSecret);
   // Every live action uses the deployment-wide eBay seller token, so an explicit
   // owner allowlist (Supabase user IDs) is required before enabling them.
   const listingManagementConfigured = Boolean(
-    clientId && clientSecret && refreshToken && sellerConfigured,
+    environmentConfigured && clientId && clientSecret && refreshToken && sellerConfigured,
   );
   const publishConfigured = Boolean(
+    environmentConfigured &&
     clientId &&
     clientSecret &&
     refreshToken &&
@@ -232,6 +476,8 @@ export function getEbayConfig() {
   );
   return {
     environment,
+    environmentConfigured,
+    environmentIssue: environmentParsed.ok ? null : environmentParsed.issue,
     clientId: clientId ?? null,
     clientSecret: clientSecret ?? null,
     refreshToken: refreshToken ?? null,
@@ -248,12 +494,42 @@ export function getEbayConfig() {
   };
 }
 
+export type ResearchProviderChoice = "ebay_browse" | "demo";
+export type MarketplaceProviderChoice = "ebay" | "demo";
+
+export function getResearchProviderSelection(): EnvParseResult<ResearchProviderChoice> {
+  return parseEnumValue(
+    env("RESEARCH_PROVIDER"),
+    ["ebay_browse", "demo"] as const,
+    "RESEARCH_PROVIDER",
+  );
+}
+
+export function getMarketplaceProviderSelection(): EnvParseResult<MarketplaceProviderChoice> {
+  return parseEnumValue(
+    env("MARKETPLACE_PROVIDER"),
+    ["ebay", "demo"] as const,
+    "MARKETPLACE_PROVIDER",
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Public runtime configuration (browser-safe)
 // ---------------------------------------------------------------------------
 
 function getResearchProviderStatus(): ProviderStatus {
-  if (env("RESEARCH_PROVIDER") === "demo") {
+  const selection = getResearchProviderSelection();
+  if (!selection.ok) {
+    return {
+      id: "invalid",
+      label: "eBay research configuration invalid",
+      demo: false,
+      configured: false,
+      note: selection.issue,
+      envVars: ["RESEARCH_PROVIDER"],
+    };
+  }
+  if (selection.value === "demo") {
     return {
       id: "demo",
       label: "Demo comps",
@@ -265,6 +541,8 @@ function getResearchProviderStatus(): ProviderStatus {
   }
   const ebay = getEbayConfig();
   const missing = ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET"].filter((name) => !env(name));
+  const issues = [...missing];
+  if (!ebay.environmentConfigured) issues.push("EBAY_ENVIRONMENT");
   return {
     id: "ebay_browse",
     label: "eBay Browse API",
@@ -272,13 +550,31 @@ function getResearchProviderStatus(): ProviderStatus {
     configured: ebay.researchConfigured,
     note: ebay.researchConfigured
       ? "Returns live active eBay listings — not sold comps. Not verified by FlipKit until your first live request."
-      : `Add the missing eBay settings on the server: ${missing.join(", ")}.`,
-    envVars: ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_ENVIRONMENT"],
+      : ebay.environmentIssue && missing.length === 0
+        ? ebay.environmentIssue
+        : `Add the missing eBay settings on the server: ${issues.join(", ")}.`,
+    envVars: [
+      "RESEARCH_PROVIDER",
+      "EBAY_CLIENT_ID",
+      "EBAY_CLIENT_SECRET",
+      "EBAY_ENVIRONMENT",
+    ],
   };
 }
 
 function getMarketplaceProviderStatus(): ProviderStatus {
-  if (env("MARKETPLACE_PROVIDER") === "demo") {
+  const selection = getMarketplaceProviderSelection();
+  if (!selection.ok) {
+    return {
+      id: "invalid",
+      label: "Marketplace configuration invalid",
+      demo: false,
+      configured: false,
+      note: selection.issue,
+      envVars: ["MARKETPLACE_PROVIDER"],
+    };
+  }
+  if (selection.value === "demo") {
     return {
       id: "demo",
       label: "Demo marketplace",
@@ -299,6 +595,7 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     "EBAY_MERCHANT_LOCATION_KEY",
     "EBAY_SELLER_USER_IDS",
   ].filter((name) => !env(name));
+  if (!ebay.environmentConfigured) missing.push("EBAY_ENVIRONMENT");
   return {
     id: "ebay",
     label: "eBay Sell + Trading APIs",
@@ -306,8 +603,11 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     configured: ebay.publishConfigured,
     note: ebay.publishConfigured
       ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Publishing uses the configured eBay business policies; free-shipping drafts require EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID. Not verified until your first live call — test in sandbox with a low-risk listing first.`
-      : `Add the missing eBay Sell settings on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
+      : !ebay.environmentConfigured && missing.length === 1
+        ? (ebay.environmentIssue ?? "EBAY_ENVIRONMENT is invalid.")
+        : `Add the missing eBay Sell settings on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
     envVars: [
+      "MARKETPLACE_PROVIDER",
       "EBAY_CLIENT_ID",
       "EBAY_CLIENT_SECRET",
       "EBAY_REFRESH_TOKEN",
@@ -326,23 +626,28 @@ function getMarketplaceProviderStatus(): ProviderStatus {
 
 /** Builds the browser-safe runtime configuration. Never includes private secrets. */
 export function getPublicConfig(): PublicConfig {
-  const supabase = getSupabaseConfig();
+  const supabaseStatus = getSupabaseConfigStatus();
+  const supabase = supabaseStatus.config;
   const ai = buildAiProviderStatus("analysis");
   const listing = buildAiProviderStatus("listing");
 
   return {
     appName: "FlipKit",
     version: "0.2.0",
-    environment: process.env.NODE_ENV ?? "development",
+    environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
     storage: {
       kind: "supabase",
       label: "Supabase (Postgres + Storage)",
       configured: Boolean(supabase),
       note: supabase
         ? "Data is stored in your Supabase project and protected with row-level security."
-        : "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable Supabase storage and authentication.",
+        : (supabaseStatus.error ??
+          "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable Supabase storage and authentication."),
     },
     supabase,
+    auth: {
+      signupEnabled: getSignupEnabled(),
+    },
     providers: {
       ai,
       research: getResearchProviderStatus(),

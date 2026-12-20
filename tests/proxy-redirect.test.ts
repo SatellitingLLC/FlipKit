@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
     anonKey: "anon-key",
   } as { url: string; anonKey: string } | null,
   user: { id: "user-1" } as { id: string } | null,
+  refreshSession: false,
 }));
 
 vi.mock("@/lib/config/server", () => ({
@@ -14,9 +15,34 @@ vi.mock("@/lib/config/server", () => ({
 }));
 
 vi.mock("@supabase/ssr", () => ({
-  createServerClient: () => ({
+  createServerClient: (
+    _url: string,
+    _key: string,
+    options?: {
+      cookies?: {
+        setAll?: (
+          cookies: Array<{
+            name: string;
+            value: string;
+            options?: Record<string, unknown>;
+          }>,
+        ) => void;
+      };
+    },
+  ) => ({
     auth: {
-      getUser: async () => ({ data: { user: state.user } }),
+      getUser: async () => {
+        if (state.refreshSession) {
+          options?.cookies?.setAll?.([
+            {
+              name: "sb-access-token",
+              value: "refreshed-session",
+              options: { path: "/", httpOnly: true, sameSite: "lax" },
+            },
+          ]);
+        }
+        return { data: { user: state.user } };
+      },
     },
   }),
 }));
@@ -31,6 +57,7 @@ beforeEach(() => {
     anonKey: "anon-key",
   };
   state.user = { id: "user-1" };
+  state.refreshSession = false;
 });
 
 describe("proxy authenticated login redirect", () => {
@@ -58,6 +85,19 @@ describe("proxy authenticated login redirect", () => {
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toBe(`${ORIGIN}/`);
     }
+  });
+
+  it("copies refreshed Supabase Set-Cookie headers onto the authenticated login redirect", async () => {
+    state.refreshSession = true;
+    const request = new NextRequest(
+      `${ORIGIN}/login?next=${encodeURIComponent("/inventory")}`,
+    );
+    const response = await proxy(request);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(`${ORIGIN}/inventory`);
+    const setCookie = response.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("sb-access-token=refreshed-session");
+    expect(setCookie.toLowerCase()).toContain("httponly");
   });
 });
 

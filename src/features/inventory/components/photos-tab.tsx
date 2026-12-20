@@ -11,9 +11,17 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import { toast } from "sonner";
 import { useFlipKit } from "@/components/providers/workspace-provider";
+import { LoadingStatus } from "@/components/ui/loading-status";
 import {
   AlertDialog,
   AlertDialogActionButton,
@@ -33,6 +41,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Notice } from "@/components/ui/notice";
 import { enhanceImageBlob, prepareImageFile } from "@/features/photos/client-image";
 import {
   groupPhotoSlots,
@@ -47,47 +56,27 @@ function baseNameEnhanced(fileName: string): string {
   return `${fileName.replace(/\.[a-z0-9]+$/i, "") || "photo"}-enhanced.jpg`;
 }
 
-function saveRecord(record: PhotoRecord): {
-  id: string;
-  itemId: string;
-  parentId: string | null;
-  role: PhotoRecord["role"];
-  fileName: string;
-  mimeType: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
-  sortOrder: number;
-  storagePath: string | null;
-  createdAt: string;
-} {
-  return {
-    id: record.id,
-    itemId: record.itemId,
-    parentId: record.parentId,
-    role: record.role,
-    fileName: record.fileName,
-    mimeType: record.mimeType,
-    width: record.width,
-    height: record.height,
-    sizeBytes: record.sizeBytes,
-    sortOrder: record.sortOrder,
-    storagePath: record.storagePath,
-    createdAt: record.createdAt,
-  };
-}
-
 export function PhotosTab({
   item,
   photos,
   photoUrls,
   loading,
+  error,
+  disabled = false,
+  onRetry,
+  onPhotoError,
+  onBusyChange,
   onPhotosChanged,
 }: {
   item: InventoryItem;
   photos: PhotoRecord[];
   photoUrls: Record<string, string>;
   loading: boolean;
+  error?: string | null;
+  disabled?: boolean;
+  onRetry?: () => void;
+  onPhotoError?: (photoId: string) => void;
+  onBusyChange?: (busy: boolean) => void;
   onPhotosChanged: () => Promise<void>;
 }) {
   const { photos: photoRepo, userId } = useFlipKit();
@@ -104,6 +93,11 @@ export function PhotosTab({
 
   const slots = useMemo(() => groupPhotoSlots(photos), [photos]);
   const slotCount = slots.length;
+  const working = busy !== null || uploadingCount > 0 || loading;
+
+  useEffect(() => {
+    onBusyChange?.(busy !== null || uploadingCount > 0);
+  }, [busy, uploadingCount, onBusyChange]);
 
   async function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
@@ -269,17 +263,17 @@ export function PhotosTab({
     const key = `cover:${slot.original.id}`;
     setBusy(key);
     try {
-      const blob = await photoRepo.getBlob(slot.original);
-      if (!blob) throw new Error("The original photo file could not be read.");
       const minSort = slots.reduce(
         (min, current) => Math.min(min, current.original.sortOrder),
         slot.original.sortOrder,
       );
-      await photoRepo.save(
+      // Metadata-only reorder; avoids downloading/re-uploading the existing photo blob.
+      const updated = await photoRepo.updateSortOrder(
         userId,
-        { ...saveRecord(slot.original), sortOrder: minSort - 1 },
-        blob,
+        slot.original.id,
+        minSort - 1,
       );
+      if (!updated) throw new Error("The photo could not be found.");
       await onPhotosChanged();
       toast.success("Cover photo updated");
     } catch (error) {
@@ -312,7 +306,16 @@ export function PhotosTab({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" aria-busy={working}>
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {uploadingCount > 0
+          ? `Uploading ${uploadingCount} photo${uploadingCount === 1 ? "" : "s"}.`
+          : enhanceProgress
+            ? `Enhancing photos ${enhanceProgress.done} of ${enhanceProgress.total}.`
+            : busy
+              ? "Working on photos."
+              : ""}
+      </p>
       <Card>
         <CardHeader className="flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -327,14 +330,11 @@ export function PhotosTab({
               variant="secondary"
               size="sm"
               onClick={() => void enhanceAll()}
-              disabled={slots.length === 0 || busy !== null}
+              disabled={slots.length === 0 || busy !== null || disabled}
+              loading={busy === "enhance-all"}
               data-testid="enhance-all"
             >
-              {busy === "enhance-all" ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="size-3.5" />
-              )}
+              {busy === "enhance-all" ? null : <Sparkles className="size-3.5" />}
               {enhanceProgress
                 ? `Enhancing ${enhanceProgress.done}/${enhanceProgress.total}`
                 : "Enhance all"}
@@ -343,10 +343,16 @@ export function PhotosTab({
               variant="accent"
               size="sm"
               onClick={() => inputRef.current?.click()}
-              disabled={busy !== null || slotCount + uploadingCount >= MAX_PHOTOS}
+              disabled={
+                busy !== null ||
+                disabled ||
+                uploadingCount > 0 ||
+                slotCount + uploadingCount >= MAX_PHOTOS
+              }
+              aria-busy={uploadingCount > 0 || undefined}
               data-testid="add-photos"
             >
-              <Upload className="size-3.5" />
+              <Upload className="size-3.5" aria-hidden="true" />
               Add photos
             </Button>
           </div>
@@ -358,19 +364,40 @@ export function PhotosTab({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             multiple
+            tabIndex={-1}
             className="sr-only"
             onChange={handleInput}
             aria-label="Add photos to this item"
           />
 
           {loading ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {[0, 1, 2].map((index) => (
-                <div
-                  key={index}
-                  className="aspect-square animate-pulse rounded-3xl bg-canvas"
-                />
-              ))}
+            <>
+              <LoadingStatus label="Loading photos" />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-hidden="true">
+                {[0, 1, 2].map((index) => (
+                  <div
+                    key={index}
+                    className="aspect-square animate-pulse rounded-3xl bg-canvas"
+                  />
+                ))}
+              </div>
+            </>
+          ) : error && slots.length === 0 ? (
+            <div className="rounded-3xl border border-danger/20 bg-danger-soft/60 p-4 text-sm text-danger">
+              <Notice
+                tone="danger"
+                compact
+                title="Photos could not be loaded"
+                action={
+                  onRetry ? (
+                    <Button variant="secondary" size="sm" onClick={onRetry}>
+                      Retry
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {error}
+              </Notice>
             </div>
           ) : slots.length === 0 ? (
             <div
@@ -383,7 +410,7 @@ export function PhotosTab({
               className={`flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-4 py-10 text-center transition-colors ${
                 dragActive
                   ? "border-tangerine bg-tangerine-soft/40"
-                  : "border-line-strong bg-canvas/45"
+                  : "border-control bg-canvas/45"
               }`}
             >
               <span className="flex size-14 items-center justify-center rounded-3xl bg-sage text-forest">
@@ -397,6 +424,7 @@ export function PhotosTab({
                 variant="accent"
                 className="mt-4"
                 onClick={() => inputRef.current?.click()}
+                disabled={busy !== null || disabled}
               >
                 <Upload className="size-4" /> Choose photos
               </Button>
@@ -411,6 +439,24 @@ export function PhotosTab({
               onDrop={handleDrop}
               className={`rounded-3xl transition-colors ${dragActive ? "ring-dashed bg-tangerine-soft/40 p-2 ring-2 ring-tangerine" : ""}`}
             >
+              {error ? (
+                <div className="mb-3">
+                  <Notice
+                    tone="danger"
+                    compact
+                    title="Some photos could not be loaded"
+                    action={
+                      onRetry ? (
+                        <Button variant="secondary" size="sm" onClick={onRetry}>
+                          Retry
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {error}
+                  </Notice>
+                </div>
+              ) : null}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {slots.map((slot, index) => {
                   const isCover = index === 0;
@@ -427,11 +473,12 @@ export function PhotosTab({
                         {displayUrl ? (
                           <img
                             src={displayUrl}
-                            alt={`${isCover ? "Cover" : `Photo ${index + 1}`} for ${item.title}`}
+                            alt={`${isCover ? "Cover" : `Photo ${index + 1}`}${slot.enhanced ? " (enhanced)" : ""}`}
                             className="size-full object-cover"
+                            onError={() => onPhotoError?.(slot.display.id)}
                           />
                         ) : (
-                          <div className="shimmer size-full" />
+                          <div className="shimmer size-full" aria-hidden="true" />
                         )}
                         <div className="absolute top-2 left-2 flex flex-wrap gap-1.5">
                           {isCover ? (
@@ -454,7 +501,7 @@ export function PhotosTab({
                         <button
                           type="button"
                           onClick={() => void enhanceSlot(slot)}
-                          disabled={busy !== null}
+                          disabled={busy !== null || disabled}
                           className="inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl text-[11px] font-bold text-forest transition hover:bg-sage disabled:cursor-not-allowed disabled:opacity-45"
                           aria-label={
                             slot.enhanced
@@ -486,7 +533,7 @@ export function PhotosTab({
                         <button
                           type="button"
                           onClick={() => void makeCover(slot)}
-                          disabled={busy !== null || isCover}
+                          disabled={busy !== null || disabled || isCover}
                           className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted transition hover:bg-butter hover:text-warning disabled:cursor-not-allowed disabled:opacity-35"
                           aria-label={`Make photo ${index + 1} the cover`}
                           title={isCover ? "Current cover" : "Make cover"}
@@ -500,7 +547,7 @@ export function PhotosTab({
                         <button
                           type="button"
                           onClick={() => setDeleteSlot(slot)}
-                          disabled={busy !== null}
+                          disabled={busy !== null || disabled}
                           className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-35"
                           aria-label={`Delete photo ${index + 1}`}
                           title="Delete photo"
@@ -532,10 +579,11 @@ export function PhotosTab({
 
       <div className="rounded-2xl border border-line/80 bg-paper/70 p-4 text-xs leading-relaxed text-muted">
         <strong className="font-bold text-ink">How Studio enhance works:</strong> each
-        enhanced copy is processed locally by Sharp on your FlipKit server — EXIF
-        auto-rotate, exposure and color lift, gentle sharpening, resized to 2000px, and
-        saved as an optimized JPEG. Nothing is sent to a third-party image service, and
-        originals are always kept. Clear, well-lit original photos give the best results.
+        enhanced copy is processed by Sharp on your FlipKit server — EXIF auto-rotate,
+        exposure and color lift, gentle sharpening, resized to 2000px, and saved as an
+        optimized JPEG. Each enhanced copy must be 3.5 MB or smaller. Nothing is sent to a
+        third-party image service, and originals are always kept. Clear, well-lit original
+        photos give the best results.
       </div>
 
       {/* Compare dialog */}

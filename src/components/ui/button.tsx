@@ -13,13 +13,13 @@ const buttonVariants = cva(
         accent:
           "bg-tangerine text-ink shadow-[0_12px_26px_-14px_rgba(255,107,61,0.9)] hover:bg-tangerine-hover",
         secondary:
-          "border border-line bg-paper text-ink hover:border-line-strong hover:bg-white",
-        outline: "border border-line-strong bg-transparent text-ink hover:bg-paper",
+          "border border-control bg-paper text-ink hover:border-ink hover:bg-white",
+        outline: "border border-control bg-transparent text-ink hover:bg-paper",
         ghost: "text-ink hover:bg-ink/[0.06]",
         subtle: "bg-sage text-forest hover:bg-sage/75",
         danger: "bg-danger text-white hover:bg-danger/90",
         dangerGhost: "text-danger hover:bg-danger-soft",
-        dark: "border border-white/15 bg-white/10 text-paper backdrop-blur-sm hover:bg-white/15",
+        dark: "border border-white/40 bg-white/10 text-paper backdrop-blur-sm hover:bg-white/15",
         link: "h-auto rounded-md px-0 text-forest underline-offset-4 hover:underline",
       },
       size: {
@@ -57,13 +57,18 @@ export function Button({
   const classes = cn(buttonVariants({ variant, size, className }));
   if (asChild) {
     return (
-      <Slot className={classes} {...props}>
+      <Slot className={classes} aria-busy={loading || undefined} {...props}>
         {children}
       </Slot>
     );
   }
   return (
-    <button className={classes} disabled={disabled || loading} {...props}>
+    <button
+      className={classes}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...props}
+    >
       {loading ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
       {children}
     </button>

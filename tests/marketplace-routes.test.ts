@@ -12,8 +12,12 @@ import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sam
 import type { EbayListingDetail } from "@/features/ebay/types";
 import type { InventoryItem } from "@/features/inventory/types";
 import type { MarketplacePublication } from "@/features/listings/types";
-import { UnauthorizedError } from "@/lib/errors";
-import { POST as publishPOST } from "@/app/api/marketplace/publish/route";
+import type { PhotoRecord } from "@/features/photos/types";
+import { ProviderRequestError, UnauthorizedError } from "@/lib/errors";
+import {
+  POST as publishPOST,
+  SIGNED_URL_TTL_SECONDS,
+} from "@/app/api/marketplace/publish/route";
 import { GET as listingsGET } from "@/app/api/ebay/listings/route";
 import {
   DELETE as listingDELETE,
@@ -25,6 +29,7 @@ import { POST as aiEditPOST } from "@/app/api/ebay/listings/[listingId]/ai-edit/
 const mocks = vi.hoisted(() => ({
   requireServerUser: vi.fn(),
   inventoryGet: vi.fn(),
+  inventoryList: vi.fn(),
   inventoryUpdate: vi.fn(),
   photoListByItem: vi.fn(),
   createSignedUrls: vi.fn(),
@@ -56,6 +61,9 @@ vi.mock("@/features/inventory/supabase-repository", () => ({
   SupabaseInventoryRepository: class {
     get(...args: unknown[]) {
       return mocks.inventoryGet(...args);
+    }
+    list(...args: unknown[]) {
+      return mocks.inventoryList(...args);
     }
     update(...args: unknown[]) {
       return mocks.inventoryUpdate(...args);
@@ -159,13 +167,102 @@ function sampleItem(overrides: Partial<InventoryItem> = {}): InventoryItem {
   const base = buildSampleItem(cameraSeed, OWNER_ID, NOW);
   return {
     ...base,
-    listing: { ...base.listing!, categoryId: "15230", status: "ready" },
+    listing: {
+      ...base.listing!,
+      categoryId: "15230",
+      status: "ready",
+      source: "manual",
+      demo: false,
+    },
     ...overrides,
   };
 }
 
+type FakeDbState = {
+  id: string;
+  userId: string;
+  publication: MarketplacePublication | null;
+};
+
+let fakeDb: FakeDbState;
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+class FakeItemsQuery implements PromiseLike<{ data: unknown; error: null }> {
+  private patch: Record<string, unknown> | null = null;
+  private filters: Array<{ kind: "eq" | "is"; column: string; value: unknown }> = [];
+  private selecting = false;
+
+  constructor(private readonly table: string) {}
+
+  update(patch: Record<string, unknown>) {
+    this.patch = patch;
+    return this;
+  }
+
+  eq(column: string, value: unknown) {
+    this.filters.push({ kind: "eq", column, value });
+    return this;
+  }
+
+  is(column: string, value: unknown) {
+    this.filters.push({ kind: "is", column, value });
+    return this;
+  }
+
+  select(_columns?: string) {
+    this.selecting = true;
+    return this;
+  }
+
+  private execute(): { matched: boolean; id: string } {
+    if (this.table !== "items" || !this.patch) return { matched: false, id: "" };
+    let matched = true;
+    for (const filter of this.filters) {
+      if (filter.column === "id") {
+        matched &&= filter.value === fakeDb.id;
+      } else if (filter.column === "user_id") {
+        matched &&= filter.value === fakeDb.userId;
+      } else if (filter.column === "publication") {
+        if (filter.kind === "is" && filter.value === null) {
+          matched &&= fakeDb.publication === null;
+        } else {
+          matched &&= sameJson(fakeDb.publication, filter.value);
+        }
+      }
+    }
+    if (matched) {
+      if ("publication" in this.patch) {
+        fakeDb.publication = this.patch.publication as MarketplacePublication | null;
+      }
+    }
+    return { matched, id: fakeDb.id };
+  }
+
+  async maybeSingle(): Promise<{ data: { id: string } | null; error: null }> {
+    const result = this.execute();
+    return {
+      data: result.matched && this.selecting ? { id: result.id } : null,
+      error: null,
+    };
+  }
+
+  then<TResult1 = { data: unknown; error: null }, TResult2 = never>(
+    onfulfilled?:
+      | ((value: { data: unknown; error: null }) => TResult1 | PromiseLike<TResult1>)
+      | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): PromiseLike<TResult1 | TResult2> {
+    this.execute();
+    return Promise.resolve({ data: null, error: null }).then(onfulfilled, onrejected);
+  }
+}
+
 function makeSupabase() {
   return {
+    from: vi.fn((table: string) => new FakeItemsQuery(table)),
     storage: {
       from: vi.fn(() => ({ createSignedUrls: mocks.createSignedUrls })),
     },
@@ -198,11 +295,13 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test");
 
   currentItem = sampleItem();
+  fakeDb = { id: currentItem.id, userId: OWNER_ID, publication: currentItem.publication };
   mocks.requireServerUser.mockImplementation(async () => ({
     supabase: makeSupabase(),
     user: { id: OWNER_ID },
   }));
   mocks.inventoryGet.mockImplementation(async () => currentItem);
+  mocks.inventoryList.mockResolvedValue([]);
   mocks.inventoryUpdate.mockImplementation(
     async (_userId: string, _id: string, patch: Partial<InventoryItem>) => ({
       ...currentItem,
@@ -262,12 +361,7 @@ const sellerRouteCases = [
   {
     name: "POST /api/marketplace/publish",
     invoke: () => publishPOST(makeRequest(publishBody())),
-    blockedSpies: [
-      mocks.resolveMarketplaceAdapter,
-      mocks.inventoryGet,
-      mocks.adapterPublish,
-      mocks.inventoryUpdate,
-    ],
+    blockedSpies: [mocks.inventoryGet, mocks.adapterPublish, mocks.inventoryUpdate],
   },
   {
     name: "GET /api/ebay/listings",
@@ -493,5 +587,276 @@ describe("POST /api/marketplace/publish server-side persistence", () => {
     expect((await res.json()).error.code).toBe("NOT_FOUND");
     expect(mocks.adapterPublish).not.toHaveBeenCalled();
     expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
+  });
+
+  it("allows the demo marketplace route without any seller allowlist", async () => {
+    delete process.env.EBAY_SELLER_USER_IDS;
+    const demoPublication: MarketplacePublication = {
+      ...livePublication,
+      mode: "demo",
+      status: "demo_only",
+      externalId: "DEMO-1",
+      listingUrl: null,
+      message: "Demo only — nothing was sent to eBay.",
+    };
+    mocks.resolveMarketplaceAdapter.mockReturnValue({
+      id: "demo",
+      label: "Demo marketplace",
+      mode: "demo",
+      configured: true,
+      publish: mocks.adapterPublish,
+    });
+    mocks.adapterPublish.mockResolvedValueOnce(demoPublication);
+
+    const res = await publishPOST(makeRequest(publishBody()));
+    expect(res.status).toBe(200);
+    expect((await res.json()).publication).toEqual(demoPublication);
+    expect(mocks.adapterPublish).toHaveBeenCalledTimes(1);
+    expect(mocks.photoListByItem).not.toHaveBeenCalled();
+    expect(mocks.createSignedUrls).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["demo flag", { demo: true, source: "manual" as const }],
+    ["demo source", { demo: false, source: "demo" as const }],
+  ])(
+    "rejects a demo draft on live publish (%s) before calling the adapter",
+    async (_label, override) => {
+      const item = sampleItem();
+      currentItem = item;
+      const demoListing = { ...item.listing!, ...override };
+      const res = await publishPOST(
+        makeRequest({ itemId: item.id, listing: demoListing }),
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe("EBAY_DEMO_DRAFT_LIVE_PUBLISH");
+      expect(mocks.adapterPublish).not.toHaveBeenCalled();
+      expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
+      expect(fakeDb.publication).toBeNull();
+    },
+  );
+
+  it("returns authoritative persisted state instead of a stuck 409 for a recorded live publication", async () => {
+    currentItem = sampleItem({ publication: livePublication, status: "listed" });
+    fakeDb = { id: currentItem.id, userId: OWNER_ID, publication: livePublication };
+
+    const res = await publishPOST(makeRequest(publishBody()));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      publication: livePublication,
+      item: currentItem,
+      alreadyPublished: true,
+    });
+    expect(mocks.adapterPublish).not.toHaveBeenCalled();
+    expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
+  });
+
+  it("returns 409 in-progress while an active publish claim is held", async () => {
+    const claimNow = Date.now();
+    const activeClaim: MarketplacePublication = {
+      ...livePublication,
+      status: "publishing",
+      externalId: null,
+      listingUrl: null,
+      publishClaim: {
+        id: "claim-1",
+        claimedAt: new Date(claimNow).toISOString(),
+        expiresAt: new Date(claimNow + 60_000).toISOString(),
+      },
+    };
+    currentItem = sampleItem({ publication: activeClaim });
+    fakeDb = { id: currentItem.id, userId: OWNER_ID, publication: activeClaim };
+
+    const res = await publishPOST(makeRequest(publishBody()));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.code).toBe("EBAY_PUBLISH_IN_PROGRESS");
+    expect(mocks.adapterPublish).not.toHaveBeenCalled();
+  });
+
+  it("reclaims an expired publish claim lease", async () => {
+    const claimNow = Date.now();
+    const expiredClaim: MarketplacePublication = {
+      ...livePublication,
+      status: "publishing",
+      externalId: null,
+      listingUrl: null,
+      publishClaim: {
+        id: "claim-old",
+        claimedAt: new Date(claimNow - 120_000).toISOString(),
+        expiresAt: new Date(claimNow - 60_000).toISOString(),
+      },
+    };
+    currentItem = sampleItem({ publication: expiredClaim });
+    fakeDb = { id: currentItem.id, userId: OWNER_ID, publication: expiredClaim };
+
+    const res = await publishPOST(makeRequest(publishBody()));
+    expect(res.status).toBe(200);
+    expect(mocks.adapterPublish).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows only one concurrent publish request to reach the adapter", async () => {
+    const item = sampleItem();
+    currentItem = item;
+    fakeDb = { id: item.id, userId: OWNER_ID, publication: null };
+    let releaseAdapter!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseAdapter = resolve;
+    });
+    let markAdapterStarted!: () => void;
+    const adapterStarted = new Promise<void>((resolve) => {
+      markAdapterStarted = resolve;
+    });
+    mocks.adapterPublish.mockImplementation(async () => {
+      markAdapterStarted();
+      await gate;
+      return livePublication;
+    });
+
+    const first = publishPOST(makeRequest(publishBody(item)));
+    await adapterStarted;
+    const secondRes = await publishPOST(makeRequest(publishBody(item)));
+    expect(secondRes.status).toBe(409);
+    expect((await secondRes.json()).error.code).toBe("EBAY_PUBLISH_IN_PROGRESS");
+    expect(mocks.adapterPublish).toHaveBeenCalledTimes(1);
+
+    releaseAdapter();
+    const firstRes = await first;
+    expect(firstRes.status).toBe(200);
+    expect(mocks.adapterPublish).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the publish claim after a pre-publish adapter failure so a retry succeeds", async () => {
+    const item = sampleItem();
+    currentItem = item;
+    fakeDb = { id: item.id, userId: OWNER_ID, publication: null };
+    mocks.adapterPublish.mockRejectedValueOnce(
+      new ProviderRequestError("eBay inventory item failed (500): temporary", 502),
+    );
+
+    const failed = await publishPOST(makeRequest(publishBody(item)));
+    expect(failed.status).toBe(502);
+    expect(fakeDb.publication).toBeNull();
+    expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
+
+    const retry = await publishPOST(makeRequest(publishBody(item)));
+    expect(retry.status).toBe(200);
+    expect(mocks.adapterPublish).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses a short signed URL TTL and never returns signed URLs after a failed publish", async () => {
+    const item = sampleItem();
+    currentItem = item;
+    fakeDb = { id: item.id, userId: OWNER_ID, publication: null };
+    const photo: PhotoRecord = {
+      id: "photo-1",
+      itemId: item.id,
+      userId: OWNER_ID,
+      parentId: null,
+      role: "original",
+      fileName: "camera.jpg",
+      mimeType: "image/jpeg",
+      width: 1200,
+      height: 1200,
+      sizeBytes: 1024,
+      sortOrder: 0,
+      createdAt: NOW.toISOString(),
+      storagePath: `${OWNER_ID}/${item.id}/camera.jpg`,
+    };
+    mocks.photoListByItem.mockResolvedValueOnce([photo]);
+    mocks.createSignedUrls.mockResolvedValueOnce({
+      data: [
+        {
+          path: photo.storagePath,
+          signedUrl: "https://storage.example/signed/secret-token-url",
+        },
+      ],
+      error: null,
+    });
+    mocks.adapterPublish.mockRejectedValueOnce(
+      new ProviderRequestError("eBay inventory item failed (500): temporary", 502),
+    );
+
+    const res = await publishPOST(makeRequest(publishBody(item)));
+    expect(res.status).toBe(502);
+    expect(mocks.createSignedUrls).toHaveBeenCalledWith(
+      [photo.storagePath],
+      SIGNED_URL_TTL_SECONDS,
+    );
+    expect(SIGNED_URL_TTL_SECONDS).toBeLessThanOrEqual(15 * 60);
+    expect(mocks.adapterPublish.mock.calls[0]?.[0]?.imageUrls).toEqual([
+      "https://storage.example/signed/secret-token-url",
+    ]);
+    expect(JSON.stringify(await res.json())).not.toContain("secret-token-url");
+    expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
+    expect(fakeDb.publication).toBeNull();
+  });
+});
+
+describe("listing lifecycle: publish -> end -> republish reconciliation", () => {
+  beforeEach(() => {
+    process.env.EBAY_SELLER_USER_IDS = OWNER_ID;
+  });
+
+  it("reconciles inventory on end and allows intentional republish", async () => {
+    let saved = sampleItem();
+    const listingId = "1234567890";
+    const firstPublication: MarketplacePublication = {
+      ...livePublication,
+      externalId: listingId,
+      listingUrl: `https://sandbox.ebay.com/itm/${listingId}`,
+    };
+    const secondPublication: MarketplacePublication = {
+      ...firstPublication,
+      externalId: "1234567891",
+      publishedAt: new Date(NOW.getTime() + 60_000).toISOString(),
+      message: "Published again.",
+    };
+    currentItem = saved;
+    fakeDb = { id: saved.id, userId: OWNER_ID, publication: null };
+    mocks.inventoryGet.mockImplementation(async () => saved);
+    mocks.inventoryList.mockImplementation(async () => [saved]);
+    mocks.inventoryUpdate.mockImplementation(
+      async (_userId: string, _id: string, patch: Partial<InventoryItem>) => {
+        saved = { ...saved, ...patch };
+        if (patch.publication !== undefined) fakeDb.publication = patch.publication;
+        return saved;
+      },
+    );
+    mocks.adapterPublish
+      .mockResolvedValueOnce(firstPublication)
+      .mockResolvedValueOnce(secondPublication);
+    mocks.endEbayListing.mockResolvedValueOnce({
+      listingId,
+      endedAt: NOW.toISOString(),
+      demo: false,
+      message: `Ended eBay listing ${listingId}.`,
+    });
+
+    const publishRes = await publishPOST(makeRequest(publishBody(saved)));
+    expect(publishRes.status).toBe(200);
+    expect(saved.status).toBe("listed");
+    expect(saved.publication?.status).toBe("published");
+
+    const endRes = await listingDELETE(
+      new Request(`http://localhost/api/ebay/listings/${listingId}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ listingId }) },
+    );
+    expect(endRes.status).toBe(200);
+    const endBody = await endRes.json();
+    expect(endBody.reconciledItemIds).toEqual([saved.id]);
+    expect(saved.status).toBe("ready");
+    expect(saved.publication).toMatchObject({
+      status: "ended",
+      externalId: listingId,
+    });
+
+    const republishRes = await publishPOST(makeRequest(publishBody(saved)));
+    expect(republishRes.status).toBe(200);
+    expect(mocks.adapterPublish).toHaveBeenCalledTimes(2);
+    expect(saved.status).toBe("listed");
+    expect(saved.publication?.status).toBe("published");
+    expect(saved.publication?.externalId).toBe("1234567891");
   });
 });

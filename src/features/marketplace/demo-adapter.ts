@@ -2,7 +2,7 @@ import type { ListingDraft, MarketplacePublication } from "@/features/listings/t
 import type { MarketplaceAdapter, MarketplacePublishRequest } from "./types";
 
 /**
- * Local sandbox adapter. It never contacts eBay. The returned publication is
+ * Demo sandbox adapter. It never contacts eBay. The returned publication is
  * explicitly marked `demo_only` so the UI can keep the distinction obvious.
  */
 export class DemoMarketplaceAdapter implements MarketplaceAdapter {
@@ -22,7 +22,7 @@ export class DemoMarketplaceAdapter implements MarketplaceAdapter {
       listingUrl: null,
       publishedAt: now.toISOString(),
       message:
-        "Demo only — nothing was sent to eBay and no fees were incurred. This simulates publishing so you can verify the full workflow locally.",
+        "Demo only — nothing was sent to eBay and no fees were incurred. This simulates publishing so you can verify the full workflow in demo mode.",
       error: null,
     };
   }

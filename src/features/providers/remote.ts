@@ -1,6 +1,12 @@
 import type { AiAnalysisProvider, AnalysisInput } from "@/features/analysis/types";
 import type { InventoryItem } from "@/features/inventory/types";
-import type { ListingDraft, ListingGenerationProvider } from "@/features/listings/types";
+import { toListingGenerationInput } from "@/features/listings/generation";
+import type {
+  ListingDraft,
+  ListingGenerationInput,
+  ListingGenerationProvider,
+  MarketplacePublication,
+} from "@/features/listings/types";
 import type {
   MarketplaceAdapter,
   MarketplacePublishRequest,
@@ -8,6 +14,7 @@ import type {
 import type { MarketResearchProvider, ResearchInput } from "@/features/research/types";
 import {
   analysisSchema,
+  inventoryItemSchema,
   listingDraftSchema,
   marketResearchSchema,
   marketplacePublicationSchema,
@@ -54,7 +61,15 @@ export class RemoteAiAnalysisProvider implements AiAnalysisProvider {
   }
 
   async analyze(input: AnalysisInput) {
-    const data = await postJson<{ analysis: unknown }>("/api/ai/analyze", input);
+    if (!input.itemId) {
+      throw new Error("Save the item and its photos before running live AI analysis.");
+    }
+    const data = await postJson<{ analysis: unknown }>("/api/ai/analyze", {
+      itemId: input.itemId,
+      photoIds: input.photoIds ?? [],
+      hint: input.hint,
+      photoCount: input.photoCount,
+    });
     return analysisSchema.parse(data.analysis);
   }
 }
@@ -80,23 +95,54 @@ export class RemoteListingProvider implements ListingGenerationProvider {
     this.label = options?.label ?? "AI listing writer";
   }
 
-  async generate(item: InventoryItem): Promise<ListingDraft> {
-    const data = await postJson<{ listing: unknown }>("/api/listings/generate", { item });
+  async generate(item: ListingGenerationInput): Promise<ListingDraft> {
+    // Send only the allowlisted listing context; never internal notes, costs, research, etc.
+    const data = await postJson<{ listing: unknown }>("/api/listings/generate", {
+      item: toListingGenerationInput(item),
+    });
     return listingDraftSchema.parse(data.listing);
   }
 }
 
+export type RemoteMarketplacePublishResult = {
+  publication: MarketplacePublication;
+  item: InventoryItem;
+  alreadyPublished: boolean;
+};
+
 export class RemoteMarketplaceAdapter implements MarketplaceAdapter {
   readonly id = "ebay" as const;
-  readonly label = "eBay Sell API";
+  readonly label: string;
   readonly mode = "live" as const;
-  readonly configured = true;
+  readonly configured: boolean;
 
-  async publish(request: MarketplacePublishRequest) {
-    const data = await postJson<{ publication: unknown }>("/api/marketplace/publish", {
+  constructor(options?: { configured?: boolean; label?: string }) {
+    this.label = options?.label ?? "eBay Sell API";
+    // Reflect runtime marketplace configuration; never claim live routes are ready
+    // when `/api/config` reports the marketplace provider unconfigured.
+    this.configured = options?.configured ?? false;
+  }
+
+  /** Full authoritative publish response, including the server-persisted inventory item. */
+  async publishWithResult(
+    request: MarketplacePublishRequest,
+  ): Promise<RemoteMarketplacePublishResult> {
+    const data = await postJson<{
+      publication: unknown;
+      item: unknown;
+      alreadyPublished?: unknown;
+    }>("/api/marketplace/publish", {
       itemId: request.item.id,
       listing: request.listing,
     });
-    return marketplacePublicationSchema.parse(data.publication);
+    return {
+      publication: marketplacePublicationSchema.parse(data.publication),
+      item: inventoryItemSchema.parse(data.item),
+      alreadyPublished: data.alreadyPublished === true,
+    };
+  }
+
+  async publish(request: MarketplacePublishRequest) {
+    return (await this.publishWithResult(request)).publication;
   }
 }

@@ -6,6 +6,8 @@ import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
+import { LoadingStatus } from "@/components/ui/loading-status";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ItemCard } from "@/features/inventory/components/item-card";
 import { useInventoryItems } from "@/features/inventory/hooks";
@@ -23,7 +25,7 @@ import { cn } from "@/lib/utils";
 type SortKey = "newest" | "price-desc" | "price-asc" | "profit-desc";
 
 export default function InventoryPage() {
-  const { items, loading, error, refresh } = useInventoryItems();
+  const { items, loading, error, refresh, refreshing } = useInventoryItems();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<InventoryStatusFilter>("all");
   const [sort, setSort] = useState<SortKey>("newest");
@@ -56,6 +58,21 @@ export default function InventoryPage() {
     })),
   ];
 
+  if (error && items.length === 0) {
+    return (
+      <div className="mx-auto flex min-h-[60dvh] w-full max-w-lg flex-col items-center justify-center px-4 py-16 text-center">
+        <div className="w-full">
+          <Notice tone="danger" title="Could not load your inventory">
+            {error}
+          </Notice>
+        </div>
+        <Button className="mt-4" loading={refreshing} onClick={() => void refresh()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-10">
       <div className="flex items-start justify-between gap-4">
@@ -83,11 +100,23 @@ export default function InventoryPage() {
       </div>
 
       {error ? (
-        <div className="mt-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-danger/20 bg-danger-soft p-4 text-sm text-danger sm:flex-row sm:items-center">
-          <span>{error}</span>
-          <Button variant="secondary" size="sm" onClick={() => void refresh()}>
-            Retry
-          </Button>
+        <div className="mt-5">
+          <Notice
+            tone="danger"
+            title="Could not refresh inventory"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={refreshing}
+                onClick={() => void refresh()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {error}
+          </Notice>
         </div>
       ) : null}
 
@@ -154,24 +183,31 @@ export default function InventoryPage() {
         })}
       </div>
 
+      <h2 className="sr-only">Inventory items</h2>
       {/* Content */}
       {loading ? (
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-          {[0, 1, 2, 3, 4, 5].map((index) => (
-            <div
-              key={index}
-              className="overflow-hidden rounded-3xl border border-line bg-paper"
-            >
-              <Skeleton className="aspect-[4/3] w-full rounded-none" />
-              <div className="space-y-2.5 p-4">
-                <Skeleton className="h-3 w-20" />
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="mt-4 h-6 w-24" />
+        <>
+          <LoadingStatus label="Loading inventory" />
+          <div
+            className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4"
+            aria-hidden="true"
+          >
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <div
+                key={index}
+                className="overflow-hidden rounded-3xl border border-line bg-paper"
+              >
+                <Skeleton className="aspect-[4/3] w-full rounded-none" />
+                <div className="space-y-2.5 p-4">
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-4 w-full" />
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="mt-4 h-6 w-24" />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       ) : items.length === 0 ? (
         <div className="mt-6 overflow-hidden rounded-4xl border border-line/85 bg-paper shadow-soft">
           <div className="paper-grid relative flex flex-col items-center px-5 py-12 text-center sm:px-10 sm:py-16">

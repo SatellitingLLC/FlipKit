@@ -17,7 +17,7 @@ import {
   Store,
   Wand2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
@@ -44,14 +44,18 @@ export function EbayWorkspace() {
   const [originFilter, setOriginFilter] = useState<OriginFilter>("all");
   const [sort, setSort] = useState<SortKey>("ending");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  const endedRef = useRef(false);
 
   const load = useCallback(
-    async (options?: { silent?: boolean }) => {
+    async (options?: { silent?: boolean }): Promise<boolean> => {
       if (!options?.silent) setLoading(true);
       try {
         const result = await ebay.list();
         setData(result);
         setError(null);
+        return true;
       } catch (err) {
         const typed = err as { message?: string; code?: string; status?: number };
         setError({
@@ -59,6 +63,7 @@ export function EbayWorkspace() {
           code: typed?.code ?? null,
           status: typeof typed?.status === "number" ? typed.status : 0,
         });
+        return false;
       } finally {
         if (!options?.silent) setLoading(false);
       }
@@ -97,8 +102,38 @@ export function EbayWorkspace() {
     (error.code === "PROVIDER_NOT_CONFIGURED" || error.status === 503);
 
   async function refresh(silent = false) {
-    await load({ silent });
-    if (!silent) toast.success("eBay listings refreshed");
+    const ok = await load({ silent });
+    if (ok && !silent) toast.success("eBay listings refreshed");
+    return ok;
+  }
+
+  function handleOpenListing(listingId: string, trigger: HTMLElement) {
+    openerRef.current = trigger;
+    endedRef.current = false;
+    setSelectedId(listingId);
+  }
+
+  function handleCloseDialog() {
+    const ended = endedRef.current;
+    endedRef.current = false;
+    setSelectedId(null);
+    const restore = () => {
+      if (!ended && openerRef.current?.isConnected) {
+        openerRef.current.focus();
+        return;
+      }
+      actionsRef.current
+        ?.querySelector<HTMLButtonElement>('[data-testid="ebay-refresh"]')
+        ?.focus();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
+    else restore();
+  }
+
+  function handleResetDemo() {
+    ebay.reset?.();
+    toast.success("Demo data reset");
+    void refresh(true);
   }
 
   const listings = useMemo(() => data?.listings ?? [], [data?.listings]);
@@ -122,11 +157,30 @@ export function EbayWorkspace() {
   const isDemo = ebay.mode === "demo";
   const demoNoticeText =
     config.providers.marketplace.id === "demo"
-      ? "Demo seller account — includes external listings that were not created in FlipKit. AI refresh drafts, edits, and endings are simulated locally; nothing is sent to eBay."
+      ? "Demo seller account — includes external listings that were not created in FlipKit. AI refresh drafts, edits, and endings are simulated in demo mode; nothing is sent to eBay."
       : data?.note;
 
   return (
-    <div className="mx-auto w-full max-w-[1240px] px-4 py-5 pb-28 sm:px-6 sm:py-7 lg:px-10 lg:py-10 lg:pb-12">
+    <div
+      className="mx-auto w-full max-w-[1240px] px-4 py-5 pb-28 sm:px-6 sm:py-7 lg:px-10 lg:py-10 lg:pb-12"
+      aria-busy={loading}
+    >
+      <p
+        role="status"
+        aria-live="polite"
+        className="sr-only"
+        data-testid="ebay-workspace-status"
+      >
+        {loading
+          ? "Loading eBay listings…"
+          : error
+            ? data
+              ? "Could not refresh eBay listings. Showing the last loaded listings."
+              : "Could not load eBay listings."
+            : data
+              ? `Loaded ${listings.length} eBay listing${listings.length === 1 ? "" : "s"}${isDemo ? " in demo mode" : " from eBay"}.`
+              : ""}
+      </p>
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
           <p className="text-[11px] font-extrabold tracking-[0.2em] text-tangerine-deep uppercase">
@@ -144,10 +198,22 @@ export function EbayWorkspace() {
             Every active listing on your eBay seller account — including items you listed
             directly on eBay, not just listings created with FlipKit. Generate an AI
             refresh draft with FlipKit&apos;s formula, review the changes, then apply,
-            edit manually, or end the listing.
+            edit manually, or end the listing. In live mode, applying edits or ending a
+            listing sends those changes to eBay; publishing from an item sends the listing
+            draft and uploaded photos to eBay.
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div ref={actionsRef} className="flex shrink-0 flex-wrap gap-2">
+          {isDemo && ebay.reset ? (
+            <Button
+              variant="secondary"
+              onClick={handleResetDemo}
+              disabled={loading}
+              data-testid="ebay-reset-demo"
+            >
+              Reset demo data
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             onClick={() => void refresh()}
@@ -283,7 +349,7 @@ export function EbayWorkspace() {
                         onClick={() => setOriginFilter(option.value)}
                         aria-pressed={originFilter === option.value}
                         className={cn(
-                          "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition-colors",
+                          "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition-colors focus-visible:ring-2 focus-visible:ring-forest focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:outline-none",
                           originFilter === option.value
                             ? "border-forest bg-forest text-paper"
                             : "border-line bg-paper text-muted hover:border-line-strong hover:text-ink",
@@ -328,14 +394,25 @@ export function EbayWorkspace() {
                   </h2>
                   <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
                     {isDemo
-                      ? "Every demo listing has been ended. Refresh or clear browser site data to restore the demo account."
+                      ? "Every demo listing has been ended. Use Reset demo data to restore the demo account."
                       : "You don't have any active listings on this eBay account yet. Capture an item in FlipKit to create your first listing."}
                   </p>
-                  <Button asChild variant="accent" className="mt-5">
-                    <Link href="/inventory/new">
-                      <Plus className="size-4" /> Create a listing in FlipKit
-                    </Link>
-                  </Button>
+                  {isDemo && ebay.reset ? (
+                    <Button
+                      variant="accent"
+                      className="mt-5"
+                      onClick={handleResetDemo}
+                      data-testid="ebay-reset-demo-empty"
+                    >
+                      Reset demo data
+                    </Button>
+                  ) : (
+                    <Button asChild variant="accent" className="mt-5">
+                      <Link href="/inventory/new">
+                        <Plus className="size-4" /> Create a listing in FlipKit
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="mt-6 flex flex-col items-center rounded-4xl border border-dashed border-line-strong bg-paper/60 px-5 py-12 text-center">
@@ -367,7 +444,7 @@ export function EbayWorkspace() {
                       key={listing.id}
                       listing={listing}
                       demo={isDemo}
-                      onOpen={() => setSelectedId(listing.id)}
+                      onOpen={(trigger) => handleOpenListing(listing.id, trigger)}
                     />
                   ))}
                 </div>
@@ -404,7 +481,8 @@ export function EbayWorkspace() {
                   </p>
                   {isDemo ? (
                     <p className="mt-2 text-[11px] text-muted-soft">
-                      Demo account · changes persist in this browser for preview testing.
+                      Demo account · changes persist in this browser for this signed-in
+                      demo user only.
                     </p>
                   ) : null}
                 </div>
@@ -419,9 +497,10 @@ export function EbayWorkspace() {
           key={`${ebay.mode}-${selectedId}`}
           gateway={ebay}
           listingId={selectedId}
-          onClose={() => setSelectedId(null)}
+          onClose={handleCloseDialog}
           onChanged={() => void refresh(true)}
           onEnded={(endedId) => {
+            endedRef.current = true;
             setData((current) =>
               current
                 ? {
@@ -449,23 +528,30 @@ function compareListings(
   return (a.endTime ?? "9999").localeCompare(b.endTime ?? "9999");
 }
 
-function EbayListingCard({
+export function EbayListingCard({
   listing,
   demo,
   onOpen,
 }: {
   listing: EbayListingSummary;
   demo: boolean;
-  onOpen: () => void;
+  onOpen: (trigger: HTMLElement) => void;
 }) {
   const originTone: BadgeTone = listing.origin === "flipkit" ? "green" : "blue";
+  const formatLabel =
+    listing.format === "fixed_price"
+      ? "Fixed price"
+      : listing.format === "auction"
+        ? "Auction"
+        : "Format n/a";
+  const originLabel =
+    listing.origin === "flipkit" ? "Created with FlipKit" : "Imported from eBay";
+  const statusLabel = listing.status === "active" ? "Active" : "Ended";
+  const cardLabel = `Open eBay listing: ${listing.title}, ${formatMoney(listing.priceCents)}, ${statusLabel}, ${formatLabel}, ${originLabel}, ${demo ? "Demo listing" : "Live eBay listing"}`;
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="group flex cursor-pointer flex-col overflow-hidden rounded-3xl border border-line/85 bg-paper text-left shadow-soft transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift focus-visible:ring-2 focus-visible:ring-tangerine"
+    <article
+      className="group relative flex flex-col overflow-hidden rounded-3xl border border-line/85 bg-paper text-left shadow-soft transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift"
       data-testid="ebay-listing-card"
-      aria-label={`Open eBay listing: ${listing.title}`}
     >
       <div className="relative aspect-[16/10] overflow-hidden bg-canvas">
         {listing.imageUrl ? (
@@ -485,7 +571,7 @@ function EbayListingCard({
         )}
         <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
           <Badge tone={originTone} className="shadow-sm">
-            {listing.origin === "flipkit" ? "Created with FlipKit" : "Imported from eBay"}
+            {originLabel}
           </Badge>
           {demo ? (
             <Badge tone="amber" className="shadow-sm">
@@ -512,16 +598,15 @@ function EbayListingCard({
               {formatMoney(listing.priceCents)}
             </p>
             <p className="mt-1.5 text-[11px] font-semibold text-muted">
-              {listing.format === "fixed_price"
-                ? "Fixed price"
-                : listing.format === "auction"
-                  ? "Auction"
-                  : "Format n/a"}{" "}
-              · Qty {listing.quantityAvailable ?? listing.quantity}
+              {statusLabel} · {formatLabel} · Qty{" "}
+              {listing.quantityAvailable ?? listing.quantity}
               {listing.watchCount ? ` · ${listing.watchCount} watching` : ""}
             </p>
           </div>
-          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-canvas text-muted transition-colors group-hover:bg-forest group-hover:text-paper">
+          <span
+            aria-hidden="true"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-canvas text-muted transition-colors group-hover:bg-forest group-hover:text-paper"
+          >
             <ArrowUpRight className="size-4" />
           </span>
         </div>
@@ -529,12 +614,23 @@ function EbayListingCard({
           <span className="truncate">
             {listing.sku ? `SKU ${listing.sku}` : `Item ${listing.id}`}
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 font-bold text-forest">
+          <span
+            aria-hidden="true"
+            className="inline-flex shrink-0 items-center gap-1 font-bold text-forest"
+          >
             <Sparkles className="size-3" /> Review &amp; AI refresh
           </span>
         </div>
       </div>
-    </button>
+      <button
+        type="button"
+        onClick={(event) => onOpen(event.currentTarget)}
+        className="absolute inset-0 z-10 cursor-pointer rounded-3xl focus-visible:ring-2 focus-visible:ring-forest focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:outline-none"
+        aria-label={cardLabel}
+      >
+        <span className="sr-only">Open listing details</span>
+      </button>
+    </article>
   );
 }
 
@@ -646,7 +742,14 @@ function StatTile({
 
 function EbaySkeleton() {
   return (
-    <div className="mt-5 space-y-5" data-testid="ebay-loading">
+    <div
+      className="mt-5 space-y-5"
+      data-testid="ebay-loading"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <span className="sr-only">Loading eBay listings…</span>
       <Skeleton className="h-20 w-full rounded-2xl" />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[0, 1, 2, 3].map((index) => (
