@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -30,19 +31,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
 import {
   captureNewItem,
   type CapturePhotoInput,
   type CaptureStage,
 } from "@/features/capture/capture-service";
-import { describePipelineStage } from "@/features/inventory/pipeline";
+import { getCaptureProviderBadge } from "@/components/providers/provider-summary";
 import {
   enhanceImageBlob,
   prepareImageFile,
   type PreparedImage,
 } from "@/features/photos/client-image";
 import { cn } from "@/lib/utils";
+import { CaptureProgress, getCaptureProgress } from "./capture-progress";
 
 const MAX_PHOTOS = 8;
 
@@ -52,49 +55,6 @@ type PendingPhoto = {
   previewUrl: string;
   prepared: PreparedImage;
 };
-
-const PROGRESS_STEPS: Array<{ stage: CaptureStage; label: string; detail: string }> = [
-  {
-    stage: "saving",
-    label: "Storing your photos",
-    detail: "Originals are saved to your private inventory vault.",
-  },
-  {
-    stage: "enhancing",
-    label: "Polishing photos",
-    detail: "Auto-rotate, balanced exposure, gentle sharpen with Sharp.",
-  },
-  {
-    stage: "analyzing",
-    label: "Analyzing the item",
-    detail: describePipelineStage("analyzing"),
-  },
-  {
-    stage: "researching",
-    label: "Researching comps",
-    detail: describePipelineStage("researching"),
-  },
-  {
-    stage: "pricing",
-    label: "Calculating price",
-    detail: describePipelineStage("pricing"),
-  },
-  {
-    stage: "shipping",
-    label: "Planning shipping",
-    detail: describePipelineStage("shipping"),
-  },
-  {
-    stage: "drafting",
-    label: "Writing your listing",
-    detail: describePipelineStage("drafting"),
-  },
-  {
-    stage: "finalizing",
-    label: "Finishing up",
-    detail: describePipelineStage("finalizing"),
-  },
-];
 
 const HINT_SUGGESTIONS = [
   "Nikon FG-20 film camera",
@@ -124,44 +84,76 @@ export default function CapturePage() {
   const [dragActive, setDragActive] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [stage, setStage] = useState<CaptureStage>("saving");
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const libraryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const resetOnHideRef = useRef(false);
+  const aliveRef = useRef(true);
+  const hiddenRef = useRef(false);
+  const errorRef = useRef<HTMLDivElement>(null);
 
   // With Cache Components, Next.js hides (rather than unmounts) visited routes using React Activity.
-  // After a successful capture, clear the form when this page is hidden so the next visit starts fresh.
-  // An unfinished draft is intentionally preserved if the user navigates away before submitting.
+  // Revoke preview URLs whenever the route hides/unmounts, and rebuild them for a preserved draft on return.
   useLayoutEffect(() => {
     const urls = objectUrlsRef.current;
+    setPhotos((current) => {
+      if (current.length === 0) return current;
+      let changed = false;
+      const next = current.map((photo) => {
+        if (photo.previewUrl) return photo;
+        const previewUrl = URL.createObjectURL(photo.prepared.blob);
+        urls.add(previewUrl);
+        changed = true;
+        return { ...photo, previewUrl };
+      });
+      return changed ? next : current;
+    });
     return () => {
-      if (!resetOnHideRef.current) return;
-      resetOnHideRef.current = false;
       for (const url of urls) URL.revokeObjectURL(url);
       urls.clear();
-      setPhotos([]);
-      setProcessingCount(0);
-      setHint("");
-      setAutoEnhance(true);
-      setDragActive(false);
-      setSubmitting(false);
-      setStage("saving");
+      if (resetOnHideRef.current) {
+        resetOnHideRef.current = false;
+        setPhotos([]);
+        setProcessingCount(0);
+        setHint("");
+        setAutoEnhance(true);
+        setDragActive(false);
+        setSubmitting(false);
+        setStage("saving");
+        setSubmitError(null);
+        return;
+      }
+      setPhotos((current) => current.map((photo) => ({ ...photo, previewUrl: "" })));
     };
   }, []);
 
+  useEffect(() => {
+    aliveRef.current = true;
+    hiddenRef.current =
+      typeof document !== "undefined" && document.visibilityState === "hidden";
+    function handleVisibilityChange() {
+      hiddenRef.current = document.visibilityState === "hidden";
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      aliveRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (submitError) errorRef.current?.focus();
+  }, [submitError]);
+
+  const { demo: providersDemo, label: badgeLabel } = getCaptureProviderBadge(
+    config.providers,
+  );
   const aiDemo = config.providers.ai.demo;
-  const researchDemo = config.providers.research.demo;
-  const badgeLabel =
-    aiDemo && researchDemo
-      ? "Demo AI + demo comps"
-      : aiDemo
-        ? `Demo AI: ${ai.label}`
-        : researchDemo
-          ? `AI: ${ai.label} · Demo comps`
-          : `AI: ${ai.label}`;
 
   async function addFiles(fileList: FileList | File[]) {
+    if (!aliveRef.current) return;
     const incoming = Array.from(fileList);
     if (incoming.length === 0) return;
     const remaining = MAX_PHOTOS - photos.length - processingCount;
@@ -181,6 +173,7 @@ export default function CapturePage() {
       accepted.map(async (file) => {
         try {
           const prepared = await prepareImageFile(file);
+          if (!aliveRef.current) return;
           const previewUrl = URL.createObjectURL(prepared.blob);
           objectUrlsRef.current.add(previewUrl);
           setPhotos((current) => {
@@ -200,14 +193,18 @@ export default function CapturePage() {
             ];
           });
         } catch (error) {
-          toast.error("Photo skipped", {
-            description:
-              error instanceof Error
-                ? error.message
-                : "That file could not be processed.",
-          });
+          if (aliveRef.current) {
+            toast.error("Photo skipped", {
+              description:
+                error instanceof Error
+                  ? error.message
+                  : "That file could not be processed.",
+            });
+          }
         } finally {
-          setProcessingCount((count) => Math.max(0, count - 1));
+          if (aliveRef.current) {
+            setProcessingCount((count) => Math.max(0, count - 1));
+          }
         }
       }),
     );
@@ -227,7 +224,7 @@ export default function CapturePage() {
   function removePhoto(key: string) {
     setPhotos((current) => {
       const target = current.find((photo) => photo.key === key);
-      if (target) {
+      if (target?.previewUrl) {
         URL.revokeObjectURL(target.previewUrl);
         objectUrlsRef.current.delete(target.previewUrl);
       }
@@ -238,9 +235,11 @@ export default function CapturePage() {
   async function handleSubmit() {
     if (submitting) return;
     if (photos.length === 0) {
-      toast.error("Add at least one photo to analyze the item.");
+      const message = "Add at least one photo to analyze the item.";
+      setSubmitError(message);
       return;
     }
+    setSubmitError(null);
     setSubmitting(true);
     setStage("saving");
     const payloadPhotos: CapturePhotoInput[] = photos.map((photo) => ({
@@ -259,7 +258,9 @@ export default function CapturePage() {
           research,
           listing,
           enhancePhoto: enhanceImageBlob,
-          onProgress: setStage,
+          onProgress: (nextStage) => {
+            if (aliveRef.current && !hiddenRef.current) setStage(nextStage);
+          },
         },
         {
           userId,
@@ -268,6 +269,11 @@ export default function CapturePage() {
           autoEnhance,
         },
       );
+      if (!aliveRef.current) return;
+      if (hiddenRef.current) {
+        setSubmitting(false);
+        return;
+      }
       if (result.analysisFailed) {
         toast.error("Item saved, but analysis needs attention", {
           description: result.warnings[result.warnings.length - 1],
@@ -288,18 +294,39 @@ export default function CapturePage() {
       resetOnHideRef.current = true;
       router.push(`/inventory/${result.item.id}`);
     } catch (error) {
+      if (!aliveRef.current) return;
       setSubmitting(false);
-      toast.error("Could not capture the item", {
-        description: error instanceof Error ? error.message : "Please try again.",
-      });
+      const message = error instanceof Error ? error.message : "Please try again.";
+      setSubmitError(message);
+      if (!hiddenRef.current) {
+        toast.error("Could not capture the item", { description: message });
+      }
     }
   }
 
   const readyCount = photos.length;
   const canSubmit = readyCount > 0 && processingCount === 0 && !submitting;
+  const progress = getCaptureProgress(stage);
+  const liveMessage = submitting
+    ? `Capture in progress: ${progress.label}, ${progress.percent}%.`
+    : processingCount > 0
+      ? "Preparing photos."
+      : "";
 
   return (
-    <div className="mx-auto w-full max-w-[1120px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-10">
+    <div
+      className="mx-auto w-full max-w-[1120px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-10"
+      aria-busy={submitting}
+    >
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+        data-testid="capture-live-status"
+      >
+        {liveMessage}
+      </div>
       <Link
         href="/inventory"
         className="inline-flex items-center gap-1.5 text-[13px] font-bold text-muted transition hover:text-forest"
@@ -322,13 +349,26 @@ export default function CapturePage() {
           </p>
         </div>
         <Badge
-          tone={aiDemo || researchDemo ? "amber" : "green"}
+          tone={providersDemo ? "amber" : "green"}
           className="self-start sm:self-auto"
         >
           <Sparkles className="size-3" />
           {badgeLabel}
         </Badge>
       </div>
+
+      {!submitting && submitError ? (
+        <div
+          ref={errorRef}
+          tabIndex={-1}
+          className="mt-4 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+          data-testid="capture-error"
+        >
+          <Notice tone="danger" title="Could not capture the item" role="alert">
+            {submitError}
+          </Notice>
+        </div>
+      ) : null}
 
       {submitting ? (
         <CaptureProgress currentStage={stage} />
@@ -361,6 +401,7 @@ export default function CapturePage() {
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 multiple
+                tabIndex={-1}
                 className="sr-only"
                 onChange={handleInputChange}
                 aria-label="Add photos from your device"
@@ -371,6 +412,7 @@ export default function CapturePage() {
                 type="file"
                 accept="image/*"
                 capture="environment"
+                tabIndex={-1}
                 className="sr-only"
                 onChange={handleInputChange}
                 aria-label="Take a photo with your camera"
@@ -388,7 +430,7 @@ export default function CapturePage() {
                     "mt-4 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed px-4 py-8 text-center transition-colors sm:py-10",
                     dragActive
                       ? "border-tangerine bg-tangerine-soft/50"
-                      : "border-line-strong bg-canvas/45",
+                      : "border-control bg-canvas/45",
                   )}
                 >
                   <div className="gradient-warm flex size-16 items-center justify-center rounded-3xl text-tangerine-deep shadow-soft">
@@ -516,7 +558,7 @@ export default function CapturePage() {
                       </Label>
                       <p className="mt-0.5 text-[11px] leading-snug text-muted">
                         Keep originals and add a polished copy with balanced light and
-                        gentle sharpen.
+                        gentle sharpen. Studio enhance accepts photos up to 3.5 MB.
                       </p>
                     </div>
                   </div>
@@ -563,13 +605,17 @@ export default function CapturePage() {
                       key={suggestion}
                       type="button"
                       onClick={() => setHint(suggestion)}
+                      aria-pressed={hint === suggestion}
                       className={cn(
-                        "cursor-pointer rounded-full border px-3 py-1.5 text-[11px] font-bold transition-colors",
+                        "inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-bold transition-colors",
                         hint === suggestion
                           ? "border-forest bg-forest text-paper"
-                          : "border-line bg-white text-muted hover:border-line-strong hover:text-ink",
+                          : "border-control bg-white text-muted hover:border-ink hover:text-ink",
                       )}
                     >
+                      {hint === suggestion ? (
+                        <Check className="size-3" aria-hidden="true" />
+                      ) : null}
                       {suggestion}
                     </button>
                   ))}
@@ -609,7 +655,7 @@ export default function CapturePage() {
                 <h2 className="mt-3.5 font-display text-[22px] leading-tight font-semibold">
                   Photos that sell
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-paper/65">
+                <p className="mt-1.5 text-xs leading-relaxed text-paper/80">
                   A little care at capture saves time when you review the listing.
                 </p>
               </div>
@@ -649,105 +695,21 @@ export default function CapturePage() {
 
             <div className="flex gap-2.5 rounded-3xl border border-line/80 bg-paper/70 p-4 text-xs leading-relaxed text-muted">
               <Info className="mt-0.5 size-4 shrink-0 text-forest" />
-              <p>
-                <strong className="font-bold text-ink">Private storage:</strong> photos
-                upload to your private Supabase Storage bucket and sensitive provider keys
-                stay on the server.
-              </p>
+              <div>
+                <p>
+                  <strong className="font-bold text-ink">Private storage:</strong> photos
+                  upload to your private Supabase Storage bucket and sensitive provider
+                  keys stay on the server.
+                </p>
+                <p className="mt-1.5">
+                  Photos and notes are sent to your configured AI provider for analysis.
+                  Nothing is sent to eBay unless you publish a listing.
+                </p>
+              </div>
             </div>
           </aside>
         </div>
       )}
-    </div>
-  );
-}
-
-function CaptureProgress({ currentStage }: { currentStage: CaptureStage }) {
-  const currentIndex = Math.max(
-    0,
-    PROGRESS_STEPS.findIndex((step) => step.stage === currentStage),
-  );
-  const percent = Math.round(((currentIndex + 1) / PROGRESS_STEPS.length) * 100);
-  const current = PROGRESS_STEPS[currentIndex] ?? PROGRESS_STEPS[0]!;
-
-  return (
-    <div className="mx-auto mt-8 max-w-2xl animate-enter">
-      <Card className="overflow-hidden">
-        <div className="gradient-forest p-6 text-paper sm:p-8">
-          <div className="flex items-center gap-3">
-            <span className="flex size-11 items-center justify-center rounded-2xl bg-white/10">
-              <Loader2 className="size-5 animate-spin text-lime" />
-            </span>
-            <div>
-              <p className="text-[11px] font-extrabold tracking-[0.18em] text-lime uppercase">
-                Working on it
-              </p>
-              <h2
-                className="mt-0.5 font-display text-[26px] leading-tight font-semibold"
-                data-testid="capture-progress-label"
-              >
-                {current.label}…
-              </h2>
-            </div>
-          </div>
-          <p className="mt-4 text-sm leading-relaxed text-paper/65">{current.detail}</p>
-          <div className="mt-5 h-2 overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full rounded-full bg-lime transition-[width] duration-500"
-              style={{ width: `${percent}%` }}
-            />
-          </div>
-          <p className="tabular mt-2 text-right text-[11px] font-semibold text-paper/45">
-            {percent}%
-          </p>
-        </div>
-        <ol className="divide-y divide-line/70 p-2 sm:p-3">
-          {PROGRESS_STEPS.map((step, index) => {
-            const done = index < currentIndex;
-            const active = index === currentIndex;
-            return (
-              <li key={step.stage} className="flex items-center gap-3 px-3 py-3">
-                <span
-                  className={cn(
-                    "flex size-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold transition-colors",
-                    done && "border-success/20 bg-success-soft text-success",
-                    active && "border-forest bg-forest text-lime",
-                    !done && !active && "border-line bg-canvas text-muted-soft",
-                  )}
-                >
-                  {done ? (
-                    <Check className="size-3.5" />
-                  ) : active ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    index + 1
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={cn(
-                      "text-sm font-bold",
-                      active ? "text-ink" : done ? "text-ink/75" : "text-muted",
-                    )}
-                  >
-                    {step.label}
-                  </p>
-                  {active ? (
-                    <p className="mt-0.5 text-xs text-muted">{step.detail}</p>
-                  ) : null}
-                </div>
-                {done ? (
-                  <span className="text-[11px] font-bold text-success">Done</span>
-                ) : null}
-              </li>
-            );
-          })}
-        </ol>
-      </Card>
-      <p className="mt-4 text-center text-xs text-muted">
-        Keep this tab open. Your item is saved as soon as the first step finishes; you can
-        finish any remaining steps from the item page if something interrupts.
-      </p>
     </div>
   );
 }

@@ -32,6 +32,12 @@ export interface PhotoRepository {
   /** Downloads and returns the stored blob from Supabase Storage if needed. */
   getBlob(photo: PhotoRecord): Promise<Blob | null>;
   save(userId: string, photo: SavePhotoRecord, blob: Blob): Promise<PhotoRecord>;
+  /** Metadata-only sort order update (e.g. making a photo the cover) without re-uploading bytes. */
+  updateSortOrder(
+    userId: string,
+    photoId: string,
+    sortOrder: number,
+  ): Promise<PhotoRecord | null>;
   delete(userId: string, photoId: string): Promise<void>;
   deleteByItem(userId: string, itemId: string): Promise<void>;
 }

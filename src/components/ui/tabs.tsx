@@ -35,7 +35,7 @@ export function TabsTrigger({
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        "inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full px-4 text-[13px] font-bold whitespace-nowrap text-muted transition-colors outline-none hover:bg-ink/[0.05] hover:text-ink focus-visible:ring-2 focus-visible:ring-tangerine data-[state=active]:bg-forest data-[state=active]:text-paper data-[state=active]:shadow-sm",
+        "inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full px-4 text-[13px] font-bold whitespace-nowrap text-muted transition-colors hover:bg-ink/[0.05] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest data-[state=active]:bg-forest data-[state=active]:text-paper data-[state=active]:shadow-sm",
         className,
       )}
       {...props}
@@ -50,7 +50,7 @@ export function TabsContent({
   return (
     <TabsPrimitive.Content
       className={cn(
-        "animate-enter outline-none focus-visible:ring-2 focus-visible:ring-tangerine",
+        "animate-enter focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest",
         className,
       )}
       {...props}

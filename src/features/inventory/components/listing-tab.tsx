@@ -48,26 +48,40 @@ import {
   MAX_LISTING_TITLE_LENGTH,
   MIN_DESCRIPTION_LENGTH,
   checkListingReadiness,
-  draftReadyForPublish,
 } from "@/features/listings/generation";
-import { listingDraftSchema } from "@/lib/schemas";
-import type { ListingDraft, MarketplacePublication } from "@/features/listings/types";
+import type {
+  ListingDraft,
+  ListingReadinessCheck,
+  MarketplacePublication,
+} from "@/features/listings/types";
 import { formatDate, formatMoney, parseMoneyToCents } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { InventoryItem } from "../types";
+import {
+  candidateItemFromForm,
+  getListingReadinessChecks,
+  getPublicationStatus,
+  getPublishBlockReason,
+  listingFormFromListing,
+  validateListingForm,
+  type ListingFieldKey,
+  type ListingFormState,
+} from "./form-validation";
 
 export function ListingReadinessCard({
   item,
   hasPhotos,
   includeLive,
+  checks: providedChecks,
   className,
 }: {
   item: InventoryItem;
   hasPhotos: boolean;
   includeLive: boolean;
+  checks?: ListingReadinessCheck[];
   className?: string;
 }) {
-  const checks = checkListingReadiness(item, hasPhotos);
+  const checks = providedChecks ?? checkListingReadiness(item, hasPhotos);
   const shown = checks.filter((check) => {
     if (check.requiredFor === "draft") return true;
     if (check.id === "publicPhotos") return false; // covered by the draft photo check
@@ -87,8 +101,17 @@ export function ListingReadinessCard({
             {passed}/{shown.length}
           </span>
         </div>
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-canvas">
+        <div
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-canvas"
+          role="progressbar"
+          aria-label="Listing readiness"
+          aria-valuemin={0}
+          aria-valuemax={shown.length}
+          aria-valuenow={passed}
+          aria-valuetext={`${passed} of ${shown.length} readiness checks passed`}
+        >
           <div
+            aria-hidden="true"
             className={cn(
               "h-full rounded-full transition-[width] duration-500",
               percent === 100 ? "bg-success" : "bg-tangerine",
@@ -102,19 +125,28 @@ export function ListingReadinessCard({
           {shown.map((check) => (
             <li key={check.id} className="flex items-start gap-2.5 text-xs leading-snug">
               {check.passed ? (
-                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-success text-white">
+                <span
+                  className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-success text-white"
+                  aria-hidden="true"
+                >
                   <Check className="size-2.5" strokeWidth={3} />
                 </span>
               ) : (
-                <Circle className="mt-0.5 size-4 shrink-0 text-line-strong" />
+                <Circle
+                  className="mt-0.5 size-4 shrink-0 text-muted"
+                  aria-hidden="true"
+                />
               )}
               <div className="min-w-0">
                 <p
                   className={cn(
                     "font-semibold",
-                    check.passed ? "text-ink/75" : "text-ink",
+                    check.passed ? "text-ink/80" : "text-ink",
                   )}
                 >
+                  <span className="sr-only">
+                    {check.passed ? "Passed: " : "Needs attention: "}
+                  </span>
                   {check.label}
                   {check.requiredFor === "live" ? (
                     <span className="ml-1.5 rounded-full bg-lilac px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-[#58458f] uppercase">
@@ -134,101 +166,6 @@ export function ListingReadinessCard({
   );
 }
 
-type FormState = {
-  title: string;
-  price: string;
-  conditionDescription: string;
-  categoryPath: string;
-  categoryId: string;
-  description: string;
-  itemSpecifics: Array<{ name: string; value: string }>;
-  keywords: string;
-  shippingStrategy: "buyer_pays" | "free_shipping";
-  returns: string;
-};
-
-function formFromListing(listing: ListingDraft | null): FormState {
-  if (!listing) {
-    return {
-      title: "",
-      price: "",
-      conditionDescription: "",
-      categoryPath: "",
-      categoryId: "",
-      description: "",
-      itemSpecifics: [],
-      keywords: "",
-      shippingStrategy: "buyer_pays",
-      returns: "",
-    };
-  }
-  return {
-    title: listing.title,
-    price: (listing.priceCents / 100).toFixed(2),
-    conditionDescription: listing.conditionDescription,
-    categoryPath: listing.categoryPath,
-    categoryId: listing.categoryId,
-    description: listing.description,
-    itemSpecifics: listing.itemSpecifics.map((specific) => ({ ...specific })),
-    keywords: listing.keywords.join(", "),
-    shippingStrategy: listing.shippingStrategy,
-    returns: listing.returns,
-  };
-}
-
-function buildDraft(
-  base: ListingDraft,
-  form: FormState,
-): { ok: true; listing: ListingDraft } | { ok: false; error: string } {
-  const priceCents = parseMoneyToCents(form.price);
-  if (priceCents === null || priceCents <= 0) {
-    return { ok: false, error: "Enter a valid asking price greater than $0." };
-  }
-  if (!form.title.trim()) return { ok: false, error: "Listing title is required." };
-  if (form.title.trim().length > MAX_LISTING_TITLE_LENGTH) {
-    return {
-      ok: false,
-      error: `Listing title must be ${MAX_LISTING_TITLE_LENGTH} characters or fewer.`,
-    };
-  }
-  const now = new Date().toISOString();
-  const candidate: ListingDraft = {
-    ...base,
-    title: form.title.trim(),
-    description: form.description.trim(),
-    categoryPath: form.categoryPath.trim(),
-    categoryId: form.categoryId.trim(),
-    conditionDescription: form.conditionDescription.trim(),
-    priceCents,
-    itemSpecifics: form.itemSpecifics
-      .map((specific) => ({ name: specific.name.trim(), value: specific.value.trim() }))
-      .filter((specific) => specific.name.length > 0 && specific.value.length > 0),
-    keywords: form.keywords
-      .split(",")
-      .map((keyword) => keyword.trim())
-      .filter(Boolean),
-    shippingStrategy: form.shippingStrategy,
-    returns: form.returns.trim(),
-    updatedAt: now,
-    status:
-      form.title.trim().length > 0 &&
-      form.description.trim().length >= MIN_DESCRIPTION_LENGTH &&
-      priceCents > 0
-        ? "ready"
-        : "draft",
-  };
-  const parsed = listingDraftSchema.safeParse(candidate);
-  if (!parsed.success) {
-    const first = parsed.error.issues[0];
-    const path = first?.path?.length ? `${first.path.join(".")}: ` : "";
-    return {
-      ok: false,
-      error: `${path}${first?.message ?? "Listing draft is invalid."}`,
-    };
-  }
-  return { ok: true, listing: parsed.data };
-}
-
 export function ListingTab({
   item,
   hasPhotos,
@@ -237,6 +174,7 @@ export function ListingTab({
   onGenerateListing,
   onSaveListing,
   onPublish,
+  onRefresh,
   onOpenTab,
 }: {
   item: InventoryItem;
@@ -246,26 +184,34 @@ export function ListingTab({
   onGenerateListing: () => Promise<void>;
   onSaveListing: (listing: ListingDraft) => Promise<void>;
   onPublish: (listing: ListingDraft) => Promise<MarketplacePublication>;
+  onRefresh?: () => Promise<void> | void;
   onOpenTab: (tab: string) => void;
 }) {
   const { config } = useFlipKit();
   const uid = useId();
   const fieldId = (name: string) => `${uid}-${name}`;
   const listing = item.listing;
-  const [form, setForm] = useState<FormState>(() => formFromListing(listing));
+  const [form, setForm] = useState<ListingFormState>(() =>
+    listingFormFromListing(listing),
+  );
   const [saving, setSaving] = useState(false);
+  const [publishIssue, setPublishIssue] = useState<{
+    tone: "warning" | "info" | "danger";
+    title: string;
+    message: string;
+  } | null>(null);
   const syncToken = `${item.id}:${item.listing?.updatedAt ?? "none"}`;
   const [syncedToken, setSyncedToken] = useState(syncToken);
   if (syncedToken !== syncToken) {
     // Sync the editor when a draft is generated, saved, or replaced.
     setSyncedToken(syncToken);
-    setForm(formFromListing(item.listing));
+    setForm(listingFormFromListing(item.listing));
   }
 
   const generated = listing !== null;
   const currentFormJson = generated && listing ? JSON.stringify(form) : "";
   const savedFormJson =
-    generated && listing ? JSON.stringify(formFromListing(listing)) : "";
+    generated && listing ? JSON.stringify(listingFormFromListing(listing)) : "";
   const dirty = generated && currentFormJson !== savedFormJson;
   const titleLength = form.title.trim().length;
   const descriptionLength = form.description.trim().length;
@@ -274,23 +220,40 @@ export function ListingTab({
   const marketplace = config.providers.marketplace;
   const isLiveMarketplace = marketplace.id === "ebay" && !marketplace.demo;
   const includeLiveChecks = isLiveMarketplace;
-  const canPublish = draftReadyForPublish(
-    item,
-    hasPhotos,
-    isLiveMarketplace ? "live" : "demo",
-  );
   const generating = busy === "listing";
   const publishing = busy === "publishing";
+  const publishMode = isLiveMarketplace ? "live" : "demo";
 
-  function update<K extends keyof FormState>(key: K, value: FormState[K]) {
+  function update<K extends keyof ListingFormState>(key: K, value: ListingFormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function focusInvalidField(key: ListingFieldKey | null) {
+    if (!key) return;
+    const ids: Record<ListingFieldKey, string> = {
+      title: fieldId("title"),
+      price: fieldId("price"),
+      description: fieldId("description"),
+      categoryPath: fieldId("category"),
+      categoryId: fieldId("category-id"),
+      conditionDescription: fieldId("condition"),
+      itemSpecifics: fieldId("item-specifics-error"),
+      keywords: fieldId("keywords"),
+      returns: fieldId("returns"),
+      shippingStrategy: fieldId("shipping"),
+    };
+    document.getElementById(ids[key])?.focus();
   }
 
   async function handleSave(): Promise<ListingDraft | null> {
     if (!listing) return null;
-    const built = buildDraft(listing, form);
+    const built = validateListingForm(listing, form);
     if (!built.ok) {
-      toast.error("Check your listing draft", { description: built.error });
+      focusInvalidField(built.firstInvalid);
+      const message =
+        (built.firstInvalid && built.errors[built.firstInvalid]) ||
+        "Check the highlighted fields.";
+      toast.error("Check your listing draft", { description: message });
       return null;
     }
     setSaving(true);
@@ -310,15 +273,29 @@ export function ListingTab({
 
   async function handlePublish() {
     if (!listing) return;
-    const built = buildDraft(listing, form);
+    const built = validateListingForm(listing, form);
     if (!built.ok) {
-      toast.error("Check your listing draft", { description: built.error });
+      focusInvalidField(built.firstInvalid);
+      toast.error("Check your listing draft", {
+        description:
+          (built.firstInvalid && built.errors[built.firstInvalid]) ||
+          "Check the highlighted fields.",
+      });
       return;
     }
+    const blockReason = getPublishBlockReason(item, {
+      hasPhotos,
+      mode: publishMode,
+      dirty,
+      validation: built,
+      form,
+    });
+    if (blockReason) {
+      toast.error("Cannot publish yet", { description: blockReason });
+      return;
+    }
+    setPublishIssue(null);
     try {
-      if (dirty) {
-        await onSaveListing(built.listing);
-      }
       const publication = await onPublish(built.listing);
       if (publication.mode === "demo") {
         toast.success("Demo publish complete", {
@@ -330,10 +307,38 @@ export function ListingTab({
         });
       }
     } catch (error) {
-      toast.error(isLiveMarketplace ? "eBay publish failed" : "Demo publish failed", {
-        description: error instanceof Error ? error.message : "Please try again.",
-        duration: 8000,
-      });
+      const message = error instanceof Error ? error.message : "Please try again.";
+      if (/already in progress/i.test(message)) {
+        setPublishIssue({
+          tone: "warning",
+          title: "Publish already in progress",
+          message:
+            "A publish attempt is already in progress for this item. Wait for it to finish, then refresh and try again.",
+        });
+      } else if (/demo-only|cannot be published to live eBay/i.test(message)) {
+        setPublishIssue({
+          tone: "warning",
+          title: "Demo draft cannot be published live",
+          message,
+        });
+      } else if (/already (published|has a recorded publication)/i.test(message)) {
+        setPublishIssue({
+          tone: "info",
+          title: "Listing already published",
+          message,
+        });
+      } else {
+        setPublishIssue({
+          tone: "danger",
+          title: isLiveMarketplace ? "eBay publish failed" : "Demo publish failed",
+          message,
+        });
+        toast.error(isLiveMarketplace ? "eBay publish failed" : "Demo publish failed", {
+          description: message,
+          duration: 8000,
+        });
+      }
+      if (isLiveMarketplace) void onRefresh?.();
     }
   }
 
@@ -426,6 +431,18 @@ export function ListingTab({
   }
 
   const publication = item.publication;
+  const validation = validateListingForm(listing, form);
+  const fieldErrors = validation.errors;
+  const readinessChecks = getListingReadinessChecks(item, form, hasPhotos);
+  const candidateItem = candidateItemFromForm(item, form);
+  const publishBlockReason = getPublishBlockReason(item, {
+    hasPhotos,
+    mode: publishMode,
+    dirty,
+    validation,
+    form,
+  });
+  const canPublish = publishBlockReason === null && Boolean(candidateItem.listing);
   const demoLiveBadge = listing.demo
     ? "Demo draft"
     : listing.source === "manual"
@@ -454,6 +471,7 @@ export function ListingTab({
         item={item}
         hasPhotos={hasPhotos}
         includeLive={includeLiveChecks}
+        checks={readinessChecks}
       />
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)]">
@@ -483,6 +501,7 @@ export function ListingTab({
             <Field
               label="Listing title"
               htmlFor={fieldId("title")}
+              error={fieldErrors.title}
               hint="Front-load brand, model, and key details. Marketplaces cut titles at 80 characters."
             >
               <Input
@@ -509,7 +528,11 @@ export function ListingTab({
             </Field>
 
             <div className="grid gap-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]">
-              <Field label="Asking price" htmlFor={fieldId("price")}>
+              <Field
+                label="Asking price"
+                htmlFor={fieldId("price")}
+                error={fieldErrors.price}
+              >
                 <InputAffix
                   id={fieldId("price")}
                   prefix="$"
@@ -527,7 +550,7 @@ export function ListingTab({
                   onChange={(event) =>
                     update(
                       "shippingStrategy",
-                      event.target.value as FormState["shippingStrategy"],
+                      event.target.value as ListingFormState["shippingStrategy"],
                     )
                   }
                 >
@@ -540,6 +563,7 @@ export function ListingTab({
             <Field
               label="Category"
               htmlFor={fieldId("category")}
+              error={fieldErrors.categoryPath}
               hint="Marketplace category path used in the draft."
             >
               <Input
@@ -553,6 +577,7 @@ export function ListingTab({
             <Field
               label="eBay category ID"
               htmlFor={fieldId("category-id")}
+              error={fieldErrors.categoryId}
               hint={
                 isLiveMarketplace
                   ? "Required for live eBay publishing. Find it in eBay's category lookup for your exact category."
@@ -574,6 +599,7 @@ export function ListingTab({
             <Field
               label="Condition description"
               htmlFor={fieldId("condition")}
+              error={fieldErrors.conditionDescription}
               hint="Shown next to the condition grade on marketplaces."
             >
               <Textarea
@@ -587,6 +613,7 @@ export function ListingTab({
             <Field
               label="Description"
               htmlFor={fieldId("description")}
+              error={fieldErrors.description}
               hint={`${descriptionLength} characters · aim for at least ${MIN_DESCRIPTION_LENGTH}. Clear paragraphs outperform one giant block.`}
             >
               <Textarea
@@ -622,6 +649,16 @@ export function ListingTab({
                   <Plus className="size-3.5" /> Add
                 </Button>
               </div>
+              {fieldErrors.itemSpecifics ? (
+                <p
+                  id={fieldId("item-specifics-error")}
+                  tabIndex={-1}
+                  role="alert"
+                  className="mt-2 text-xs font-medium text-danger"
+                >
+                  {fieldErrors.itemSpecifics}
+                </p>
+              ) : null}
               <div className="mt-2.5 space-y-2">
                 {form.itemSpecifics.length === 0 ? (
                   <p className="rounded-2xl bg-canvas/70 p-3 text-xs text-muted">
@@ -685,6 +722,7 @@ export function ListingTab({
             <Field
               label="Search keywords"
               htmlFor={fieldId("keywords")}
+              error={fieldErrors.keywords}
               hint="Comma-separated. Used for tags and your own reference."
             >
               <Input
@@ -695,7 +733,11 @@ export function ListingTab({
               />
             </Field>
 
-            <Field label="Returns policy" htmlFor={fieldId("returns")}>
+            <Field
+              label="Returns policy"
+              htmlFor={fieldId("returns")}
+              error={fieldErrors.returns}
+            >
               <Textarea
                 id={fieldId("returns")}
                 value={form.returns}
@@ -737,7 +779,7 @@ export function ListingTab({
                   className="w-full"
                   onClick={() => void handleSave()}
                   loading={saving}
-                  disabled={!dirty || busy !== null}
+                  disabled={!dirty || busy !== null || !validation.ok}
                   data-testid="save-listing"
                 >
                   {!saving ? <Save className="size-4" /> : null}
@@ -830,11 +872,7 @@ export function ListingTab({
               <div className="overflow-hidden rounded-3xl border border-line bg-white shadow-soft">
                 <div className="relative aspect-[4/3] bg-canvas">
                   {coverUrl ? (
-                    <img
-                      src={coverUrl}
-                      alt={form.title || item.title}
-                      className="size-full object-cover"
-                    />
+                    <img src={coverUrl} alt="" className="size-full object-cover" />
                   ) : (
                     <div className="paper-grid flex size-full items-center justify-center text-forest/35">
                       <FileText className="size-9" />
@@ -914,8 +952,28 @@ export function ListingTab({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              {publishIssue ? (
+                <Notice
+                  tone={publishIssue.tone}
+                  role={publishIssue.tone === "danger" ? "alert" : "status"}
+                  title={publishIssue.title}
+                  action={
+                    onRefresh ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void onRefresh()}
+                      >
+                        Refresh
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {publishIssue.message}
+                </Notice>
+              ) : null}
               {publication ? (
-                publication.status === "demo_only" ? (
+                getPublicationStatus(publication) === "demo_only" ? (
                   <Notice
                     tone="demo"
                     title="Demo only — not listed on eBay"
@@ -925,7 +983,7 @@ export function ListingTab({
                     <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                       <span className="font-bold">Ref: {publication.externalId}</span>
                       <span className="inline-flex items-center gap-1">
-                        <History className="size-3" />{" "}
+                        <History className="size-3" aria-hidden="true" />{" "}
                         {formatDate(publication.publishedAt, {
                           month: "short",
                           day: "numeric",
@@ -935,7 +993,7 @@ export function ListingTab({
                       </span>
                     </p>
                   </Notice>
-                ) : publication.status === "published" ? (
+                ) : getPublicationStatus(publication) === "published" ? (
                   <Notice
                     tone="success"
                     title="Published to eBay"
@@ -955,6 +1013,46 @@ export function ListingTab({
                       >
                         View listing on eBay <ExternalLink className="size-3.5" />
                       </a>
+                    ) : null}
+                  </Notice>
+                ) : getPublicationStatus(publication) === "publishing" ? (
+                  <Notice
+                    tone="info"
+                    role="status"
+                    title="Publishing in progress"
+                    action={<Badge tone="blue">Publishing</Badge>}
+                  >
+                    <p>
+                      A publish attempt is already in progress for this item. Wait for it
+                      to finish, then refresh to see the authoritative result before
+                      trying again.
+                    </p>
+                  </Notice>
+                ) : getPublicationStatus(publication) === "ended" ? (
+                  <Notice
+                    tone="info"
+                    role="status"
+                    title="Listing ended"
+                    action={<Badge tone="neutral">Ended</Badge>}
+                  >
+                    <p>
+                      {publication.message ||
+                        "This listing was ended on eBay and can be republished when ready."}
+                    </p>
+                    {typeof (publication as { endedAt?: unknown }).endedAt ===
+                    "string" ? (
+                      <p className="mt-1 text-[11px]">
+                        Ended{" "}
+                        {formatDate(
+                          (publication as { endedAt?: string | null }).endedAt ?? null,
+                          {
+                            month: "short",
+                            day: "numeric",
+                            hour: "numeric",
+                            minute: "2-digit",
+                          },
+                        )}
+                      </p>
                     ) : null}
                   </Notice>
                 ) : (
@@ -979,7 +1077,11 @@ export function ListingTab({
                   </ul>
                 </div>
               ) : !marketplace.configured ? (
-                <Notice tone="warning" title="eBay publishing is not configured">
+                <Notice
+                  tone="warning"
+                  role="status"
+                  title="eBay publishing is not configured"
+                >
                   Add the required eBay Sell credentials, business policies, and merchant
                   location key on the server, then restart FlipKit. See{" "}
                   <Link
@@ -1028,13 +1130,13 @@ export function ListingTab({
                 </AlertDialog>
               ) : null}
 
-              {!canPublish ? (
-                <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted">
+              {publishBlockReason ? (
+                <p
+                  className="flex items-start gap-2 text-[11px] leading-relaxed text-muted"
+                  role="status"
+                >
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
-                  Complete the readiness checks above
-                  {isLiveMarketplace
-                    ? " — including a numeric eBay category ID, shipping plan, and hosted photos."
-                    : " before running demo publish."}
+                  {publishBlockReason}
                 </p>
               ) : null}
             </CardContent>

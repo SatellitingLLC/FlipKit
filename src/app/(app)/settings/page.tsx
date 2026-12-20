@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  AlertTriangle,
   BadgeCheck,
   Bot,
   Check,
   Cloud,
   Database,
+  Download,
   LogOut,
   Save,
   Search,
@@ -13,6 +15,7 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
+  Trash2,
   Wand2,
   type LucideIcon,
 } from "lucide-react";
@@ -21,6 +24,16 @@ import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useRuntime } from "@/components/providers/runtime-provider";
 import { useFlipKit } from "@/components/providers/workspace-provider";
+import {
+  AlertDialog,
+  AlertDialogActionButton,
+  AlertDialogCancelButton,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,10 +43,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Field, Input, InputAffix } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { Field, Input } from "@/components/ui/input";
+import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
+import { clearDemoEbayStateForUser } from "@/features/settings/clear-demo-state";
 import { useSettings } from "@/features/settings/hooks";
 import { formatRelativeDate } from "@/lib/format";
 import type { ProviderStatus } from "@/lib/config/types";
@@ -41,11 +55,18 @@ import type { ProviderStatus } from "@/lib/config/types";
 type ProfileForm = {
   displayName: string;
   storeName: string;
-  location: string;
-  originZip: string;
-  handlingTimeDays: string;
-  acceptOffers: boolean;
 };
+
+async function readApiError(response: Response, fallback: string): Promise<string> {
+  try {
+    const payload = (await response.json()) as {
+      error?: { message?: string };
+    };
+    return payload.error?.message || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 const PROVIDER_META: Array<{
   key: "ai" | "research" | "listing" | "imageEnhancement" | "marketplace";
@@ -77,17 +98,14 @@ export default function SettingsPage() {
   } = useSettings();
   const uid = useId();
   const fieldId = (name: string) => `${uid}-${name}`;
-  const [form, setForm] = useState<ProfileForm>({
-    displayName: "",
-    storeName: "",
-    location: "",
-    originZip: "",
-    handlingTimeDays: "2",
-    acceptOffers: true,
-  });
+  const [form, setForm] = useState<ProfileForm>({ displayName: "", storeName: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [accountError, setAccountError] = useState<string | null>(null);
 
   const syncToken = loading ? null : settings.updatedAt;
   const [syncedToken, setSyncedToken] = useState<string | null>(syncToken);
@@ -97,10 +115,6 @@ export default function SettingsPage() {
     setForm({
       displayName: settings.displayName,
       storeName: settings.storeName,
-      location: settings.location,
-      originZip: settings.originZip,
-      handlingTimeDays: String(settings.handlingTimeDays),
-      acceptOffers: settings.acceptOffers,
     });
   }
 
@@ -108,12 +122,8 @@ export default function SettingsPage() {
     () => ({
       displayName: settings.displayName,
       storeName: settings.storeName,
-      location: settings.location,
-      originZip: settings.originZip,
-      handlingTimeDays: String(settings.handlingTimeDays),
-      acceptOffers: settings.acceptOffers,
     }),
-    [settings],
+    [settings.displayName, settings.storeName],
   );
   const dirty = JSON.stringify(form) !== JSON.stringify(savedForm);
 
@@ -127,15 +137,15 @@ export default function SettingsPage() {
       nextErrors.displayName = "Keep your name under 80 characters.";
     if (form.storeName.length > 100)
       nextErrors.storeName = "Keep the store name under 100 characters.";
-    if (form.originZip && !/^\d{0,10}$/.test(form.originZip.trim())) {
-      nextErrors.originZip = "Use digits only for the ZIP / postal code.";
-    }
-    const handling = Number(form.handlingTimeDays);
-    if (!Number.isInteger(handling) || handling < 1 || handling > 30) {
-      nextErrors.handlingTimeDays = "Enter a whole number of days between 1 and 30.";
-    }
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
+      const firstKey = Object.keys(nextErrors)[0];
+      if (firstKey)
+        document
+          .getElementById(
+            fieldId(firstKey === "displayName" ? "display-name" : "store-name"),
+          )
+          ?.focus();
       return;
     }
     setErrors({});
@@ -144,10 +154,6 @@ export default function SettingsPage() {
       await settingsRepo.update(userId, {
         displayName: form.displayName.trim(),
         storeName: form.storeName.trim(),
-        location: form.location.trim(),
-        originZip: form.originZip.trim(),
-        handlingTimeDays: handling,
-        acceptOffers: form.acceptOffers,
       });
       await refreshSettings();
       toast.success("Seller profile saved");
@@ -164,6 +170,7 @@ export default function SettingsPage() {
     if (!runtime.supabase) return;
     setSigningOut(true);
     try {
+      clearDemoEbayStateForUser(userId);
       await runtime.supabase.auth.signOut();
       router.replace("/login");
     } catch (error) {
@@ -171,6 +178,61 @@ export default function SettingsPage() {
       toast.error("Could not sign out", {
         description: error instanceof Error ? error.message : "Please try again.",
       });
+    }
+  }
+
+  async function handleExportData() {
+    setAccountError(null);
+    setExporting(true);
+    try {
+      const response = await fetch("/api/account/export", { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(await readApiError(response, "Could not export your data."));
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `flipkit-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Account data export downloaded");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Please try again.";
+      setAccountError(message);
+      toast.error("Could not export account data", { description: message });
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleDeleteAccount() {
+    if (deleteConfirm !== "DELETE") return;
+    setAccountError(null);
+    setDeleting(true);
+    try {
+      const response = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: "DELETE" }),
+      });
+      if (!response.ok) {
+        throw new Error(await readApiError(response, "Could not delete your account."));
+      }
+      clearDemoEbayStateForUser(userId);
+      try {
+        await runtime.supabase?.auth.signOut();
+      } catch {
+        // The server already erased the auth user; ignore local sign-out errors.
+      }
+      router.replace("/login");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Please try again.";
+      setAccountError(message);
+      setDeleting(false);
+      toast.error("Could not delete account", { description: message });
     }
   }
 
@@ -203,7 +265,7 @@ export default function SettingsPage() {
                 </h2>
                 <Badge tone="green">Supabase Auth</Badge>
               </div>
-              <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-paper/65">
+              <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-paper/80">
                 Inventory and photos are stored in Supabase with row-level security. AI,
                 research, and publishing use server-side providers according to your
                 environment configuration.
@@ -250,17 +312,19 @@ export default function SettingsPage() {
               <Settings2 className="size-4 text-forest" /> Seller profile
             </CardTitle>
             <CardDescription>
-              Personalizes your workspace and pre-fills shipping and handling guidance on
-              new listings.
+              Personalizes your workspace greeting and saved seller display name.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {loading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-              </div>
+              <>
+                <LoadingStatus label="Loading seller profile" />
+                <div className="space-y-3" aria-hidden="true">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              </>
             ) : (
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -290,71 +354,6 @@ export default function SettingsPage() {
                       maxLength={100}
                     />
                   </Field>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)]">
-                  <Field
-                    label="Location"
-                    htmlFor={fieldId("location")}
-                    hint="City and state shown as your ship-from region."
-                  >
-                    <Input
-                      id={fieldId("location")}
-                      value={form.location}
-                      onChange={(event) => update("location", event.target.value)}
-                      placeholder="e.g. Tampa, FL"
-                      maxLength={120}
-                    />
-                  </Field>
-                  <Field
-                    label="Origin ZIP"
-                    htmlFor={fieldId("origin-zip")}
-                    error={errors.originZip}
-                  >
-                    <Input
-                      id={fieldId("origin-zip")}
-                      value={form.originZip}
-                      onChange={(event) =>
-                        update("originZip", event.target.value.replace(/[^\d]/g, ""))
-                      }
-                      placeholder="33602"
-                      inputMode="numeric"
-                      maxLength={10}
-                    />
-                  </Field>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]">
-                  <Field
-                    label="Handling time"
-                    htmlFor={fieldId("handling-days")}
-                    error={errors.handlingTimeDays}
-                  >
-                    <InputAffix
-                      id={fieldId("handling-days")}
-                      suffix="days"
-                      inputMode="numeric"
-                      value={form.handlingTimeDays}
-                      onChange={(event) =>
-                        update(
-                          "handlingTimeDays",
-                          event.target.value.replace(/[^\d]/g, ""),
-                        )
-                      }
-                      placeholder="2"
-                    />
-                  </Field>
-                  <div className="flex items-center justify-between gap-3 self-end rounded-2xl bg-canvas/70 px-4 py-3">
-                    <div>
-                      <p className="text-[13px] font-bold">Accept offers</p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-muted">
-                        Preference for your listing workflow.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={form.acceptOffers}
-                      onCheckedChange={(checked) => update("acceptOffers", checked)}
-                      aria-label="Accept offers"
-                    />
-                  </div>
                 </div>
                 <div className="flex items-center justify-between gap-3 pt-1">
                   <p className="text-[11px] text-muted">
@@ -457,6 +456,122 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <ShieldCheck className="size-4 text-forest" /> Account &amp; privacy
+          </CardTitle>
+          <CardDescription>
+            Control your data. Export a JSON copy of your workspace or permanently erase
+            your account and content.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {accountError && deleteConfirm === "" ? (
+            <Notice tone="danger" role="alert" compact title="Account action failed">
+              {accountError}
+            </Notice>
+          ) : null}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-3xl border border-line bg-canvas/40 p-4 sm:p-5">
+              <p className="text-sm font-bold text-ink">Download my data</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Exports your inventory, photo references, settings, and profile as a JSON
+                file.
+              </p>
+              <Button
+                variant="secondary"
+                className="mt-4"
+                loading={exporting}
+                onClick={() => void handleExportData()}
+                data-testid="export-account-data"
+              >
+                <Download className="size-4" /> Download my data
+              </Button>
+            </div>
+            <div className="rounded-3xl border border-danger/20 bg-danger-soft/30 p-4 sm:p-5">
+              <p className="flex items-center gap-2 text-sm font-bold text-danger">
+                <AlertTriangle className="size-4" aria-hidden="true" /> Delete account
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Permanently deletes your inventory, photos, settings, and sign-in account.
+                This cannot be undone.
+              </p>
+              <AlertDialog
+                onOpenChange={(open) => {
+                  if (!open) {
+                    setDeleteConfirm("");
+                    setAccountError(null);
+                    setDeleting(false);
+                  }
+                }}
+              >
+                <AlertDialogTrigger asChild>
+                  <Button
+                    variant="danger"
+                    className="mt-4"
+                    loading={deleting}
+                    data-testid="delete-account-open"
+                  >
+                    <Trash2 className="size-4" /> Delete account…
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogTitle>Delete your account permanently?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This erases every inventory item, photo, and setting in Supabase and
+                    deletes your sign-in account. There is no undo.
+                  </AlertDialogDescription>
+                  <div className="mt-4 space-y-3">
+                    <Field
+                      label="Type DELETE to confirm"
+                      htmlFor={fieldId("delete-confirm")}
+                      hint="Must match exactly: DELETE"
+                    >
+                      <Input
+                        id={fieldId("delete-confirm")}
+                        value={deleteConfirm}
+                        onChange={(event) => setDeleteConfirm(event.target.value)}
+                        autoComplete="off"
+                        disabled={deleting}
+                      />
+                    </Field>
+                    {deleteConfirm === "DELETE" && accountError ? (
+                      <Notice tone="danger" role="alert" compact>
+                        {accountError}
+                      </Notice>
+                    ) : null}
+                  </div>
+                  <AlertDialogFooter>
+                    <AlertDialogCancelButton disabled={deleting}>
+                      Keep my account
+                    </AlertDialogCancelButton>
+                    <AlertDialogActionButton
+                      destructive
+                      disabled={deleting || deleteConfirm !== "DELETE"}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        void handleDeleteAccount();
+                      }}
+                      data-testid="delete-account-confirm"
+                    >
+                      {deleting ? "Deleting…" : "Delete account permanently"}
+                    </AlertDialogActionButton>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </div>
+          <Notice tone="info" compact>
+            <strong className="font-bold text-ink">Third-party processing:</strong> AI
+            analysis sends item photos and notes to your configured AI provider.
+            Publishing sends listing details and photos to eBay. Photo enhancement runs on
+            FlipKit&apos;s server, and explicit demo providers keep previews clearly
+            labeled.
+          </Notice>
+        </CardContent>
+      </Card>
 
       <div className="mt-6 flex items-start gap-3 rounded-3xl border border-line bg-paper/70 p-4 text-xs leading-relaxed text-muted">
         <ShieldCheck className="mt-0.5 size-4 shrink-0 text-forest" />

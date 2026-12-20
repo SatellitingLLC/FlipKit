@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   BarChart3,
   Camera,
+  Check,
   FileText,
   ImageIcon,
   LayoutDashboard,
@@ -15,20 +16,24 @@ import {
   Sparkles,
   Images,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import {
+  getItemProviderMode,
+  hasDemoItemOutput,
+} from "@/components/providers/provider-summary";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { conditionGradeMeta } from "@/features/condition/types";
 import { calculatePricing } from "@/features/research/pricing";
 import { recommendShipping } from "@/features/shipping/service";
-import { blobToDataUrl } from "@/features/photos/client-image";
 import { groupPhotoSlots } from "@/features/photos/types";
-import { usePhotoUrlMap } from "@/features/photos/use-photo-urls";
+import { usePhotoUrlState } from "@/features/photos/use-photo-urls";
 import { errorMessage } from "@/lib/errors";
 import { formatDate, formatMoney, formatRelativeDate } from "@/lib/format";
 import { listingDraftSchema, type ItemDetailsPatch } from "@/lib/schemas";
@@ -41,6 +46,7 @@ import {
   type InventoryUpdate,
   type ItemDimensions,
 } from "../types";
+import { hasShippingMeasurements } from "./form-validation";
 import { ListingReadinessCard, ListingTab } from "./listing-tab";
 import { OverviewTab } from "./overview-tab";
 import { PhotosTab } from "./photos-tab";
@@ -50,14 +56,19 @@ import type { ListingDraft, MarketplacePublication } from "@/features/listings/t
 
 function listingSyncAfterShipping(
   item: InventoryItem,
-  shipping: NonNullable<InventoryItem["shipping"]>,
+  shipping: InventoryItem["shipping"] | null,
   priceCents: number,
   nowIso: string,
 ): ListingDraft | null {
   if (!item.listing) return null;
-  return {
+  const base: ListingDraft = {
     ...item.listing,
     priceCents,
+    updatedAt: nowIso,
+  };
+  if (!shipping) return base;
+  return {
+    ...base,
     shippingStrategy: shipping.freeShippingSuggested ? "free_shipping" : "buyer_pays",
     shippingCostCents: shipping.recommendedCostCents,
     package: {
@@ -68,7 +79,6 @@ function listingSyncAfterShipping(
       heightIn: shipping.package.heightIn,
       weightOz: shipping.package.weightOz,
     },
-    updatedAt: nowIso,
   };
 }
 
@@ -91,13 +101,28 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     error: photosError,
     refresh: refreshPhotos,
   } = useItemPhotos(itemId);
-  const photoUrls = usePhotoUrlMap(photos, photoRepo);
+  const {
+    urls: photoUrls,
+    error: photoUrlError,
+    retry: retryPhotoUrls,
+    retryPhoto,
+  } = usePhotoUrlState(photos, photoRepo);
   const routes = useMemo(() => groupPhotoSlots(photos), [photos]);
+  const photoError = photosError ?? photoUrlError;
+  const retryPhotos = () => {
+    if (photosError) void refreshPhotos();
+    retryPhotoUrls();
+  };
 
   const [tab, setTab] = useState("overview");
   const [activeIndex, setActiveIndex] = useState(0);
   const [showOriginal, setShowOriginal] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const handlePhotoBusyChange = useCallback((active: boolean) => {
+    setBusy((current) =>
+      active ? (current ?? "photos") : current === "photos" ? null : current,
+    );
+  }, []);
 
   const slots = routes;
   const safeIndex = Math.min(activeIndex, Math.max(0, slots.length - 1));
@@ -114,6 +139,16 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     config.providers.marketplace.id === "ebay" && !config.providers.marketplace.demo;
 
   async function handleSaveDetails(patch: ItemDetailsPatch) {
+    if (!item) return;
+    setBusy("saving-details");
+    try {
+      await saveDetails(patch);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveDetails(patch: ItemDetailsPatch) {
     if (!item) return;
     const now = new Date();
     const nowIso = now.toISOString();
@@ -133,18 +168,23 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
       const listingPriceCents = wasAtRecommended
         ? pricing.recommendedCents
         : item.listingPriceCents;
-      const shipping = recommendShipping(
-        {
-          title: patch.title,
-          category: patch.category,
-          conditionGrade: patch.conditionGrade,
-          listingPriceCents,
-          weightOz: item.weightOz,
-          dimensions: item.dimensions,
-          fragile: item.fragile,
-        },
-        now,
-      );
+      const shipping = hasShippingMeasurements({
+        weightOz: item.weightOz,
+        dimensions: item.dimensions,
+      })
+        ? recommendShipping(
+            {
+              title: patch.title,
+              category: patch.category,
+              conditionGrade: patch.conditionGrade,
+              listingPriceCents,
+              weightOz: item.weightOz,
+              dimensions: item.dimensions,
+              fragile: item.fragile,
+            },
+            now,
+          )
+        : null;
       next.pricing = pricing;
       next.targetPriceCents = pricing.recommendedCents;
       next.listingPriceCents = listingPriceCents;
@@ -164,24 +204,15 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     if (!item) return;
     setBusy("analyzing");
     try {
-      const images = [];
-      for (const slot of slots.slice(0, 4)) {
-        const blob = await photoRepo.getBlob(slot.display);
-        if (!blob) continue;
-        const dataUrl = await blobToDataUrl(blob);
-        const mimeType = (blob.type || "image/jpeg") as
-          "image/jpeg" | "image/png" | "image/webp";
-        if (["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
-          images.push({ mimeType, dataUrl });
-        }
-      }
+      // Live analysis loads the persisted private photos server-side by id.
+      const photoIds = slots.slice(0, 4).map((slot) => slot.display.id);
       const result = await runItemAnalysisPipeline(
         { inventory, ai, research: researchProvider, listing: listingProvider },
         {
           item,
           hint: hint.trim(),
           photoCount: slots.length,
-          images,
+          photoIds,
           regenerateListing: true,
           preservePrice: true,
         },
@@ -238,18 +269,23 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
         now,
       });
       const listingPriceCents = item.listingPriceCents ?? pricing.recommendedCents;
-      const shipping = recommendShipping(
-        {
-          title: item.title,
-          category: item.category,
-          conditionGrade: item.conditionGrade,
-          listingPriceCents,
-          weightOz: item.weightOz,
-          dimensions: item.dimensions,
-          fragile: item.fragile,
-        },
-        now,
-      );
+      const shipping = hasShippingMeasurements({
+        weightOz: item.weightOz,
+        dimensions: item.dimensions,
+      })
+        ? recommendShipping(
+            {
+              title: item.title,
+              category: item.category,
+              conditionGrade: item.conditionGrade,
+              listingPriceCents,
+              weightOz: item.weightOz,
+              dimensions: item.dimensions,
+              fragile: item.fragile,
+            },
+            now,
+          )
+        : null;
       await inventory.update(userId, item.id, {
         research: result,
         pricing,
@@ -288,18 +324,23 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
             now,
           })
         : item.pricing;
-      const shipping = recommendShipping(
-        {
-          title: item.title,
-          category: item.category,
-          conditionGrade: item.conditionGrade,
-          listingPriceCents: priceCents,
-          weightOz: item.weightOz,
-          dimensions: item.dimensions,
-          fragile: item.fragile,
-        },
-        now,
-      );
+      const shipping = hasShippingMeasurements({
+        weightOz: item.weightOz,
+        dimensions: item.dimensions,
+      })
+        ? recommendShipping(
+            {
+              title: item.title,
+              category: item.category,
+              conditionGrade: item.conditionGrade,
+              listingPriceCents: priceCents,
+              weightOz: item.weightOz,
+              dimensions: item.dimensions,
+              fragile: item.fragile,
+            },
+            now,
+          )
+        : null;
       await inventory.update(userId, item.id, {
         listingPriceCents: priceCents,
         costBasisCents,
@@ -320,6 +361,11 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     fragile: boolean,
   ) {
     if (!item) return;
+    if (!hasShippingMeasurements({ weightOz, dimensions })) {
+      throw new Error(
+        "Shipping measurements are missing. Add the packed weight and box dimensions before calculating an estimate.",
+      );
+    }
     setBusy("shipping");
     try {
       const now = new Date();
@@ -381,46 +427,81 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
 
   async function handleSaveListing(listing: ListingDraft) {
     if (!item) return;
-    const parsed = listingDraftSchema.parse(listing);
-    const existing = item.listing;
-    const saved: ListingDraft = existing
-      ? {
-          ...parsed,
-          source: existing.source,
-          demo: existing.demo,
-          disclaimer: existing.disclaimer,
-          generatedAt: existing.generatedAt,
-        }
-      : parsed;
-    await inventory.update(userId, item.id, {
-      listing: saved,
-      listingPriceCents: saved.priceCents,
-      status: item.status === "draft" ? "ready" : item.status,
-    });
-    await refresh();
+    setBusy("saving-listing");
+    try {
+      const parsed = listingDraftSchema.parse(listing);
+      const existing = item.listing;
+      const saved: ListingDraft = existing
+        ? {
+            ...parsed,
+            source: existing.source,
+            demo: existing.demo,
+            disclaimer: existing.disclaimer,
+            generatedAt: existing.generatedAt,
+          }
+        : parsed;
+      await inventory.update(userId, item.id, {
+        listing: saved,
+        listingPriceCents: saved.priceCents,
+        status: item.status === "draft" ? "ready" : item.status,
+      });
+      await refresh();
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function handlePublish(listing: ListingDraft): Promise<MarketplacePublication> {
     if (!item) throw new Error("Item is no longer available.");
+    if (["listed", "sold", "archived"].includes(item.status)) {
+      throw new Error("This item cannot be published again.");
+    }
+    if (item.publication && item.publication.status !== "failed") {
+      throw new Error("This item already has a recorded publication.");
+    }
     setBusy("publishing");
     try {
-      const publication = await marketplace.publish({
+      const request: {
+        item: InventoryItem;
+        listing: ListingDraft;
+        imageUrls: string[];
+      } = {
         item: { ...item, listing },
         listing,
         imageUrls: [],
-      });
-      const locked = ["sold", "archived"].includes(item.status);
-      const nextStatus = locked
-        ? item.status
-        : publication.mode === "demo"
-          ? "demo_listed"
-          : "listed";
-      await inventory.update(userId, item.id, {
-        publication,
-        listing: { ...listing, status: "ready" },
-        listingPriceCents: listing.priceCents,
-        status: nextStatus,
-      });
+      };
+      const publishWithResult = (
+        marketplace as typeof marketplace & {
+          publishWithResult?: (request: {
+            item: InventoryItem;
+            listing: ListingDraft;
+            imageUrls: string[];
+          }) => Promise<{
+            publication: MarketplacePublication;
+            item: InventoryItem;
+            alreadyPublished: boolean;
+          }>;
+        }
+      ).publishWithResult;
+      let publication: MarketplacePublication;
+      if (marketplace.mode === "live" && typeof publishWithResult === "function") {
+        // Marketplace contract: route persists the authoritative item and returns both.
+        const result = await publishWithResult.call(marketplace, request);
+        publication = result.publication;
+        await refresh();
+        return publication;
+      }
+      publication = await marketplace.publish(request);
+      if (marketplace.mode === "demo") {
+        // Demo publishing runs client-side, so persist its synthetic recording here.
+        await inventory.update(userId, item.id, {
+          publication,
+          listing: { ...listing, status: "ready" },
+          listingPriceCents: listing.priceCents,
+          status: "demo_listed",
+        });
+      }
+      // Live publishing is persisted server-side; refresh for the authoritative item state.
       await refresh();
       return publication;
     } finally {
@@ -466,7 +547,8 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
   }
 
   const status = inventoryStatusMeta[item.status];
-  const analysisDemo = item.aiAnalysis?.demo ?? false;
+  const providerMode = getItemProviderMode(item, config.providers);
+  const itemHasDemoOutput = hasDemoItemOutput(item);
 
   return (
     <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
@@ -516,15 +598,37 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
         <aside className="space-y-4">
           <Card className="overflow-hidden">
             <div className="relative aspect-[4/3] bg-canvas sm:aspect-square">
-              {activeUrl ? (
+              {photosLoading ? (
+                <>
+                  <div className="shimmer size-full" aria-hidden="true" />
+                  <LoadingStatus label="Loading photos" />
+                </>
+              ) : activeUrl && activeRecord ? (
                 <img
                   src={activeUrl}
-                  alt={item.title}
+                  alt={`${item.title}${activeSlot?.enhanced && !showOriginal ? " (enhanced)" : ""} photo`}
                   className="size-full object-cover"
                   data-testid="item-hero-image"
+                  onError={() => retryPhoto(activeRecord.id)}
                 />
-              ) : photosLoading ? (
-                <div className="shimmer size-full" />
+              ) : activeRecord ? (
+                <>
+                  <div className="shimmer size-full" aria-hidden="true" />
+                  <LoadingStatus label="Loading photo" />
+                </>
+              ) : photoError ? (
+                <div className="gradient-warm paper-grid flex size-full flex-col items-center justify-center gap-3 p-4 text-center">
+                  <span className="flex size-14 items-center justify-center rounded-3xl bg-white/80 text-danger shadow-soft">
+                    <ImageIcon className="size-6" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold">Photos could not be loaded</p>
+                    <p className="mt-0.5 text-xs text-muted">{photoError}</p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={retryPhotos}>
+                    Retry photos
+                  </Button>
+                </div>
               ) : (
                 <div className="gradient-warm paper-grid flex size-full flex-col items-center justify-center gap-3 text-center">
                   <span className="flex size-14 items-center justify-center rounded-3xl bg-white/80 text-tangerine-deep shadow-soft">
@@ -554,27 +658,39 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               </div>
 
               {activeSlot?.enhanced ? (
-                <div className="absolute right-3 bottom-3 inline-flex rounded-full bg-paper/95 p-1 text-[11px] font-bold shadow-soft backdrop-blur-sm">
+                <div
+                  className="absolute right-3 bottom-3 inline-flex rounded-full bg-paper/95 p-1 text-[11px] font-bold shadow-soft backdrop-blur-sm"
+                  role="group"
+                  aria-label="Photo version"
+                >
                   <button
                     type="button"
+                    aria-pressed={showOriginal}
                     onClick={() => setShowOriginal(true)}
                     className={cn(
-                      "cursor-pointer rounded-full px-2.5 py-1.5 transition-colors",
+                      "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest",
                       showOriginal ? "bg-forest text-paper" : "text-muted hover:text-ink",
                     )}
                   >
+                    {showOriginal ? (
+                      <Check className="size-3" aria-hidden="true" />
+                    ) : null}
                     Original
                   </button>
                   <button
                     type="button"
+                    aria-pressed={!showOriginal}
                     onClick={() => setShowOriginal(false)}
                     className={cn(
-                      "cursor-pointer rounded-full px-2.5 py-1.5 transition-colors",
+                      "inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest",
                       !showOriginal
                         ? "bg-forest text-paper"
                         : "text-muted hover:text-ink",
                     )}
                   >
+                    {!showOriginal ? (
+                      <Check className="size-3" aria-hidden="true" />
+                    ) : null}
                     Enhanced
                   </button>
                 </div>
@@ -608,9 +724,14 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
                       aria-pressed={active}
                     >
                       {thumbUrl ? (
-                        <img src={thumbUrl} alt="" className="size-full object-cover" />
+                        <img
+                          src={thumbUrl}
+                          alt=""
+                          className="size-full object-cover"
+                          onError={() => retryPhoto(slot.display.id)}
+                        />
                       ) : (
-                        <span className="shimmer block size-full" />
+                        <span className="shimmer block size-full" aria-hidden="true" />
                       )}
                       {index === 0 ? (
                         <span className="absolute inset-x-0 bottom-0 bg-forest/85 py-0.5 text-center text-[8px] font-extrabold tracking-wide text-lime uppercase">
@@ -680,16 +801,13 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-muted">Provider mode</dt>
                 <dd>
-                  <Badge tone={analysisDemo ? "amber" : "green"}>
-                    {analysisDemo ? "Demo providers" : "Live providers"}
+                  <Badge tone={providerMode.demo ? "amber" : "green"}>
+                    {providerMode.label}
                   </Badge>
                 </dd>
               </div>
             </dl>
-            {item.aiAnalysis?.demo ||
-            item.research?.demo ||
-            item.listing?.demo ||
-            item.publication?.mode === "demo" ? (
+            {itemHasDemoOutput ? (
               <p className="mt-3 border-t border-line/70 pt-3 text-[11px] leading-relaxed text-muted">
                 Demo outputs are clearly labeled in each tab. Nothing in this item is live
                 unless a badge says so.
@@ -697,9 +815,17 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
             ) : null}
           </Card>
 
-          {photosError ? (
-            <Notice tone="danger" compact>
-              {photosError}
+          {photoError ? (
+            <Notice
+              tone="danger"
+              compact
+              action={
+                <Button variant="secondary" size="sm" onClick={retryPhotos}>
+                  Retry
+                </Button>
+              }
+            >
+              {photoError}
             </Notice>
           ) : null}
         </aside>
@@ -731,7 +857,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="overview">
+            <TabsContent value="overview" forceMount hidden={tab !== "overview"}>
               <OverviewTab
                 item={item}
                 busy={busy}
@@ -741,17 +867,22 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               />
             </TabsContent>
 
-            <TabsContent value="photos">
+            <TabsContent value="photos" forceMount hidden={tab !== "photos"}>
               <PhotosTab
                 item={item}
                 photos={photos}
                 photoUrls={photoUrls}
                 loading={photosLoading}
+                error={photoError}
+                disabled={busy !== null && busy !== "photos"}
+                onRetry={retryPhotos}
+                onPhotoError={retryPhoto}
+                onBusyChange={handlePhotoBusyChange}
                 onPhotosChanged={refreshPhotos}
               />
             </TabsContent>
 
-            <TabsContent value="pricing">
+            <TabsContent value="pricing" forceMount hidden={tab !== "pricing"}>
               <PricingTab
                 item={item}
                 busy={busy}
@@ -760,11 +891,11 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               />
             </TabsContent>
 
-            <TabsContent value="shipping">
+            <TabsContent value="shipping" forceMount hidden={tab !== "shipping"}>
               <ShippingTab item={item} busy={busy} onSaveShipping={handleSaveShipping} />
             </TabsContent>
 
-            <TabsContent value="listing">
+            <TabsContent value="listing" forceMount hidden={tab !== "listing"}>
               <ListingTab
                 item={item}
                 hasPhotos={hasPhotos}
@@ -773,6 +904,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
                 onGenerateListing={handleGenerateListing}
                 onSaveListing={handleSaveListing}
                 onPublish={handlePublish}
+                onRefresh={refresh}
                 onOpenTab={setTab}
               />
             </TabsContent>
@@ -785,16 +917,22 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
 
 function ItemLoading() {
   return (
-    <div className="mx-auto w-full max-w-[1240px] space-y-5 px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
-      <div className="shimmer h-5 w-24 rounded-full" />
-      <div className="shimmer h-10 w-3/4 max-w-2xl rounded-2xl" />
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:gap-7">
-        <div className="shimmer aspect-square w-full rounded-3xl" />
-        <div className="space-y-4">
-          <div className="shimmer h-11 w-full max-w-lg rounded-full" />
-          <div className="shimmer h-96 w-full rounded-3xl" />
+    <>
+      <LoadingStatus label="Loading item details" />
+      <div
+        className="mx-auto w-full max-w-[1240px] space-y-5 px-4 py-6 sm:px-6 lg:px-10 lg:py-10"
+        aria-hidden="true"
+      >
+        <div className="shimmer h-5 w-24 rounded-full" />
+        <div className="shimmer h-10 w-3/4 max-w-2xl rounded-2xl" />
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:gap-7">
+          <div className="shimmer aspect-square w-full rounded-3xl" />
+          <div className="space-y-4">
+            <div className="shimmer h-11 w-full max-w-lg rounded-full" />
+            <div className="shimmer h-96 w-full rounded-3xl" />
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

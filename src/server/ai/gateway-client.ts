@@ -4,6 +4,16 @@ import { ProviderRequestError } from "@/lib/errors";
 
 export type AiGatewayClientConfig = AiGatewayConfig;
 
+export type ProviderErrorSubject = "analysis" | "listing" | "listing refresh";
+
+/** Central safe error for model output that fails JSON/schema validation. */
+export function providerFormatError(subject: ProviderErrorSubject): ProviderRequestError {
+  return new ProviderRequestError(
+    `The AI ${subject} response did not match the expected format.`,
+    502,
+  );
+}
+
 type ChatContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } };
@@ -19,9 +29,10 @@ type JsonSchemaSpec = {
 };
 
 /**
- * Calls an OpenAI-compatible Chat Completions endpoint (OpenCode Console locally,
- * OpenRouter in production) with strict JSON-schema output. Server-only: keys never
- * reach the browser, and provider-specific headers are added here.
+ * Calls an OpenAI-compatible Chat Completions endpoint (OpenCode Console for
+ * non-production/preview builds, OpenRouter in production) with strict JSON-schema
+ * output. Server-only: keys never reach the browser, and provider-specific headers
+ * are added here.
  */
 export async function callAiGatewayJson<T>(options: {
   config: AiGatewayConfig;
@@ -55,9 +66,8 @@ export async function callAiGatewayJson<T>(options: {
       cache: "no-store",
     });
   } catch (error) {
-    const reason = error instanceof Error ? error.message : "network error";
     throw new ProviderRequestError(
-      `Could not reach ${config.label}: ${reason}`,
+      `Could not reach ${config.label}. Try again shortly.`,
       502,
       error,
     );
@@ -65,7 +75,7 @@ export async function callAiGatewayJson<T>(options: {
 
   const bodyText = await response.text();
   if (!response.ok) {
-    const detail = extractErrorMessage(bodyText);
+    // Never echo provider-controlled error bodies: they may contain arbitrary or sensitive text.
     if (response.status === 402) {
       throw new ProviderRequestError(
         `${config.label} reports insufficient credit for this request. Add credits or check your plan.`,
@@ -85,7 +95,7 @@ export async function callAiGatewayJson<T>(options: {
       );
     }
     throw new ProviderRequestError(
-      `${config.label} request failed (${response.status})${detail ? `: ${detail}` : "."}`,
+      `${config.label} request failed (${response.status}). Try again shortly.`,
       502,
     );
   }
@@ -93,11 +103,11 @@ export async function callAiGatewayJson<T>(options: {
   let parsed: unknown;
   try {
     parsed = JSON.parse(bodyText);
-  } catch (error) {
+  } catch {
+    // Do not attach the parser error/cause: it can contain provider-controlled body text.
     throw new ProviderRequestError(
       `${config.label} returned an unreadable response.`,
       502,
-      error,
     );
   }
 
@@ -107,12 +117,9 @@ export async function callAiGatewayJson<T>(options: {
   }
   try {
     return JSON.parse(stripCodeFence(content)) as T;
-  } catch (error) {
-    throw new ProviderRequestError(
-      `${config.label} returned malformed JSON.`,
-      502,
-      error,
-    );
+  } catch {
+    // Do not attach the parser error/cause: it can contain provider-controlled model text.
+    throw new ProviderRequestError(`${config.label} returned malformed JSON.`, 502);
   }
 }
 
@@ -129,8 +136,9 @@ function extractMessageContent(payload: unknown): string | null {
   const first = choices[0] as { message?: { content?: unknown; refusal?: unknown } };
   const refusal = first?.message?.refusal;
   if (typeof refusal === "string" && refusal.length > 0) {
+    // Refusal text is provider-controlled and must never be echoed to clients/logs.
     throw new ProviderRequestError(
-      `The AI provider declined the request: ${refusal}`,
+      "The AI provider declined this request. Try again or adjust the item details.",
       502,
     );
   }
@@ -142,17 +150,6 @@ function extractMessageContent(payload: unknown): string | null {
         part && typeof part === "object" && "text" in part ? String(part.text) : "",
       )
       .join("");
-  }
-  return null;
-}
-
-function extractErrorMessage(bodyText: string): string | null {
-  try {
-    const parsed = JSON.parse(bodyText) as { error?: { message?: unknown } };
-    if (typeof parsed.error?.message === "string")
-      return parsed.error.message.slice(0, 240);
-  } catch {
-    // Non-JSON error body; do not echo it.
   }
   return null;
 }

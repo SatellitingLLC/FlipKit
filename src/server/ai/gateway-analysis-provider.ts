@@ -7,8 +7,13 @@ import type {
   AnalysisInput,
 } from "@/features/analysis/types";
 import type { AiGatewayConfig } from "@/lib/config/server";
+import { ValidationError } from "@/lib/errors";
 import { clampUnit } from "@/lib/math";
-import { callAiGatewayJson, type AiGatewayClientConfig } from "./gateway-client";
+import {
+  callAiGatewayJson,
+  providerFormatError,
+  type AiGatewayClientConfig,
+} from "./gateway-client";
 
 const analysisResponseSchema = z.object({
   title: z.string().min(1).max(140),
@@ -103,7 +108,7 @@ export class GatewayAnalysisProvider implements AiAnalysisProvider {
 
   async analyze(input: AnalysisInput): Promise<AiAnalysis> {
     if (input.images.length === 0) {
-      throw new Error(
+      throw new ValidationError(
         "Live photo analysis needs at least one attached photo. Add a photo and try again.",
       );
     }
@@ -146,12 +151,12 @@ export class GatewayAnalysisProvider implements AiAnalysisProvider {
 
     const parsed = analysisResponseSchema.safeParse(raw);
     if (!parsed.success) {
-      throw new Error("The AI analysis response did not match the expected format.");
+      throw providerFormatError("analysis");
     }
     const data = parsed.data;
     const title = data.title.trim().slice(0, 80);
     if (!title) {
-      throw new Error("The AI analysis response did not match the expected format.");
+      throw providerFormatError("analysis");
     }
     const attributes: Record<string, string> = {};
     for (const { name, value } of data.attributes) {

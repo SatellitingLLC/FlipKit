@@ -4,7 +4,7 @@ import { LogoMark } from "@/components/brand/logo";
 
 export default function NotFound() {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-10 text-ink">
+    <main className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-10 text-ink">
       <div className="w-full max-w-md rounded-4xl border border-line bg-paper p-7 text-center shadow-soft sm:p-8">
         <LogoMark className="mx-auto size-12" />
         <span className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-butter px-3 py-1 text-[11px] font-extrabold tracking-wide text-warning uppercase">
@@ -24,6 +24,6 @@ export default function NotFound() {
           <ArrowLeft className="size-4" /> Back to FlipKit
         </Link>
       </div>
-    </div>
+    </main>
   );
 }

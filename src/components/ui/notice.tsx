@@ -48,6 +48,7 @@ export function Notice({
   action,
   className,
   compact = false,
+  role,
 }: {
   tone?: NoticeTone;
   title?: ReactNode;
@@ -55,9 +56,12 @@ export function Notice({
   action?: ReactNode;
   className?: string;
   compact?: boolean;
+  role?: "alert" | "status" | "none";
 }) {
   const styles = toneStyles[tone];
   const Icon = styles.Icon;
+  const resolvedRole =
+    role ?? (tone === "danger" || tone === "warning" ? "alert" : "status");
   return (
     <div
       className={cn(
@@ -66,7 +70,14 @@ export function Notice({
         styles.wrapper,
         className,
       )}
-      role={tone === "danger" || tone === "warning" ? "alert" : undefined}
+      role={resolvedRole === "none" ? undefined : resolvedRole}
+      aria-live={
+        resolvedRole === "alert"
+          ? "assertive"
+          : resolvedRole === "status"
+            ? "polite"
+            : undefined
+      }
     >
       <span
         className={cn(

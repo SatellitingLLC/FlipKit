@@ -20,7 +20,7 @@ export function AlertDialogContent({
       <AlertDialogPrimitive.Overlay className="fixed inset-0 z-50 animate-fade bg-forest-deep/55 backdrop-blur-sm" />
       <AlertDialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 animate-enter rounded-4xl border border-line bg-paper p-6 shadow-lift outline-none",
+          "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 animate-enter rounded-4xl border border-line bg-paper p-6 shadow-lift focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-forest",
           className,
         )}
         {...props}

@@ -12,7 +12,7 @@ import {
   Sparkles,
   TrendingUp,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,9 +23,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { InputAffix } from "@/components/ui/input";
+import { Field, InputAffix } from "@/components/ui/input";
 import { DemoNotice, Notice } from "@/components/ui/notice";
-import { formatDate, formatMoney, formatPercent, parseMoneyToCents } from "@/lib/format";
+import { formatDate, formatMoney, formatPercent } from "@/lib/format";
+import { validatePricingInputs } from "./form-validation";
 import {
   DEFAULT_FIXED_FEE_CENTS,
   DEFAULT_MARKETPLACE_FEE_RATE,
@@ -51,6 +52,9 @@ export function PricingTab({
   onRefreshResearch: () => Promise<void>;
   onSavePrice: (priceCents: number, costBasisCents: number) => Promise<void>;
 }) {
+  const uid = useId();
+  const priceId = `${uid}-asking-price`;
+  const costId = `${uid}-cost-basis`;
   const research = item.research;
   const pricing = item.pricing;
   const [priceInput, setPriceInput] = useState(() =>
@@ -82,8 +86,9 @@ export function PricingTab({
 
   const feeRate = pricing?.marketplaceFeeRate ?? DEFAULT_MARKETPLACE_FEE_RATE;
   const fixedFee = pricing?.fixedFeeCents ?? DEFAULT_FIXED_FEE_CENTS;
-  const priceCents = parseMoneyToCents(priceInput);
-  const costCents = parseMoneyToCents(costInput);
+  const validation = validatePricingInputs(priceInput, costInput);
+  const priceCents = validation.priceCents;
+  const costCents = validation.costCents;
   const quote = useMemo(
     () =>
       priceCents !== null && priceCents > 0
@@ -97,14 +102,12 @@ export function PricingTab({
     priceCents !== item.listingPriceCents || (costCents ?? 0) !== item.costBasisCents;
 
   async function handleSave() {
-    if (priceCents === null || priceCents <= 0) {
-      toast.error("Enter an asking price greater than $0.");
+    if (!validation.valid) {
+      const target = validation.firstInvalid === "price" ? priceId : costId;
+      document.getElementById(target)?.focus();
       return;
     }
-    if (costCents === null || costCents < 0) {
-      toast.error("Enter a valid cost basis (or 0).");
-      return;
-    }
+    if (priceCents === null || costCents === null) return;
     setSaving(true);
     try {
       await onSavePrice(priceCents, costCents);
@@ -191,9 +194,9 @@ export function PricingTab({
               >
                 {formatMoney(recommended)}
               </p>
-              <p className="mt-3 text-[13px] leading-relaxed text-paper/65">
+              <p className="mt-3 text-[13px] leading-relaxed text-paper/80">
                 {formatMoney(quick)} quick sale · {formatMoney(high)} patient seller
-                <span className="mx-2 text-paper/25">|</span>
+                <span className="mx-2 text-paper/80">|</span>
                 {priceCents !== null
                   ? `You are asking ${formatMoney(priceCents)}`
                   : "Set your asking price below"}
@@ -250,7 +253,7 @@ export function PricingTab({
                 />
               ) : null}
             </div>
-            <div className="mt-2.5 flex justify-between text-[11px] font-semibold text-paper/50">
+            <div className="mt-2.5 flex justify-between text-[11px] font-semibold text-paper/80">
               <span>Quick sale {formatMoney(quick)}</span>
               <span>Patient seller {formatMoney(high)}</span>
             </div>
@@ -288,7 +291,11 @@ export function PricingTab({
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-3 gap-2">
+            <div
+              className="grid grid-cols-3 gap-2"
+              role="group"
+              aria-label="Pricing strategy"
+            >
               {[
                 {
                   key: "quick",
@@ -314,15 +321,20 @@ export function PricingTab({
                   <button
                     key={option.key}
                     type="button"
+                    aria-pressed={active}
+                    disabled={busy !== null}
                     onClick={() => setPriceInput(centsToInput(option.value))}
                     className={cn(
-                      "cursor-pointer rounded-2xl border p-3 text-left transition-colors",
+                      "cursor-pointer rounded-2xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-60",
                       active
-                        ? "border-forest bg-sage/60 ring-2 ring-forest/10"
-                        : "border-line bg-white hover:border-line-strong",
+                        ? "border-forest bg-sage/60 ring-1 ring-forest"
+                        : "border-control bg-white hover:border-ink",
                     )}
                   >
-                    <p className="text-[10px] font-extrabold tracking-wide text-muted uppercase">
+                    <p className="flex items-center gap-1 text-[10px] font-extrabold tracking-wide text-muted uppercase">
+                      {active ? (
+                        <Check className="size-3 text-forest" aria-hidden="true" />
+                      ) : null}
                       {option.label}
                     </p>
                     <p className="tabular mt-1 font-display text-lg leading-none font-semibold text-ink">
@@ -337,30 +349,32 @@ export function PricingTab({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[13px] font-bold text-ink">Your asking price</span>
+              <Field
+                label="Your asking price"
+                htmlFor={priceId}
+                error={validation.errors.price}
+              >
                 <InputAffix
+                  id={priceId}
                   prefix="$"
                   inputMode="decimal"
                   value={priceInput}
                   onChange={(event) => setPriceInput(event.target.value)}
                   placeholder="0.00"
-                  aria-label="Asking price"
                   data-testid="asking-price"
                 />
-              </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[13px] font-bold text-ink">Cost basis</span>
+              </Field>
+              <Field label="Cost basis" htmlFor={costId} error={validation.errors.cost}>
                 <InputAffix
+                  id={costId}
                   prefix="$"
                   inputMode="decimal"
                   value={costInput}
                   onChange={(event) => setCostInput(event.target.value)}
                   placeholder="0.00"
-                  aria-label="Cost basis"
                   data-testid="cost-basis"
                 />
-              </label>
+              </Field>
             </div>
 
             {quote ? (
@@ -421,7 +435,7 @@ export function PricingTab({
             <Button
               className="w-full"
               loading={saving}
-              disabled={!dirty || busy !== null || priceCents === null || priceCents <= 0}
+              disabled={!dirty || busy !== null || !validation.valid}
               onClick={() => void handleSave()}
               data-testid="save-price"
             >

@@ -1,7 +1,6 @@
 import "server-only";
 import { z } from "zod";
 import { conditionGradeMeta } from "@/features/condition/types";
-import type { InventoryItem } from "@/features/inventory/types";
 import {
   MAX_CONDITION_DESCRIPTION_LENGTH,
   MAX_LISTING_DESCRIPTION_LENGTH,
@@ -15,9 +14,17 @@ import {
   normalizeNonNegativeCents,
   truncateTitle,
 } from "@/features/listings/generation";
-import type { ListingDraft, ListingGenerationProvider } from "@/features/listings/types";
+import type {
+  ListingDraft,
+  ListingGenerationInput,
+  ListingGenerationProvider,
+} from "@/features/listings/types";
 import type { AiGatewayConfig } from "@/lib/config/server";
-import { callAiGatewayJson, type AiGatewayClientConfig } from "./gateway-client";
+import {
+  callAiGatewayJson,
+  providerFormatError,
+  type AiGatewayClientConfig,
+} from "./gateway-client";
 
 const listingResponseSchema = z.object({
   title: z.string().min(1).max(160),
@@ -83,10 +90,11 @@ export class GatewayListingProvider implements ListingGenerationProvider {
     this.label = `${config.label} listing writer`;
   }
 
-  async generate(item: InventoryItem): Promise<ListingDraft> {
+  async generate(item: ListingGenerationInput): Promise<ListingDraft> {
     const grade = conditionGradeMeta[item.conditionGrade];
     const priceCents = listingPriceForItem(item);
     const shipping = item.shipping;
+    // Live generation requires explicit package measurements/shipping; never demo defaults.
     const packageInfo = defaultListingPackage(item);
 
     const listingContext = {
@@ -100,7 +108,6 @@ export class GatewayListingProvider implements ListingGenerationProvider {
         gradeLabel: grade.label,
         score: item.conditionScore,
         summary: item.conditionSummary,
-        notes: item.conditionNotes,
         defects: item.defects,
       },
       attributes: item.aiAnalysis?.attributes ?? {},
@@ -145,14 +152,14 @@ export class GatewayListingProvider implements ListingGenerationProvider {
 
     const parsed = listingResponseSchema.safeParse(raw);
     if (!parsed.success) {
-      throw new Error("The AI listing response did not match the expected format.");
+      throw providerFormatError("listing");
     }
     const data = parsed.data;
     const now = new Date().toISOString();
     const title = truncateTitle(data.title);
     const description = data.description.trim().slice(0, MAX_LISTING_DESCRIPTION_LENGTH);
     if (!title || !description) {
-      throw new Error("The AI listing response did not match the expected format.");
+      throw providerFormatError("listing");
     }
     const trimmedCategoryId = data.categoryId.trim();
     const categoryId = /^\d{1,20}$/.test(trimmedCategoryId) ? trimmedCategoryId : "";

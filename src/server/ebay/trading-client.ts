@@ -2,7 +2,13 @@ import "server-only";
 import { XMLParser } from "fast-xml-parser";
 import { ProviderRequestError } from "@/lib/errors";
 import type { EbayServerConfig } from "./client";
-import { ebayHosts, getEbayUserToken } from "./client";
+import {
+  EbayRateLimitError,
+  ebayHosts,
+  ebayRetryAfter,
+  getEbayUserToken,
+  redactEbaySensitiveText,
+} from "./client";
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -86,37 +92,50 @@ export async function ebayTradingCall<T = Record<string, unknown>>(
   callName: string,
   innerXml: string,
 ): Promise<T> {
-  const token = await getEbayUserToken(config);
   const hosts = ebayHosts(config.environment);
   const body = `<?xml version="1.0" encoding="utf-8"?><${callName}Request xmlns="urn:ebay:apis:eBLBaseComponents">${innerXml}</${callName}Request>`;
-  let response: Response;
-  try {
-    response = await fetch(`${hosts.api}/ws/api.dll`, {
-      method: "POST",
-      headers: {
-        "X-EBAY-API-CALL-NAME": callName,
-        "X-EBAY-API-SITEID": String(ebaySiteId(config.marketplaceId)),
-        "X-EBAY-API-COMPATIBILITY-LEVEL": config.tradingCompatibilityLevel,
-        "X-EBAY-API-IAF-TOKEN": token,
-        "Content-Type": "text/xml; charset=utf-8",
-      },
-      body,
-      signal: AbortSignal.timeout(35_000),
-      cache: "no-store",
-    });
-  } catch (error) {
-    throw new ProviderRequestError(
-      "Could not reach the eBay Trading API. Check network access and try again.",
-      502,
-      error,
+  const post = async (token: string): Promise<Response> => {
+    try {
+      return await fetch(`${hosts.api}/ws/api.dll`, {
+        method: "POST",
+        headers: {
+          "X-EBAY-API-CALL-NAME": callName,
+          "X-EBAY-API-SITEID": String(ebaySiteId(config.marketplaceId)),
+          "X-EBAY-API-COMPATIBILITY-LEVEL": config.tradingCompatibilityLevel,
+          "X-EBAY-API-IAF-TOKEN": token,
+          "Content-Type": "text/xml; charset=utf-8",
+        },
+        body,
+        signal: AbortSignal.timeout(35_000),
+        cache: "no-store",
+      });
+    } catch (error) {
+      throw new ProviderRequestError(
+        "Could not reach the eBay Trading API. Check network access and try again.",
+        502,
+        error,
+      );
+    }
+  };
+
+  let response = await post(await getEbayUserToken(config));
+  if (response.status === 401) {
+    // Cached OAuth token may have been revoked/expired early; refresh once and retry.
+    response = await post(await getEbayUserToken(config, { forceRefresh: true }));
+  }
+  const retryAfter = ebayRetryAfter(response.headers);
+  const text = await response.text();
+  if (response.status === 429) {
+    const suffix = retryAfter ? ` Retry-After: ${retryAfter}.` : "";
+    throw new EbayRateLimitError(
+      `eBay Trading API ${callName} failed (429): rate limited.${suffix}`,
+      retryAfter,
     );
   }
-
-  const text = await response.text();
   if (!response.ok && text.trim().length === 0) {
     throw new ProviderRequestError(
       `eBay Trading API ${callName} request failed (${response.status}).`,
-      response.status === 429 ? 429 : 502,
+      502,
     );
   }
   let parsed: Record<string, unknown>;
@@ -145,7 +164,10 @@ export async function ebayTradingCall<T = Record<string, unknown>>(
       asText(first?.ShortMessage) ||
       "eBay rejected the request.";
     throw new ProviderRequestError(
-      `eBay ${callName} failed: ${message.slice(0, 300)}`,
+      `eBay ${callName} failed: ${redactEbaySensitiveText(message, [
+        config.clientSecret,
+        config.refreshToken,
+      ])}`,
       502,
     );
   }

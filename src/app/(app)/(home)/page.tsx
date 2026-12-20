@@ -16,9 +16,15 @@ import {
   Wallet,
   Wand2,
 } from "lucide-react";
+import {
+  getFeaturedAnalysisLabel,
+  isLiveMarketplace as isLiveMarketplaceConfig,
+} from "@/components/providers/provider-summary";
+import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { inventoryStatusMeta, type InventoryItem } from "@/features/inventory/types";
@@ -29,7 +35,10 @@ import { useSettings } from "@/features/settings/hooks";
 import { formatMoney, pluralize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-function nextStepFor(item: InventoryItem): { label: string; hint: string } {
+function nextStepFor(
+  item: InventoryItem,
+  liveMarketplace: boolean,
+): { label: string; hint: string } {
   if (item.status === "analyzing")
     return { label: "View progress", hint: "Analysis is in progress" };
   if (!item.aiAnalysis)
@@ -38,7 +47,12 @@ function nextStepFor(item: InventoryItem): { label: string; hint: string } {
     return { label: "Research comps", hint: "Find comparables & set a price" };
   if (!item.listing) return { label: "Write listing", hint: "Generate a listing draft" };
   if (item.status === "ready")
-    return { label: "Review & publish", hint: "Polish the draft and run demo publish" };
+    return {
+      label: "Review & publish",
+      hint: liveMarketplace
+        ? "Polish the draft and publish to eBay"
+        : "Polish the draft and run demo publish",
+    };
   if (item.status === "demo_listed")
     return { label: "View demo listing", hint: "Demo sandbox — not sent to eBay" };
   if (item.status === "listed") return { label: "View listing", hint: "Live on eBay" };
@@ -67,9 +81,11 @@ const PIPELINE_STEPS = [
 ];
 
 export default function HomePage() {
+  const { config } = useFlipKit();
   const { items, loading, error: inventoryError, refresh } = useInventoryItems();
   const { settings, error: settingsError, refresh: refreshSettings } = useSettings();
   const loadError = inventoryError ?? settingsError;
+  const liveMarketplace = isLiveMarketplaceConfig(config.providers);
 
   const active = items.filter((item) => !["sold", "archived"].includes(item.status));
   const readyCount = active.filter((item) => item.status === "ready").length;
@@ -102,7 +118,9 @@ export default function HomePage() {
     })
     .slice(0, 3);
   const recent = items.slice(0, 4);
-  const featured = active[0] ?? items[0];
+  const featuredItem = active[0] ?? items[0] ?? null;
+  const featured = featuredItem;
+  const featuredLabel = getFeaturedAnalysisLabel(featuredItem);
 
   async function handleRetryLoad() {
     await Promise.all([refresh(), refreshSettings()]);
@@ -187,7 +205,7 @@ export default function HomePage() {
               From camera roll to{" "}
               <span className="font-display-italic font-medium text-lime">listed.</span>
             </h2>
-            <p className="mt-4 max-w-md text-[14px] leading-relaxed text-paper/70 sm:text-[15px]">
+            <p className="mt-4 max-w-md text-[14px] leading-relaxed text-paper/80 sm:text-[15px]">
               Snap a few photos. FlipKit identifies the item, grades condition, researches
               the market, and writes a listing draft — all before your coffee cools.
             </p>
@@ -233,11 +251,7 @@ export default function HomePage() {
                   </div>
                 )}
                 <span className="absolute top-2.5 left-2.5 rounded-full bg-forest px-2.5 py-1 text-[10px] font-bold text-lime">
-                  {featured
-                    ? (featured.aiAnalysis?.demo ?? true)
-                      ? "Demo analysis"
-                      : "AI analyzed"
-                    : "Ready to capture"}
+                  {featuredLabel}
                 </span>
               </div>
               <div className="px-1 pt-3 pb-1">
@@ -384,7 +398,7 @@ export default function HomePage() {
                   </div>
                 ) : (
                   attention.map((item) => {
-                    const step = nextStepFor(item);
+                    const step = nextStepFor(item, liveMarketplace);
                     const status = inventoryStatusMeta[item.status];
                     return (
                       <Link
@@ -501,21 +515,27 @@ function StatCard({
 
 function HomeSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-[1240px] space-y-5 px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
-      <div className="space-y-2.5">
-        <Skeleton className="h-3.5 w-28" />
-        <Skeleton className="h-9 w-64" />
+    <>
+      <LoadingStatus label="Loading workspace home" />
+      <div
+        className="mx-auto w-full max-w-[1240px] space-y-5 px-4 py-6 sm:px-6 lg:px-10 lg:py-10"
+        aria-hidden="true"
+      >
+        <div className="space-y-2.5">
+          <Skeleton className="h-3.5 w-28" />
+          <Skeleton className="h-9 w-64" />
+        </div>
+        <Skeleton className="h-[360px] w-full rounded-4xl sm:h-[400px]" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          {[0, 1, 2, 3].map((index) => (
+            <Skeleton key={index} className="h-32" />
+          ))}
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Skeleton className="h-64" />
+          <Skeleton className="h-64" />
+        </div>
       </div>
-      <Skeleton className="h-[360px] w-full rounded-4xl sm:h-[400px]" />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        {[0, 1, 2, 3].map((index) => (
-          <Skeleton key={index} className="h-32" />
-        ))}
-      </div>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Skeleton className="h-64" />
-        <Skeleton className="h-64" />
-      </div>
-    </div>
+    </>
   );
 }

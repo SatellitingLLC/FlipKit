@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { conditionGrades } from "@/features/condition/types";
 import { inventoryStatuses } from "@/features/inventory/types";
-import { listingStatuses } from "@/features/listings/types";
+import { listingStatuses, type ListingGenerationInput } from "@/features/listings/types";
 import type { AppSettings } from "@/features/settings/types";
 
 const isoDateString = z.string().min(1);
@@ -167,15 +167,23 @@ export const listingDraftSchema = z.object({
   disclaimer: z.string().nullable(),
 });
 
+export const marketplacePublishClaimSchema = z.object({
+  id: z.string().min(1),
+  claimedAt: isoDateString,
+  expiresAt: isoDateString,
+});
+
 export const marketplacePublicationSchema = z.object({
   marketplace: z.literal("ebay"),
   mode: z.enum(["demo", "live"]),
-  status: z.enum(["demo_only", "published", "failed"]),
+  status: z.enum(["demo_only", "published", "failed", "ended", "publishing"]),
   externalId: z.string().nullable(),
   listingUrl: z.string().nullable(),
   publishedAt: isoDateString,
   message: z.string(),
   error: z.string().nullable(),
+  endedAt: isoDateString.nullable().optional(),
+  publishClaim: marketplacePublishClaimSchema.nullable().optional(),
 });
 
 export const dimensionsSchema = z.object({
@@ -187,8 +195,13 @@ export const dimensionsSchema = z.object({
 export const inventoryItemSchema = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
-  sku: z.string().min(1),
-  title: z.string().min(1),
+  sku: z
+    .string()
+    .regex(
+      /^FK-[A-Z0-9]{6,80}$/,
+      "SKU must be FK- followed by 6–80 uppercase letters or digits.",
+    ),
+  title: z.string().min(1).max(200),
   category: z.string(),
   brand: z.string(),
   model: z.string(),
@@ -221,37 +234,43 @@ export const inventoryItemSchema = z.object({
   updatedAt: isoDateString,
 });
 
-export const settingsSchema = z.object({
-  displayName: z.string().max(80),
-  storeName: z.string().max(100),
-  location: z.string().max(120),
-  originZip: z.string().regex(/^\d{0,10}$/, "Use a valid ZIP or postal code"),
-  handlingTimeDays: z.number().int().min(1).max(30),
-  defaultMarketplace: z.literal("ebay"),
-  acceptOffers: z.boolean(),
-  currency: z.literal("USD"),
-  updatedAt: isoDateString,
-}) satisfies z.ZodType<AppSettings>;
+export const settingsSchema = z
+  .object({
+    displayName: z.string().trim().max(80),
+    storeName: z.string().trim().max(100),
+    defaultMarketplace: z.literal("ebay"),
+    currency: z.literal("USD"),
+    updatedAt: isoDateString,
+  })
+  .strict() satisfies z.ZodType<AppSettings>;
+
+/** Only privacy-minimized profile fields are patchable; unknown fields are rejected. */
+export const settingsPatchSchema = z
+  .object({
+    displayName: z.string().trim().max(80).optional(),
+    storeName: z.string().trim().max(100).optional(),
+  })
+  .strict();
+
+/** Explicit confirmation required for destructive account erasure. */
+export const accountDeletionRequestSchema = z
+  .object({
+    confirmation: z.literal("DELETE", {
+      message: 'Type "DELETE" to confirm account erasure.',
+    }),
+  })
+  .strict();
 
 // ---- API request schemas -------------------------------------------------
 
-export const analysisImageSchema = z.object({
-  mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
-  dataUrl: z
-    .string()
-    .min(32)
-    .max(8_000_000)
-    .refine(
-      (value) => /^data:image\/(jpeg|png|webp);base64,/.test(value),
-      "Invalid image data URL",
-    ),
-});
-
-export const analyzeRequestSchema = z.object({
-  hint: z.string().trim().max(240).default(""),
-  photoCount: z.number().int().min(0).max(12).default(0),
-  images: z.array(analysisImageSchema).max(4).default([]),
-});
+export const analyzeRequestSchema = z
+  .object({
+    itemId: z.string().trim().min(1).max(128),
+    photoIds: z.array(z.string().trim().min(1).max(128)).max(4).default([]),
+    hint: z.string().trim().max(240).default(""),
+    photoCount: z.number().int().min(0).max(12).default(0),
+  })
+  .strict();
 
 export const researchRequestSchema = z.object({
   query: z.string().trim().min(1).max(200),
@@ -260,8 +279,56 @@ export const researchRequestSchema = z.object({
   hint: z.string().trim().max(240).optional(),
 });
 
+/**
+ * Minimal listing-generation context accepted by POST /api/listings/generate.
+ * Sensitive/internal inventory fields are intentionally absent and stripped by Zod.
+ */
+export const listingGenerationInputSchema = z.object({
+  title: z.string().min(1).max(200),
+  brand: z.string().max(120),
+  model: z.string().max(120),
+  category: z.string().max(200),
+  description: z.string().max(12000),
+  conditionGrade: conditionGradeSchema,
+  conditionScore: z.number().int().min(1).max(10),
+  conditionSummary: z.string().max(1000),
+  defects: z.array(z.string().max(300)).max(30),
+  tags: z.array(z.string().max(80)).max(30),
+  quantity: z.number().int().min(1),
+  weightOz: z.number().positive().nullable(),
+  dimensions: dimensionsSchema.nullable(),
+  fragile: z.boolean(),
+  aiAnalysis: z
+    .object({
+      attributes: z.record(z.string(), z.string()),
+      keywords: z.array(z.string()),
+      condition: z.object({ positives: z.array(z.string()) }),
+    })
+    .nullable(),
+  listingPriceCents: z.number().int().nonnegative().nullable(),
+  targetPriceCents: z.number().int().nonnegative().nullable(),
+  pricing: z.object({ recommendedCents: z.number().int().nonnegative() }).nullable(),
+  researchMedianCents: z.number().int().nonnegative().nullable().optional(),
+  shipping: z
+    .object({
+      package: z.object({
+        type: z.string(),
+        label: z.string(),
+        lengthIn: z.number().positive(),
+        widthIn: z.number().positive(),
+        heightIn: z.number().positive(),
+        weightOz: z.number().positive(),
+        fragile: z.boolean(),
+      }),
+      recommendedServiceId: z.string(),
+      recommendedCostCents: z.number().int().nonnegative(),
+      freeShippingSuggested: z.boolean(),
+    })
+    .nullable(),
+}) satisfies z.ZodType<ListingGenerationInput>;
+
 export const generateListingRequestSchema = z.object({
-  item: inventoryItemSchema,
+  item: listingGenerationInputSchema,
 });
 
 export const publishRequestSchema = z.object({
@@ -414,7 +481,7 @@ export const ebayAiEditDraftSchema = z.object({
 });
 
 export const itemDetailsPatchSchema = z.object({
-  title: z.string().trim().min(1, "Title is required").max(120, "Title is too long"),
+  title: z.string().trim().min(1, "Title is required").max(200, "Title is too long"),
   brand: z.string().trim().max(80),
   model: z.string().trim().max(80),
   category: z.string().trim().max(140),

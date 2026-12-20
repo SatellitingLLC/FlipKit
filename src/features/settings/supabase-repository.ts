@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { settingsPatchSchema, settingsSchema } from "@/lib/schemas";
 import { defaultSettings, type AppSettings, type SettingsRepository } from "./types";
 
 export class SupabaseSettingsRepository implements SettingsRepository {
@@ -11,19 +12,37 @@ export class SupabaseSettingsRepository implements SettingsRepository {
       .eq("user_id", userId)
       .maybeSingle();
     if (error) throw new Error(error.message || "Could not load settings.");
-    const stored = (data?.settings ?? null) as Partial<AppSettings> | null;
-    return stored ? { ...defaultSettings, ...stored } : { ...defaultSettings };
+    const stored = data?.settings;
+    if (!stored || typeof stored !== "object") return { ...defaultSettings };
+    const raw = stored as Record<string, unknown>;
+    const candidate: Record<string, unknown> = { ...defaultSettings };
+    for (const key of [
+      "displayName",
+      "storeName",
+      "defaultMarketplace",
+      "currency",
+      "updatedAt",
+    ] as const) {
+      if (Object.prototype.hasOwnProperty.call(raw, key)) candidate[key] = raw[key];
+    }
+    const parsed = settingsSchema.safeParse(candidate);
+    return parsed.success ? parsed.data : { ...defaultSettings };
   }
 
   async update(userId: string, patch: Partial<AppSettings>): Promise<AppSettings> {
+    const parsedPatch = settingsPatchSchema.safeParse(patch);
+    if (!parsedPatch.success) {
+      const issue = parsedPatch.error.issues[0];
+      throw new Error(issue?.message ?? "Invalid settings update.");
+    }
     const current = await this.get(userId);
-    const next: AppSettings = {
+    const next = settingsSchema.parse({
       ...current,
-      ...patch,
+      ...parsedPatch.data,
       updatedAt: new Date().toISOString(),
       defaultMarketplace: "ebay",
       currency: "USD",
-    };
+    });
     const { error } = await this.supabase.from("app_settings").upsert({
       user_id: userId,
       settings: next,

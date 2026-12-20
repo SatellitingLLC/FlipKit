@@ -125,6 +125,7 @@ export function OverviewTab({
     const costCents = parseMoneyToCents(form.costBasis);
     if (costCents === null || costCents < 0) {
       setErrors({ costBasis: "Enter a valid cost basis (e.g. 24.50)." });
+      document.getElementById(fieldId("cost-basis"))?.focus();
       return;
     }
     const candidate = {
@@ -149,6 +150,21 @@ export function OverviewTab({
         nextErrors[key] = issue.message;
       }
       setErrors(nextErrors);
+      const firstKey = Object.keys(nextErrors)[0];
+      if (firstKey) {
+        const focusIdMap: Record<string, string> = {
+          title: fieldId("title"),
+          brand: fieldId("brand"),
+          model: fieldId("model"),
+          category: fieldId("category"),
+          description: fieldId("description"),
+          conditionSummary: fieldId("condition-summary"),
+          conditionNotes: fieldId("condition-notes"),
+          costBasisCents: fieldId("cost-basis"),
+        };
+        const target = focusIdMap[firstKey];
+        if (target) document.getElementById(target)?.focus();
+      }
       toast.error("Please fix the highlighted fields.");
       return;
     }
@@ -183,6 +199,7 @@ export function OverviewTab({
       ) : (
         <Notice
           tone="warning"
+          role="status"
           title="No analysis yet"
           action={
             <Button
@@ -230,7 +247,7 @@ export function OverviewTab({
               data-testid="item-title-input"
               value={form.title}
               onChange={(event) => update("title", event.target.value)}
-              maxLength={140}
+              maxLength={200}
               placeholder="What is it?"
             />
           </Field>

@@ -45,7 +45,12 @@ export type AnalysisImageInput = {
 export type AnalysisInput = {
   hint: string;
   photoCount: number;
+  /** Resolved image inputs used by server-side vision providers. */
   images: AnalysisImageInput[];
+  /** Persisted item id so remote providers can load private photos server-side. */
+  itemId?: string;
+  /** Persisted photo ids to analyze, in display order (max 4). */
+  photoIds?: string[];
 };
 
 export interface AiAnalysisProvider {

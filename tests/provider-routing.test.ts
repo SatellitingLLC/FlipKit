@@ -23,6 +23,7 @@ const ENV_KEYS = [
   "LISTING_PROVIDER",
   "OPENCODE_API_KEY",
   "OPENROUTER_API_KEY",
+  "VERCEL_ENV",
   "RESEARCH_PROVIDER",
   "MARKETPLACE_PROVIDER",
   "EBAY_ENVIRONMENT",
@@ -48,6 +49,11 @@ beforeAll(() => {
 beforeEach(() => {
   for (const key of ENV_KEYS) delete process.env[key];
   vi.stubEnv("NODE_ENV", "development");
+  process.env.AI_PROVIDER = "auto";
+  process.env.LISTING_PROVIDER = "auto";
+  process.env.RESEARCH_PROVIDER = "ebay_browse";
+  process.env.MARKETPLACE_PROVIDER = "ebay";
+  process.env.EBAY_ENVIRONMENT = "sandbox";
 });
 
 afterEach(() => {
@@ -68,7 +74,7 @@ afterAll(() => {
 });
 
 describe("server AI provider resolution", () => {
-  it("uses OpenCode Console in non-production when its key is set, and refuses to silently fall back without a key", () => {
+  it("uses OpenCode Console in non-production when its key is set, and fails closed when missing", () => {
     expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveAiProvider()).toThrow("OPENCODE_API_KEY");
     expect(() => resolveListingRevisionProvider()).toThrow(ProviderNotConfiguredError);
@@ -97,27 +103,67 @@ describe("server AI provider resolution", () => {
     expect(revision.label).toBe("OpenRouter listing refresh");
   });
 
-  it("honors explicit demo overrides for analysis, listing, and revision providers", () => {
-    process.env.AI_PROVIDER = "demo";
-    process.env.LISTING_PROVIDER = "demo";
+  it("routes Vercel Preview auto AI to OpenCode even when NODE_ENV=production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    process.env.VERCEL_ENV = "preview";
+    expect(() => resolveAiProvider()).toThrow("OPENCODE_API_KEY");
+    process.env.OPENCODE_API_KEY = "oc_sk_preview";
+    expect(resolveAiProvider().id).toBe("opencode");
+  });
+
+  it("honors explicit case-insensitive demo overrides for analysis, listing, and revision providers", () => {
+    process.env.AI_PROVIDER = " Demo ";
+    process.env.LISTING_PROVIDER = "DEMO";
     expect(resolveAiProvider().id).toBe("demo");
     expect(resolveListingRevisionProvider().id).toBe("demo");
     expect(resolveListingRevisionProvider().demo).toBe(true);
   });
+
+  it("fails closed on unset or invalid AI provider enum values", () => {
+    delete process.env.AI_PROVIDER;
+    expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveAiProvider()).toThrow("AI_PROVIDER is required");
+
+    process.env.AI_PROVIDER = "not-a-provider";
+    expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveAiProvider()).toThrow("invalid value");
+  });
 });
 
 describe("eBay research and marketplace provider resolution", () => {
-  it("requires eBay credentials unless the demo provider is explicitly selected", () => {
+  it("requires explicit valid provider enums and eBay credentials unless demo is selected", () => {
     expect(() => resolveResearchProvider()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveResearchProvider()).toThrow("EBAY_CLIENT_ID");
     expect(() => resolveMarketplaceAdapter()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveMarketplaceAdapter()).toThrow("eBay publishing");
 
-    process.env.RESEARCH_PROVIDER = "demo";
-    process.env.MARKETPLACE_PROVIDER = "demo";
+    process.env.RESEARCH_PROVIDER = " Demo ";
+    process.env.MARKETPLACE_PROVIDER = "DEMO";
     expect(resolveResearchProvider().id).toBe("demo");
     expect(resolveResearchProvider().demo).toBe(true);
     expect(resolveMarketplaceAdapter().id).toBe("demo");
+
+    process.env.RESEARCH_PROVIDER = "bogus";
+    process.env.MARKETPLACE_PROVIDER = "bogus";
+    expect(() => resolveResearchProvider()).toThrow("invalid value");
+    expect(() => resolveMarketplaceAdapter()).toThrow("invalid value");
+
+    delete process.env.RESEARCH_PROVIDER;
+    delete process.env.MARKETPLACE_PROVIDER;
+    expect(() => resolveResearchProvider()).toThrow("RESEARCH_PROVIDER is required");
+    expect(() => resolveMarketplaceAdapter()).toThrow("MARKETPLACE_PROVIDER is required");
+  });
+
+  it("rejects missing or invalid EBAY_ENVIRONMENT before live calls", () => {
+    process.env.EBAY_CLIENT_ID = "client-id";
+    process.env.EBAY_CLIENT_SECRET = "client-secret";
+    process.env.EBAY_SELLER_USER_IDS = "user-a";
+    delete process.env.EBAY_ENVIRONMENT;
+    expect(() => resolveResearchProvider()).toThrow("EBAY_ENVIRONMENT");
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_ENVIRONMENT");
+    process.env.EBAY_ENVIRONMENT = "staging";
+    expect(() => resolveResearchProvider()).toThrow("EBAY_ENVIRONMENT");
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_ENVIRONMENT");
   });
 });
 

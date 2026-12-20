@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
 import { AppError, ProviderRequestError } from "@/lib/errors";
-import type { EbayServerConfig } from "@/server/ebay/client";
+import {
+  EbayRateLimitError,
+  ebayFetch,
+  type EbayServerConfig,
+} from "@/server/ebay/client";
 import { EbayMarketplaceAdapter } from "@/server/ebay/marketplace-adapter";
 import { EbayBrowseResearchProvider } from "@/server/ebay/research-provider";
 
@@ -210,7 +214,13 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     shippingStrategy: "buyer_pays" | "free_shipping" = "buyer_pays",
   ) {
     const item = buildSampleItem(cameraSeed, "local-owner", NOW);
-    const listing = { ...item.listing!, categoryId: "15230", shippingStrategy };
+    const listing = {
+      ...item.listing!,
+      categoryId: "15230",
+      shippingStrategy,
+      source: "manual" as const,
+      demo: false,
+    };
     return {
       item,
       listing,
@@ -650,5 +660,159 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     await expect(failure).rejects.toBeInstanceOf(AppError);
     await expect(failure).rejects.toThrow("eBay offer creation failed (400)");
     await expect(failure).rejects.toThrow("Category 99999 is invalid.");
+  });
+
+  it("rejects demo-only drafts before any eBay request", async () => {
+    const clientId = unique("sell-demo-draft");
+    const { fn } = stubFetch(() => ({ status: 500 }));
+    const request = cameraPublicationRequest();
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    const failure = adapter.publish({
+      ...request,
+      listing: { ...request.listing, demo: true, source: "demo" },
+    });
+    await expect(failure).rejects.toMatchObject({
+      code: "EBAY_DEMO_DRAFT_LIVE_PUBLISH",
+      status: 400,
+    });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("ignores offers returned for a different SKU during reconciliation", async () => {
+    const clientId = unique("sell-sku-mismatch");
+    const { calls } = installSellMock(clientId, {
+      existingOffers: [
+        {
+          offerId: "other-offer",
+          sku: "FK-OTHER-SKU",
+          status: "PUBLISHED",
+          listing: { listingId: "999" },
+        },
+      ],
+    });
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    const publication = await adapter.publish(cameraPublicationRequest());
+    expect(publication.externalId).toBe("listing-456");
+    expect(calls).toHaveLength(5);
+    expect(
+      calls.some((call) => call.method === "PUT" && call.url.includes("/offer/")),
+    ).toBe(false);
+  });
+
+  it("allows intentional republish after a previous publication ended", async () => {
+    const clientId = unique("sell-republish-ended");
+    const { calls } = installSellMock(clientId);
+    const request = cameraPublicationRequest();
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    const publication = await adapter.publish({
+      ...request,
+      item: {
+        ...request.item,
+        publication: {
+          marketplace: "ebay",
+          mode: "live",
+          status: "ended",
+          externalId: "555",
+          listingUrl: "https://sandbox.ebay.com/itm/555",
+          publishedAt: NOW.toISOString(),
+          message: "Ended",
+          error: null,
+        },
+      },
+    });
+    expect(publication.externalId).toBe("listing-456");
+    expect(calls).toHaveLength(5);
+  });
+
+  it("redacts emails, tokens, and configured secrets from upstream offer errors", async () => {
+    const clientId = unique("sell-redact");
+    stubFetch((call) => {
+      if (call.url.includes("/identity/v1/oauth2/token")) {
+        return {
+          status: 200,
+          body: { access_token: "user-token-redact", expires_in: 7200 },
+        };
+      }
+      return {
+        status: 400,
+        body: {
+          errors: [
+            {
+              message:
+                "Buyer jane@example.com used Bearer super-secret-token-mark with test-refresh-token",
+            },
+          ],
+        },
+      };
+    });
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    const error = await adapter
+      .publish(cameraPublicationRequest())
+      .catch((caught) => caught);
+    expect(error).toBeInstanceOf(AppError);
+    const message = (error as Error).message;
+    expect(message).toContain("[email redacted]");
+    expect(message).not.toContain("jane@example.com");
+    expect(message).not.toContain("super-secret-token-mark");
+    expect(message).not.toContain("test-refresh-token");
+  });
+
+  it("preserves 429 status and Retry-After from Inventory API responses", async () => {
+    const clientId = unique("sell-429");
+    stubFetch((call) => {
+      if (call.url.includes("/identity/v1/oauth2/token")) {
+        return {
+          status: 200,
+          body: { access_token: "user-token-429", expires_in: 7200 },
+        };
+      }
+      return {
+        status: 429,
+        headers: { "Retry-After": "42" },
+        body: { errors: [{ message: "Too many requests" }] },
+      };
+    });
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    const failure = adapter.publish(cameraPublicationRequest());
+    await expect(failure).rejects.toBeInstanceOf(EbayRateLimitError);
+    await expect(failure).rejects.toMatchObject({
+      status: 429,
+      retryAfter: "42",
+      message: expect.stringContaining("Retry-After: 42"),
+    });
+  });
+});
+
+describe("eBay OAuth client resilience (mocked HTTP, no live credentials)", () => {
+  it("invalidates a stale cached token and retries once on 401", async () => {
+    const clientId = unique("oauth-401");
+    let tokenRequests = 0;
+    const apiAuthorizations: string[] = [];
+    const { calls } = stubFetch((call) => {
+      if (call.url.includes("/identity/v1/oauth2/token")) {
+        tokenRequests += 1;
+        return {
+          status: 200,
+          body: { access_token: `token-${tokenRequests}`, expires_in: 7200 },
+        };
+      }
+      apiAuthorizations.push(call.headers.authorization ?? "");
+      if (apiAuthorizations.length === 1) {
+        return { status: 401, body: { errors: [{ message: "Invalid access token" }] } };
+      }
+      return { status: 200, body: { ok: true } };
+    });
+
+    const result = await ebayFetch(makeEbayConfig(clientId), {
+      method: "GET",
+      path: "/sell/inventory/v1/offer?sku=FK-TEST",
+      tokenKind: "user",
+    });
+    expect(result.status).toBe(200);
+    expect(tokenRequests).toBe(2);
+    expect(apiAuthorizations).toEqual(["Bearer token-1", "Bearer token-2"]);
+    expect(
+      calls.filter((call) => call.url.includes("/identity/v1/oauth2/token")),
+    ).toHaveLength(2);
   });
 });

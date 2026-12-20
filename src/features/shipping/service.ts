@@ -1,4 +1,4 @@
-import { detectDemoProfile } from "@/features/demo/demo-catalog";
+import { ValidationError } from "@/lib/errors";
 import type {
   PackageSpec,
   PackageType,
@@ -13,8 +13,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const SHIPPING_DISCLAIMER =
   "Planning estimates only — not live carrier rates. Confirm packed weight, dimensions, and current rates with a shipping platform before buying postage.";
 
-function clampPositive(value: number, fallback: number): number {
-  return Number.isFinite(value) && value > 0 ? value : fallback;
+export const MISSING_SHIPPING_MEASUREMENTS_MESSAGE =
+  "Shipping measurements are missing. Add the packed weight and box dimensions before calculating a shipping estimate.";
+
+/** Live shipping estimates need real packed measurements; demo defaults are never substituted. */
+export function hasShippingMeasurements(
+  input: Pick<ShippingInput, "weightOz" | "dimensions">,
+): boolean {
+  const weight = input.weightOz;
+  if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) return false;
+  const dims = input.dimensions;
+  if (!dims) return false;
+  return [dims.lengthIn, dims.widthIn, dims.heightIn].every(
+    (value) => typeof value === "number" && Number.isFinite(value) && value > 0,
+  );
 }
 
 function roundUpToFiveCents(cents: number): number {
@@ -23,7 +35,7 @@ function roundUpToFiveCents(cents: number): number {
 
 function choosePackageType(
   weightOz: number,
-  dims: PackageSpec,
+  dims: Pick<PackageSpec, "lengthIn" | "widthIn" | "heightIn">,
   fragile: boolean,
 ): PackageType {
   const maxDim = Math.max(dims.lengthIn, dims.widthIn, dims.heightIn);
@@ -44,30 +56,17 @@ const packageLabels: Record<PackageType, string> = {
 };
 
 export function buildPackage(input: ShippingInput): PackageSpec {
-  const profile = detectDemoProfile(`${input.title} ${input.category}`);
-  const seed = profile.shipping;
-  const rawWeight = clampPositive(input.weightOz ?? seed.weightOz, 32);
-  const dimensions = input.dimensions ?? {
-    lengthIn: seed.lengthIn,
-    widthIn: seed.widthIn,
-    heightIn: seed.heightIn,
-  };
-  const dims = {
-    lengthIn: clampPositive(dimensions.lengthIn, seed.lengthIn),
-    widthIn: clampPositive(dimensions.widthIn, seed.widthIn),
-    heightIn: clampPositive(dimensions.heightIn, seed.heightIn),
-  };
-  const fragile = input.fragile || seed.fragile;
-  const type = choosePackageType(
-    rawWeight,
-    { ...dims, weightOz: rawWeight, fragile, type: seed.type, label: seed.label },
-    fragile,
-  );
-  // Keep profile-specific packaging labels when the computed type matches the curated profile.
-  const label = seed.type === type ? seed.label : packageLabels[type];
+  if (!hasShippingMeasurements(input)) {
+    throw new ValidationError(MISSING_SHIPPING_MEASUREMENTS_MESSAGE);
+  }
+  const dims = input.dimensions!;
+  const rawWeight = input.weightOz!;
+  // Preserve explicit false: never OR with a demo/profile default.
+  const fragile = input.fragile === true;
+  const type = choosePackageType(rawWeight, dims, fragile);
   return {
     type,
-    label,
+    label: packageLabels[type],
     lengthIn: roundToStep(dims.lengthIn, 0.5),
     widthIn: roundToStep(dims.widthIn, 0.5),
     heightIn: roundToStep(dims.heightIn, 0.5),
@@ -93,7 +92,6 @@ export function recommendShipping(
   now = new Date(),
 ): ShippingRecommendation {
   const pkg = buildPackage(input);
-  const profile = detectDemoProfile(`${input.title} ${input.category}`);
   const weightOz = pkg.weightOz;
   const oversizeSurcharge =
     Math.max(pkg.lengthIn, pkg.widthIn, pkg.heightIn) > 22 ||
@@ -226,7 +224,9 @@ export function recommendShipping(
   const netBeforeFees =
     listingPrice > 0 ? listingPrice - (freeShippingSuggested ? recommendedCost : 0) : 0;
 
-  const packagingNotes = [...profile.shipping.packagingNotes];
+  const packagingNotes = [
+    "Planning estimate based on the packed weight and box dimensions you entered. Confirm measurements after packing.",
+  ];
   if (pkg.fragile)
     packagingNotes.push("Mark the parcel fragile and consider adding carrier insurance.");
   if (oversizeSurcharge > 0)
