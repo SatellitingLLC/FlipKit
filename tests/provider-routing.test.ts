@@ -1,0 +1,184 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { ForbiddenError, ProviderNotConfiguredError } from "@/lib/errors";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
+import {
+  resolveAiProvider,
+  resolveEbayListingConfig,
+  resolveListingRevisionProvider,
+  resolveMarketplaceAdapter,
+  resolveResearchProvider,
+} from "@/server/providers";
+
+const ENV_KEYS = [
+  "AI_PROVIDER",
+  "LISTING_PROVIDER",
+  "OPENCODE_API_KEY",
+  "OPENROUTER_API_KEY",
+  "RESEARCH_PROVIDER",
+  "MARKETPLACE_PROVIDER",
+  "EBAY_ENVIRONMENT",
+  "EBAY_CLIENT_ID",
+  "EBAY_CLIENT_SECRET",
+  "EBAY_REFRESH_TOKEN",
+  "EBAY_FULFILLMENT_POLICY_ID",
+  "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+  "EBAY_PAYMENT_POLICY_ID",
+  "EBAY_RETURN_POLICY_ID",
+  "EBAY_MERCHANT_LOCATION_KEY",
+  "EBAY_MARKETPLACE_ID",
+  "EBAY_TRADING_COMPATIBILITY_LEVEL",
+  "EBAY_SELLER_USER_IDS",
+] as const;
+
+const saved = new Map<string, string | undefined>();
+
+beforeAll(() => {
+  for (const key of ENV_KEYS) saved.set(key, process.env[key]);
+});
+
+beforeEach(() => {
+  for (const key of ENV_KEYS) delete process.env[key];
+  vi.stubEnv("NODE_ENV", "development");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const key of ENV_KEYS) {
+    const value = saved.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+afterAll(() => {
+  for (const key of ENV_KEYS) {
+    const value = saved.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+describe("server AI provider resolution", () => {
+  it("uses OpenCode Console in non-production when its key is set, and refuses to silently fall back without a key", () => {
+    expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveAiProvider()).toThrow("OPENCODE_API_KEY");
+    expect(() => resolveListingRevisionProvider()).toThrow(ProviderNotConfiguredError);
+
+    process.env.OPENCODE_API_KEY = "oc_sk_local_provider";
+    const analysis = resolveAiProvider();
+    expect(analysis.id).toBe("opencode");
+    expect(analysis.demo).toBe(false);
+    const revision = resolveListingRevisionProvider();
+    expect(revision.id).toBe("opencode");
+    expect(revision.label).toContain("OpenCode Console");
+  });
+
+  it("routes production to OpenRouter and refuses to silently fall back to demo", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    process.env.OPENCODE_API_KEY = "oc_sk_dev_only";
+
+    expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveAiProvider()).toThrow("Add OPENROUTER_API_KEY");
+    expect(() => resolveListingRevisionProvider()).toThrow("LISTING_PROVIDER=demo");
+
+    process.env.OPENROUTER_API_KEY = "sk-or-v1-production_provider";
+    expect(resolveAiProvider().id).toBe("openrouter");
+    const revision = resolveListingRevisionProvider();
+    expect(revision.id).toBe("openrouter");
+    expect(revision.label).toBe("OpenRouter listing refresh");
+  });
+
+  it("honors explicit demo overrides for analysis, listing, and revision providers", () => {
+    process.env.AI_PROVIDER = "demo";
+    process.env.LISTING_PROVIDER = "demo";
+    expect(resolveAiProvider().id).toBe("demo");
+    expect(resolveListingRevisionProvider().id).toBe("demo");
+    expect(resolveListingRevisionProvider().demo).toBe(true);
+  });
+});
+
+describe("eBay research and marketplace provider resolution", () => {
+  it("requires eBay credentials unless the demo provider is explicitly selected", () => {
+    expect(() => resolveResearchProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveResearchProvider()).toThrow("EBAY_CLIENT_ID");
+    expect(() => resolveMarketplaceAdapter()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveMarketplaceAdapter()).toThrow("eBay publishing");
+
+    process.env.RESEARCH_PROVIDER = "demo";
+    process.env.MARKETPLACE_PROVIDER = "demo";
+    expect(resolveResearchProvider().id).toBe("demo");
+    expect(resolveResearchProvider().demo).toBe(true);
+    expect(resolveMarketplaceAdapter().id).toBe("demo");
+  });
+});
+
+describe("live eBay listing-management config resolution", () => {
+  it("accepts listing credentials without publishing policies and reports missing values", () => {
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_CLIENT_ID");
+
+    process.env.EBAY_CLIENT_ID = "client-id";
+    process.env.EBAY_CLIENT_SECRET = "client-secret";
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_REFRESH_TOKEN");
+
+    process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_SELLER_USER_IDS");
+
+    process.env.EBAY_SELLER_USER_IDS = "user-a, user-b";
+    process.env.EBAY_ENVIRONMENT = "sandbox";
+    process.env.EBAY_TRADING_COMPATIBILITY_LEVEL = "1400";
+
+    const config = resolveEbayListingConfig();
+    expect(config).toMatchObject({
+      environment: "sandbox",
+      clientId: "client-id",
+      clientSecret: "client-secret",
+      refreshToken: "refresh-token",
+      tradingCompatibilityLevel: "1400",
+      listingManagementConfigured: true,
+    });
+  });
+
+  it("blocks live listing management when the marketplace provider is explicitly demo", () => {
+    process.env.MARKETPLACE_PROVIDER = "demo";
+    process.env.EBAY_CLIENT_ID = "client-id";
+    process.env.EBAY_CLIENT_SECRET = "client-secret";
+    process.env.EBAY_REFRESH_TOKEN = "refresh-token";
+    process.env.EBAY_SELLER_USER_IDS = "user-a";
+
+    expect(() => resolveEbayListingConfig()).toThrow("MARKETPLACE_PROVIDER=demo");
+  });
+});
+
+describe("eBay seller-owner authorization", () => {
+  it("fails closed without an allowlist and permits only listed user IDs", () => {
+    expect(() => assertAuthorizedEbaySeller({ id: "user-a" })).toThrow(
+      ProviderNotConfiguredError,
+    );
+    expect(() => assertAuthorizedEbaySeller({ id: "user-a" })).toThrow(
+      "EBAY_SELLER_USER_IDS",
+    );
+
+    process.env.EBAY_SELLER_USER_IDS = "user-a, user-b";
+    expect(() => assertAuthorizedEbaySeller({ id: "user-a" })).not.toThrow();
+    expect(() => assertAuthorizedEbaySeller({ id: "user-b" })).not.toThrow();
+
+    let error: unknown;
+    try {
+      assertAuthorizedEbaySeller({ id: "other-user" });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect(error).toMatchObject({ code: "FORBIDDEN", status: 403 });
+    expect((error as Error).message).not.toContain("user-a");
+  });
+});
