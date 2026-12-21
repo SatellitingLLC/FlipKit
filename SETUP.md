@@ -28,13 +28,15 @@ than production OpenRouter. Environment variable changes require a redeploy.
      `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`,
      `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
      Service-role JWTs and `sb_secret_` values are rejected from this public slot.
-3. Apply both migrations **in order in the Supabase SQL Editor** — this project uses
+3. Apply all three migrations **in order in the Supabase SQL Editor** — this project uses
    the SQL Editor setup path only (no CLI config/link/push):
    - Open **SQL Editor → New query**, paste and run
      [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql).
    - Run [`supabase/migrations/0002_audit_hardening.sql`](supabase/migrations/0002_audit_hardening.sql)
      next (idempotent; tightens photo RLS, reasserts private bucket settings, enforces
      SKU/title constraints, adds rate-limit table/RPC).
+   - Run [`supabase/migrations/0003_drop_photo_metadata.sql`](supabase/migrations/0003_drop_photo_metadata.sql)
+     last (drops the obsolete derived photo columns; safe to re-run).
 4. In **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-vercel-production-domain>`
    - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback`
@@ -171,7 +173,8 @@ Leave eBay credentials unset or use explicit `RESEARCH_PROVIDER=demo` /
   values for previews without paid/live credentials.
 - Apply database migrations in the Supabase SQL Editor **before** deploying code
   that depends on them, in order: `0001_initial_schema.sql`, then
-  `0002_audit_hardening.sql`. Migrations are additive/idempotent; there are no down
+  `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`. Migrations are
+  idempotent; `0003` drops the obsolete derived photo columns; there are no down
   migrations.
 - Environment variable changes in Vercel do not apply to an existing deployment:
   save the changes, then redeploy (or push a new commit).

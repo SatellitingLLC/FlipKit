@@ -9,10 +9,6 @@ export type PhotoRecord = {
   parentId: string | null;
   role: PhotoRole;
   fileName: string;
-  mimeType: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
   sortOrder: number;
   createdAt: string;
   /** Storage object path for the connected adapter. */

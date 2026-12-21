@@ -47,9 +47,10 @@ routes.
 - `AUTH_SIGNUP_ENABLED` defaults to `false` (public config `auth.signupEnabled`);
   disable public signups in Supabase Auth as well.
 - Migrations use the **SQL Editor path only** (no Supabase CLI claims/config):
-  apply `supabase/migrations/0001_initial_schema.sql` then
-  `supabase/migrations/0002_audit_hardening.sql` in the SQL Editor. Migrations are
-  additive/idempotent; no down migrations.
+  apply `supabase/migrations/0001_initial_schema.sql`, then
+  `supabase/migrations/0002_audit_hardening.sql`, then
+  `supabase/migrations/0003_drop_photo_metadata.sql` in the SQL Editor. Migrations are
+  idempotent; `0003` drops the obsolete derived photo columns; no down migrations.
 
 ## Auth, privacy, and security invariants
 

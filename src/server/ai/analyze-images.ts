@@ -111,7 +111,7 @@ export async function loadAnalysisImages(
         "One or more selected photos could not be loaded for analysis. Try again.",
       );
     }
-    await validateImageFormat(buffer, photo.mimeType || blob.type || "image/jpeg");
+    await validateImageFormat(buffer, blob.type || "image/jpeg");
     buffers.push(buffer);
   }
 

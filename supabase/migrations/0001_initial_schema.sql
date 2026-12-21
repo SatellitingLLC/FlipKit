@@ -70,10 +70,6 @@ create table if not exists public.photos (
   parent_id uuid references public.photos (id) on delete cascade,
   role text not null check (role in ('original', 'enhanced')),
   file_name text not null,
-  mime_type text not null check (mime_type in ('image/jpeg', 'image/png', 'image/webp')),
-  width integer not null check (width > 0),
-  height integer not null check (height > 0),
-  size_bytes bigint not null check (size_bytes >= 0),
   sort_order integer not null default 0,
   storage_path text not null unique,
   created_at timestamptz not null default now()

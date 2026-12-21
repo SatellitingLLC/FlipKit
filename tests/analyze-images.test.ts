@@ -19,10 +19,6 @@ function photoRecord(overrides: Partial<PhotoRecord> = {}): PhotoRecord {
     parentId: null,
     role: "original",
     fileName: "photo-1.jpg",
-    mimeType: "image/jpeg",
-    width: 100,
-    height: 100,
-    sizeBytes: 100,
     sortOrder: 0,
     createdAt: "2026-12-18T12:00:00.000Z",
     storagePath: `${USER_ID}/${ITEM_ID}/photo-1.jpg`,
@@ -76,7 +72,6 @@ describe("server-side AI analysis image loading", () => {
         id,
         fileName: `photo-${index + 1}.jpg`,
         sortOrder: index,
-        sizeBytes: bigJpeg.length,
       });
       return { photo, blob: new Blob([new Uint8Array(bigJpeg)], { type: "image/jpeg" }) };
     });
@@ -165,7 +160,7 @@ describe("server-side AI analysis image loading", () => {
       [gif, "gif"],
       [avif, "avif"],
     ] as const) {
-      const photo = photoRecord({ id: `photo-${label}`, mimeType: "image/jpeg" });
+      const photo = photoRecord({ id: `photo-${label}` });
       const repo = fakePhotoRepo([
         {
           photo,

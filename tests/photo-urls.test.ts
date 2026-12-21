@@ -9,10 +9,6 @@ const photo: PhotoRecord = {
   parentId: null,
   role: "original",
   fileName: "photo.jpg",
-  mimeType: "image/jpeg",
-  width: 1800,
-  height: 1200,
-  sizeBytes: 1000,
   sortOrder: 0,
   createdAt: "2026-01-01T00:00:00.000Z",
   storagePath: "user-1/item-1/photo-1.jpg",
@@ -25,9 +21,7 @@ describe("photo URL source caching", () => {
   });
 
   it("switches to a fresh blob source when retrying a failed signed URL", () => {
-    expect(photoSourceKey(photo, true)).toBe(
-      "blob:user-1/item-1/photo-1.jpg:original:1000:0",
-    );
+    expect(photoSourceKey(photo, true)).toBe("blob:user-1/item-1/photo-1.jpg:original:0");
   });
 
   it("changes cache keys when the blob metadata changes", () => {

@@ -9,10 +9,6 @@ type PhotoRow = {
   parent_id: string | null;
   role: string;
   file_name: string;
-  mime_type: string;
-  width: number;
-  height: number;
-  size_bytes: number;
   sort_order: number;
   storage_path: string;
   created_at: string;
@@ -24,6 +20,52 @@ const EXTENSIONS: Record<string, string> = {
   "image/webp": "webp",
 };
 
+function isSupportedImageMimeType(value: string): boolean {
+  return Object.prototype.hasOwnProperty.call(EXTENSIONS, value);
+}
+
+async function resolveImageMimeType(blob: Blob): Promise<string> {
+  const declared = (blob.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (isSupportedImageMimeType(declared)) return declared;
+
+  const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  if (
+    header.length >= 3 &&
+    header[0] === 0xff &&
+    header[1] === 0xd8 &&
+    header[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    header.length >= 8 &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    header.length >= 12 &&
+    header[0] === 0x52 &&
+    header[1] === 0x49 &&
+    header[2] === 0x46 &&
+    header[3] === 0x46 &&
+    header[8] === 0x57 &&
+    header[9] === 0x45 &&
+    header[10] === 0x42 &&
+    header[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  throw new Error("Unsupported photo format. Use JPEG, PNG, or WebP.");
+}
+
 function mapRow(row: PhotoRow, url: string | null): PhotoRecord {
   return {
     id: row.id,
@@ -32,10 +74,6 @@ function mapRow(row: PhotoRow, url: string | null): PhotoRecord {
     parentId: row.parent_id,
     role: row.role === "enhanced" ? "enhanced" : "original",
     fileName: row.file_name,
-    mimeType: row.mime_type,
-    width: row.width,
-    height: row.height,
-    sizeBytes: row.size_bytes,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
     storagePath: row.storage_path,
@@ -134,7 +172,8 @@ export class SupabasePhotoRepository implements PhotoRepository {
 
   async save(userId: string, photo: SavePhotoRecord, blob: Blob): Promise<PhotoRecord> {
     const id = photo.id ?? newId();
-    const ext = EXTENSIONS[photo.mimeType] ?? "jpg";
+    const mimeType = await resolveImageMimeType(blob);
+    const ext = EXTENSIONS[mimeType] ?? "jpg";
     // Never persist user-supplied original filenames; use an opaque id-based name.
     const opaqueFileName = `${id}.${ext}`;
     const storagePath = `${userId}/${photo.itemId}/${opaqueFileName}`;
@@ -142,7 +181,7 @@ export class SupabasePhotoRepository implements PhotoRepository {
     const { error: uploadError } = await this.supabase.storage
       .from(this.bucket)
       .upload(storagePath, blob, {
-        contentType: photo.mimeType,
+        contentType: mimeType,
         upsert: true,
         cacheControl: "3600",
       });
@@ -156,10 +195,6 @@ export class SupabasePhotoRepository implements PhotoRepository {
       parent_id: photo.parentId ?? null,
       role: photo.role,
       file_name: opaqueFileName,
-      mime_type: photo.mimeType,
-      width: photo.width,
-      height: photo.height,
-      size_bytes: blob.size || photo.sizeBytes,
       sort_order: photo.sortOrder,
       storage_path: storagePath,
       created_at: photo.createdAt ?? new Date().toISOString(),

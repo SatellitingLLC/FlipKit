@@ -245,9 +245,6 @@ export default function CapturePage() {
     const payloadPhotos: CapturePhotoInput[] = photos.map((photo) => ({
       blob: photo.prepared.blob,
       fileName: photo.prepared.fileName,
-      width: photo.prepared.width,
-      height: photo.prepared.height,
-      mimeType: photo.prepared.mimeType,
     }));
     try {
       const result = await captureNewItem(

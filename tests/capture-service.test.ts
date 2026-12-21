@@ -144,10 +144,6 @@ class InMemoryPhotoRepository implements PhotoRepository {
       parentId: photo.parentId ?? null,
       role: photo.role,
       fileName: photo.fileName,
-      mimeType: photo.mimeType,
-      width: photo.width,
-      height: photo.height,
-      sizeBytes: blob.size || photo.sizeBytes,
       sortOrder: photo.sortOrder,
       createdAt: photo.createdAt ?? new Date().toISOString(),
       storagePath: photo.storagePath ?? null,
@@ -209,9 +205,6 @@ beforeEach(() => {
 const jpegPhoto: CapturePhotoInput = {
   blob: new Blob(["fake-original-image"], { type: "image/jpeg" }),
   fileName: "camera.jpg",
-  width: 1200,
-  height: 1200,
-  mimeType: "image/jpeg",
 };
 
 function makeDeps(overrides: Partial<CaptureDeps> = {}): CaptureDeps {

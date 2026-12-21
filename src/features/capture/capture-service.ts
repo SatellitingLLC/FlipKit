@@ -13,9 +13,6 @@ import type { PhotoRepository, PhotoRole } from "@/features/photos/types";
 export type CapturePhotoInput = {
   blob: Blob;
   fileName: string;
-  width: number;
-  height: number;
-  mimeType: string;
 };
 
 export type EnhancedPhoto = {
@@ -119,10 +116,6 @@ export async function captureNewItem(
           parentId: null,
           role: "original",
           fileName: photo.fileName,
-          mimeType: photo.mimeType || photo.blob.type || "image/jpeg",
-          width: photo.width,
-          height: photo.height,
-          sizeBytes: photo.blob.size,
           sortOrder: index,
           storagePath: null,
         },
@@ -171,10 +164,6 @@ export async function captureNewItem(
             parentId: original.id,
             role: "enhanced" satisfies PhotoRole,
             fileName: baseNameForEnhanced(original.fileName),
-            mimeType: enhanced.mimeType || "image/jpeg",
-            width: enhanced.width,
-            height: enhanced.height,
-            sizeBytes: enhanced.blob.size,
             sortOrder: original.sortOrder,
             storagePath: null,
           },

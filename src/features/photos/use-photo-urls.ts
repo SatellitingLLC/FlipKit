@@ -29,7 +29,7 @@ function sameUrlMap(
 /** Stable cache key for a photo's resolved display source. */
 export function photoSourceKey(photo: PhotoRecord, forceBlob = false): string {
   if (photo.url && !forceBlob) return `url:${photo.url}`;
-  return `blob:${photo.storagePath ?? photo.id}:${photo.role}:${photo.sizeBytes}:${photo.sortOrder}`;
+  return `blob:${photo.storagePath ?? photo.id}:${photo.role}:${photo.sortOrder}`;
 }
 
 /**
