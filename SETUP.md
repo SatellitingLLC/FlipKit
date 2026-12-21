@@ -18,14 +18,13 @@ Provider selections are strict after trim/case-normalization; unset/invalid valu
 closed as unconfigured. Vercel Preview runs `NODE_ENV=production`, but the app is
 live-only: configure explicit `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode`
 with isolated credentials. Missing credentials return unconfigured status and fail
-closed — there are no demo, sandbox, or fake provider fallbacks. Environment variable
+closed — there are no synthetic or fake provider fallbacks. Environment variable
 changes require a redeploy.
 
 eBay credentials are environment-scoped: both `EBAY_SANDBOX_*` and
 `EBAY_PRODUCTION_*` blocks can sit in the environment at once, and the single string
 `EBAY_ENVIRONMENT=sandbox|production` selects which block is active. There is no
-legacy unsuffixed key fallback, and `RESEARCH_PROVIDER`/`MARKETPLACE_PROVIDER` are
-removed — research and marketplace are always live eBay APIs.
+legacy unsuffixed key fallback; research and marketplace are always live eBay APIs.
 
 ## 1. Supabase set (required)
 
@@ -105,7 +104,7 @@ OPENCODE_API_KEY=<your key>
      shared static default).
 3. Keep `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode`. Unset/invalid values
    fail closed as unconfigured; legacy `openai` and `OPENAI_*` env vars are rejected or
-   ignored. There are no demo provider choices.
+   ignored. Providers are live-only.
 4. Request privacy/limits: `POST /api/ai/analyze` accepts only `{ itemId, photoIds
 (≤4), hint (≤240), photoCount }` (ids-only; images are loaded server-side by id);
    `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput`
@@ -164,8 +163,7 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
    until their UUID is allowlisted and the active environment block is configured.
 7. **Configured does not equal verified:** all adapters are tested with mocked
    HTTP/XML only in this repo. Start with `EBAY_ENVIRONMENT=sandbox` and one low-risk
-   listing before switching to production. `RESEARCH_PROVIDER` and
-   `MARKETPLACE_PROVIDER` are removed; research and marketplace are live-only.
+   listing before switching to production. Research and marketplace are live-only.
 
 ## Third-party data flows
 
@@ -191,8 +189,8 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
 
 - `AI_PROVIDER`/`LISTING_PROVIDER` and `EBAY_ENVIRONMENT` (`sandbox|production`) are
   strict; unset or invalid values fail closed and show unconfigured status in
-  `/api/config`. Configure explicit `opencode` in every environment; there are no
-  demo choices.
+  `/api/config`. Configure explicit `opencode` in every environment; providers are
+  live-only.
 - eBay environment-specific keys are read only from the active prefix:
   `EBAY_SANDBOX_*` or `EBAY_PRODUCTION_*` for `CLIENT_ID`, `CLIENT_SECRET`,
   `REFRESH_TOKEN`, `FULFILLMENT_POLICY_ID`, `FREE_SHIPPING_FULFILLMENT_POLICY_ID`,
@@ -200,9 +198,8 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   are `EBAY_SELLER_USER_IDS`, `EBAY_MARKETPLACE_ID`, and
   `EBAY_TRADING_COMPATIBILITY_LEVEL`. Both blocks can be present; switching
   `EBAY_ENVIRONMENT` selects one. No unsuffixed fallback is read.
-- `RESEARCH_PROVIDER` and `MARKETPLACE_PROVIDER` are removed; research and
-  marketplace always use live eBay and fail closed when the active block or allowlist
-  is missing.
+- Research and marketplace always use live eBay and fail closed when the active block
+  or allowlist is missing.
 - Apply database migrations in the Supabase SQL Editor **before** deploying code
   that depends on them, in order: `0001_initial_schema.sql`, then
   `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`. Migrations are

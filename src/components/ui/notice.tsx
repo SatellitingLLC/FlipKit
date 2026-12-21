@@ -1,24 +1,13 @@
 import type { ReactNode } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  FlaskConical,
-  Info,
-  ShieldAlert,
-} from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type NoticeTone = "demo" | "info" | "success" | "warning" | "danger";
+type NoticeTone = "info" | "success" | "warning" | "danger";
 
 const toneStyles: Record<
   NoticeTone,
   { wrapper: string; icon: string; Icon: typeof Info }
 > = {
-  demo: {
-    wrapper: "border-warning/20 bg-warning-soft/75 text-[#6b470f]",
-    icon: "bg-warning/15 text-warning",
-    Icon: FlaskConical,
-  },
   info: {
     wrapper: "border-info/15 bg-sky/80 text-[#244557]",
     icon: "bg-info/10 text-info",
@@ -96,23 +85,5 @@ export function Notice({
       </div>
       {action ? <div className="shrink-0 self-start">{action}</div> : null}
     </div>
-  );
-}
-
-export function DemoNotice({
-  title = "Demo output",
-  children,
-  className,
-  compact,
-}: {
-  title?: string;
-  children?: ReactNode;
-  className?: string;
-  compact?: boolean;
-}) {
-  return (
-    <Notice tone="demo" title={title} className={className} compact={compact}>
-      {children}
-    </Notice>
   );
 }

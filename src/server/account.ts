@@ -1,6 +1,5 @@
 import "server-only";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { clearDemoEbayStateForUser } from "@/features/ebay/demo-gateway";
 import { SupabaseInventoryRepository } from "@/features/inventory/supabase-repository";
 import { SupabasePhotoRepository } from "@/features/photos/supabase-repository";
 import type { PhotoRecord } from "@/features/photos/types";
@@ -201,9 +200,6 @@ export async function eraseAccountData(args: {
       authDeleteError,
     );
   }
-  // Browser-local demo eBay state is cleared by the sign-out/erasure client flow too;
-  // this also clears module-scoped storage when the helper is available server-side.
-  clearDemoEbayStateForUser(user.id);
 
   return {
     storageObjectsRemoved,

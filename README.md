@@ -4,7 +4,7 @@
 
 - **Stack:** Next.js 16 (App Router) · React 19 · TypeScript (strict) · Tailwind CSS v4 · Radix primitives · Supabase (Auth, Postgres + RLS, Storage) · Zod · Sharp · OpenCode Console · Vitest
 - **Deployment:** Vercel (Node 24) + Supabase. The app is always a deployed Supabase application.
-- **Live-only providers:** AI uses OpenCode Console; research, listing management, and marketplace publishing always use live eBay APIs and fail closed when credentials are missing. There are no demo or synthetic fallback providers.
+- **Live-only providers:** AI uses OpenCode Console; research, listing management, and marketplace publishing always use live eBay APIs and fail closed when credentials are missing. There are no synthetic or fallback providers.
 
 > **Live integration status:** The core workflow, Supabase repositories/migrations, AI gateway, and eBay adapters are implemented behind server-side routes and interfaces, but **no live credentials were supplied or verified in this build**. "Configured" means required environment variables are present and valid — it does not mean live calls have been verified. Treat live provider calls as untested until you configure and try them in your own accounts (use eBay sandbox first).
 
@@ -25,10 +25,10 @@ FlipKit is configured through Vercel + Supabase environment variables and tested
 
 - `GET /api/config` returns public, browser-safe status only: app version/environment, Supabase URL + anon/publishable key when valid, storage status/note, `auth.signupEnabled`, and provider statuses/notes/env var names. Service-role keys, `sb_secret_` keys, and other secrets are rejected from public config and never exposed.
 - **Supabase key guard:** `SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are accepted; service-role JWTs and `sb_secret_` values are rejected.
-- **Strict config:** `AI_PROVIDER` and `LISTING_PROVIDER` are trimmed/case-normalized and fail closed on unknown, invalid, or legacy (`openai`) values. `EBAY_ENVIRONMENT` must be explicitly `sandbox` or `production`; absent or invalid keeps live eBay unconfigured. `RESEARCH_PROVIDER` and `MARKETPLACE_PROVIDER` are removed — research is always eBay Browse and the marketplace is always live eBay Sell/Trading.
+- **Strict config:** `AI_PROVIDER` and `LISTING_PROVIDER` are trimmed/case-normalized and fail closed on unknown, invalid, or legacy (`openai`) values. `EBAY_ENVIRONMENT` must be explicitly `sandbox` or `production`; absent or invalid keeps live eBay unconfigured. Research is always eBay Browse and the marketplace is always live eBay Sell/Trading.
 - **AI routing:** OpenCode Console is the configured AI gateway; missing `OPENCODE_API_KEY` reports the provider unconfigured and routes fail closed (HTTP 503) with no synthetic fallback.
 - **eBay routing:** the active `EBAY_SANDBOX_*` or `EBAY_PRODUCTION_*` block supplies OAuth credentials and policies; shared allowlist/marketplace/compatibility settings apply to both. Status notes and errors name the active prefixed variables so switching environments only requires changing `EBAY_ENVIRONMENT`.
-- **Preview deployments:** Vercel Preview sets `NODE_ENV=production`; configure explicit `AI_PROVIDER=opencode`/`LISTING_PROVIDER=opencode` with isolated credentials. Preview uses the same live provider paths and fails closed when its credentials are missing — no fake/demo providers.
+- **Preview deployments:** Vercel Preview sets `NODE_ENV=production`; configure explicit `AI_PROVIDER=opencode`/`LISTING_PROVIDER=opencode` with isolated credentials. Preview uses the same live provider paths and fails closed when its credentials are missing.
 
 ### Data flows (third-party disclosures)
 
@@ -49,7 +49,7 @@ FlipKit is configured through Vercel + Supabase environment variables and tested
 - **Marketplace publishing:** live publication through the eBay Sell Inventory API with server-side persistence and interrupted-attempt reconciliation.
 - **Account privacy controls:** authenticated data export (`GET /api/account/export`) with own settings/items/photo metadata + short-lived signed links; confirmed account erasure (`DELETE /api/account` with `{"confirmation":"DELETE"}`) that verifies Storage removal, deletes rows, then deletes the Supabase Auth user using server-only service-role credentials. Structured audit logs use request ID + hashed user ID + result.
 - **Settings:** minimized seller profile (`displayName`, `storeName`) validated with Zod; integration status and account controls.
-- **Live-only providers:** no demo or synthetic fallback providers; missing AI/eBay credentials fail closed and appear unconfigured in `/api/config` and the UI.
+- **Live-only providers:** no synthetic or fallback providers; missing AI/eBay credentials fail closed and appear unconfigured in `/api/config` and the UI.
 
 ---
 
@@ -157,13 +157,13 @@ Every item, photo, and settings row belongs to a Supabase user (`auth.uid()`), e
 
 ## Testing
 
-Current verified suite: **360 Vitest unit/integration tests** across 41 files. Tests run in Node with mocked HTTP/XML/Supabase; no live credentials are assumed.
+Current verified suite: **347 Vitest unit/integration tests** across 42 files. Tests run in Node with mocked HTTP/XML/Supabase; no live credentials are assumed.
 
-- **Config, routing and security headers:** `tests/server-config.test.ts` (strict live-only AI config, eBay sandbox/production suffix switch, Supabase key guard/service-role validation, signup default, explicit OpenCode session header, secret redaction), `tests/provider-routing.test.ts` (fail-closed AI/eBay resolution, removed selectors ignored, environment-scoped eBay settings, seller allowlist), `tests/security-headers.test.ts` (CSP/HSTS).
+- **Config, routing and security headers:** `tests/server-config.test.ts` (strict live-only AI config, eBay sandbox/production suffix switch, Supabase key guard/service-role validation, signup default, explicit OpenCode session header, secret redaction), `tests/provider-routing.test.ts` (fail-closed AI/eBay resolution, environment-scoped eBay settings, seller allowlist), `tests/security-headers.test.ts` (CSP/HSTS).
 - **Routes and auth:** `tests/auth-callback-route.test.ts`, `tests/auth-redirect.test.ts`, `tests/login-redirect.test.ts`, `tests/proxy-redirect.test.ts` (cookie refresh propagation, same-origin redirects, auth gate), `tests/platform-routes.test.ts` (`/api/config`, `/api/health`), `tests/readiness.test.ts` (`/api/ready`), `tests/rate-limit-routes.test.ts` (429/Retry-After and fail-closed RPC across all four guarded routes), `tests/http-error.test.ts` (Retry-After header propagation), `tests/ai-routes.test.ts` (ids-only analyze, minimal listing DTO, bounded enhance bodies).
 - **Account privacy & storage cleanup:** `tests/account-service.test.ts` (storage remove/verify before rows/auth, abort on failure, no cross-user), `tests/account-routes.test.ts` (auth, confirmation, service-role required, audit logs), `tests/inventory-cleanup.test.ts` (Storage objects removed before item row/bulk clear), `tests/photos-repository.test.ts` (signed-URL refresh, cleanup only new objects, opaque filename), `tests/settings-repository.test.ts` (minimized fields, schema validation), `tests/capture-service.test.ts` (in-memory pipeline, rollback, title clamp, photoIds reanalysis), `tests/image-enhance.test.ts` (Sharp output/limits), `tests/analyze-images.test.ts` (server-side photo loading/thumbnail bounds).
-- **AI and eBay adapters:** `tests/ai-gateway.test.ts`, `tests/ebay-listing-service.test.ts`, `tests/ebay-ai-edit.test.ts`, `tests/live-adapters.test.ts`, `tests/marketplace-routes.test.ts`, `tests/remote-ebay-gateway.test.ts`, `tests/remote-marketplace.test.ts`, `tests/ebay-components.test.ts`, `tests/pricing.test.ts`, `tests/shipping.test.ts` (including live shipping measurement requirements).
-- **Frontend accessibility, forms and state:** `tests/accessibility-components.test.ts`, `tests/theme-contrast.test.ts`, `tests/form-validation.test.ts`, `tests/capture-progress.test.ts`, `tests/photo-urls.test.ts`, `tests/provider-summary.test.ts`, `tests/request-tracker.test.ts`, `tests/frontend-a11y-source.test.ts`, `tests/frontend-settings-source.test.ts`.
+- **AI and eBay adapters:** `tests/ai-gateway.test.ts`, `tests/ebay-listing-service.test.ts`, `tests/ebay-ai-edit.test.ts`, `tests/live-adapters.test.ts`, `tests/marketplace-routes.test.ts`, `tests/remote-ebay-gateway.test.ts`, `tests/remote-marketplace.test.ts`, `tests/ebay-components.test.ts`, `tests/pricing.test.ts`, `tests/shipping.test.ts` (including live shipping measurement requirements), `tests/listings-generation.test.ts`, `tests/inventory-status.test.ts`.
+- **Frontend accessibility, forms and state:** `tests/accessibility-components.test.ts`, `tests/theme-contrast.test.ts`, `tests/form-validation.test.ts`, `tests/capture-progress.test.ts`, `tests/photo-urls.test.ts`, `tests/provider-summary.test.ts`, `tests/request-tracker.test.ts`, `tests/frontend-a11y-source.test.ts`, `tests/frontend-settings-source.test.ts`, `tests/live-only-ui.test.ts`.
 
 ## CI & GitHub workflow
 

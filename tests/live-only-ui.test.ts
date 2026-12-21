@@ -54,10 +54,16 @@ describe("live-only frontend invariants", () => {
     }
   });
 
-  it("removes demo cleanup module and sample-data links", () => {
+  it("removes demo cleanup module, notice, samples assets, and proxy samples bypass", () => {
     expect(
       fs.existsSync(path.join(root, "src/features/settings/clear-demo-state.ts")),
     ).toBe(false);
+    expect(source("src/components/ui/notice.tsx")).not.toMatch(
+      /DemoNotice|FlaskConical|tone="demo"/,
+    );
+    expect(source("src/proxy.ts")).not.toContain("samples/");
+    expect(fs.existsSync(path.join(root, "public/samples"))).toBe(false);
+    expect(source("src/server/account.ts")).not.toContain("clearDemoEbayStateForUser");
     const ownedSources = [
       "src/app/(app)/(home)/page.tsx",
       "src/app/(app)/inventory/page.tsx",

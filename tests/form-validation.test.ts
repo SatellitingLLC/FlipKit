@@ -14,7 +14,6 @@ import type { ListingDraft } from "@/features/listings/types";
 function listing(overrides: Partial<ListingDraft> = {}): ListingDraft {
   return {
     source: "manual",
-    demo: false,
     generatedAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     title: "Nikon FG-20 Film Camera",
@@ -235,7 +234,6 @@ describe("listing validation and publish gating", () => {
         item({
           publication: {
             marketplace: "ebay",
-            mode: "live",
             status: "published",
             externalId: "123",
             listingUrl: null,
@@ -252,7 +250,6 @@ describe("listing validation and publish gating", () => {
         item({
           publication: {
             marketplace: "ebay",
-            mode: "live",
             status: "publishing" as "failed",
             externalId: null,
             listingUrl: null,
@@ -273,7 +270,6 @@ describe("listing validation and publish gating", () => {
         item({
           publication: {
             marketplace: "ebay",
-            mode: "live",
             status: status as "failed",
             externalId: status === "ended" ? "123" : null,
             listingUrl: null,

@@ -120,7 +120,7 @@ export function resolveMarketplaceAdapter(): MarketplaceAdapter {
 }
 
 /** AI provider for refreshing existing eBay listings (same routing as the listing writer). */
-export function resolveListingRevisionProvider(): Omit<ListingRevisionProvider, "demo"> {
+export function resolveListingRevisionProvider(): ListingRevisionProvider {
   const resolved = resolveAiProviderId("listing");
   if (resolved.provider === "invalid") {
     throw new ProviderNotConfiguredError(resolved.error);

@@ -286,7 +286,6 @@ export function candidateItemFromForm(
     item.listing ??
     ({
       source: "manual",
-      demo: false,
       generatedAt: item.createdAt,
       updatedAt: item.updatedAt,
       title: item.title,

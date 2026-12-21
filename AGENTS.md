@@ -13,7 +13,7 @@ routes.
 - Supabase env vars (`SUPABASE_URL`, `SUPABASE_ANON_KEY`) are required for auth and
   storage. Providers are live-only: AI uses OpenCode Console, while research and
   marketplace always use live eBay APIs and fail closed when credentials are missing.
-  Do not add demo providers or synthetic fallback selections.
+  Do not add synthetic or fallback provider selections.
 
 ## Repo layout and boundaries
 
@@ -37,14 +37,13 @@ routes.
   or invalid: `AI_PROVIDER`/`LISTING_PROVIDER` accept `auto|opencode|openrouter`.
   OpenCode Console is the documented/configured gateway (`.env.example` and `SETUP.md`
   configure explicit `opencode`); the OpenRouter production code path is retained for
-  future use but must stay out of the env guide. There are no demo choices. Legacy
+  future use but must stay out of the env guide. Providers are live-only. Legacy
   `OPENAI_*` env vars and the legacy `openai` provider alias are rejected. Missing
   keys report the provider unconfigured and routes fail closed (HTTP 503) with no
   fallback. `auto` routing code remains environment-aware (production OpenRouter,
   non-production/Preview OpenCode via `VERCEL_ENV=preview`).
-- `RESEARCH_PROVIDER` and `MARKETPLACE_PROVIDER` selectors are removed entirely:
-  research is always eBay Browse and marketplace is always live eBay, failing closed
-  when credentials are missing.
+- Research is always eBay Browse and marketplace is always live eBay with no
+  selectable provider path, failing closed when credentials are missing.
 - `EBAY_ENVIRONMENT` must be explicitly `sandbox` or `production` for live eBay. Read
   scoped eBay settings only from the active prefix `EBAY_SANDBOX_` or
   `EBAY_PRODUCTION_` + `CLIENT_ID`, `CLIENT_SECRET`, `REFRESH_TOKEN`,
@@ -108,7 +107,7 @@ routes.
   `recommendShipping`/`buildPackage` throw `ValidationError` (400) when missing,
   `attachShipping` sets `shipping: null`, and the pipeline records a warning. Live
   listing generation fails fast before an AI call without a package; never substitute
-  synthetic or demo package defaults.
+  synthetic package defaults.
 - AI gateway session header: `OPENCODE_SESSION_ID` is sent as `x-opencode-session`
   only when explicitly set (no shared static default). OpenCode gateway role is
   `"preview"`; retained OpenRouter role is `"production"`.
