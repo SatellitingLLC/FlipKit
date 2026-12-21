@@ -53,7 +53,6 @@ export async function postJson<T>(path: string, body: unknown): Promise<T> {
 export class RemoteAiAnalysisProvider implements AiAnalysisProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo = false;
 
   constructor(options?: { id?: string; label?: string }) {
     this.id = options?.id ?? "opencode";
@@ -77,7 +76,6 @@ export class RemoteAiAnalysisProvider implements AiAnalysisProvider {
 export class RemoteMarketResearchProvider implements MarketResearchProvider {
   readonly id = "ebay_browse";
   readonly label = "eBay Browse API";
-  readonly demo = false;
 
   async research(input: ResearchInput) {
     const data = await postJson<{ research: unknown }>("/api/research", input);
@@ -88,7 +86,6 @@ export class RemoteMarketResearchProvider implements MarketResearchProvider {
 export class RemoteListingProvider implements ListingGenerationProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo = false;
 
   constructor(options?: { id?: string; label?: string }) {
     this.id = options?.id ?? "opencode";

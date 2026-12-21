@@ -51,6 +51,5 @@ export type ShippingInput = {
 export interface ShippingRateProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo: boolean;
   recommend(input: ShippingInput): Promise<ShippingRecommendation>;
 }

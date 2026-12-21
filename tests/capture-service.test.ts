@@ -1,29 +1,43 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiAnalysisProvider, AnalysisInput } from "@/features/analysis/types";
 import {
-  buildDemoAnalysis,
-  demoAiAnalysisProvider,
-} from "@/features/analysis/demo-provider";
-import {
   captureNewItem,
   type CaptureDeps,
   type CapturePhotoInput,
   type CaptureStage,
 } from "@/features/capture/capture-service";
+import { runItemAnalysisPipeline } from "@/features/inventory/pipeline";
 import type {
   InventoryCreateInput,
   InventoryItem,
   InventoryRepository,
   InventoryUpdate,
 } from "@/features/inventory/types";
-import { demoListingGenerationProvider } from "@/features/listings/generation";
+import {
+  MISSING_LISTING_PACKAGE_MESSAGE,
+  defaultListingPackage,
+  normalizeListingQuantity,
+  toListingGenerationInput,
+  truncateTitle,
+} from "@/features/listings/generation";
+import type {
+  ListingDraft,
+  ListingGenerationInput,
+  ListingGenerationProvider,
+} from "@/features/listings/types";
 import type {
   PhotoRecord,
   PhotoRepository,
   SavePhotoRecord,
 } from "@/features/photos/types";
-import { demoResearchProvider } from "@/features/research/demo-provider";
+import { ValidationError } from "@/lib/errors";
 import { generateSku, newId } from "@/lib/ids";
+import {
+  liveAnalysisProvider,
+  liveResearchProvider,
+  makeLiveAnalysis,
+  makeLiveResearch,
+} from "./helpers/live-stubs";
 
 const USER = "user-1";
 const NOW = new Date("2026-12-18T12:00:00.000Z");
@@ -207,13 +221,52 @@ const jpegPhoto: CapturePhotoInput = {
   fileName: "camera.jpg",
 };
 
+function liveListingStub(): ListingGenerationProvider {
+  return {
+    id: "opencode",
+    label: "OpenCode Console listing writer",
+    generate: vi.fn(async (item: ListingGenerationInput): Promise<ListingDraft> => {
+      const input = toListingGenerationInput(item);
+      const pkg = defaultListingPackage(input);
+      const priceCents = item.listingPriceCents ?? item.pricing?.recommendedCents ?? 1999;
+      if (!item.shipping) throw new ValidationError(MISSING_LISTING_PACKAGE_MESSAGE);
+      const timestamp = NOW.toISOString();
+      return {
+        source: "opencode",
+        generatedAt: timestamp,
+        updatedAt: timestamp,
+        title: truncateTitle(item.title),
+        description: `${item.description}\n\nCONDITION\n${item.conditionSummary}\n\nDETAILS\nBrand: ${item.brand}\n\nSHIPPING\nShips with tracking.\n\nRETURNS\n30-day returns accepted.`,
+        categoryPath: item.category,
+        categoryId: "",
+        conditionGrade: item.conditionGrade,
+        conditionDescription: item.conditionSummary.slice(0, 1000),
+        priceCents,
+        currency: "USD",
+        quantity: normalizeListingQuantity(item.quantity),
+        itemSpecifics: [{ name: "Brand", value: item.brand || "Unbranded" }],
+        keywords: item.tags.slice(0, 13),
+        shippingStrategy: item.shipping.freeShippingSuggested
+          ? "free_shipping"
+          : "buyer_pays",
+        shippingCostCents: item.shipping.recommendedCostCents,
+        returns:
+          "30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.",
+        package: pkg,
+        status: "ready",
+        disclaimer: "Listing draft written by a local live test stub.",
+      };
+    }),
+  };
+}
+
 function makeDeps(overrides: Partial<CaptureDeps> = {}): CaptureDeps {
   return {
     inventory,
     photos,
-    ai: demoAiAnalysisProvider,
-    research: demoResearchProvider,
-    listing: demoListingGenerationProvider,
+    ai: liveAnalysisProvider(),
+    research: liveResearchProvider(),
+    listing: liveListingStub(),
     enhancePhoto: vi.fn(async () => ({
       blob: new Blob(["enhanced-image"], { type: "image/jpeg" }),
       width: 1000,
@@ -237,7 +290,6 @@ describe("capture flow and analysis pipeline", () => {
     });
 
     expect(result.analysisFailed).toBe(false);
-    expect(result.warnings).toEqual([]);
     expect(stages).toEqual([
       "saving",
       "enhancing",
@@ -248,27 +300,32 @@ describe("capture flow and analysis pipeline", () => {
       "drafting",
       "finalizing",
     ]);
+    expect(result.warnings.join(" ")).toContain("Shipping measurements are missing");
+    expect(result.warnings.join(" ")).toContain("Listing draft could not be generated");
 
     const item = result.item;
     expect(item.status).toBe("ready");
     expect(item.title).toContain("Nikon FG-20");
     expect(item.brand).toBe("Nikon");
     expect(item.conditionGrade).toBe("good");
-    expect(item.aiAnalysis?.demo).toBe(true);
-    expect(item.research?.demo).toBe(true);
+    expect(item.aiAnalysis).not.toHaveProperty("demo");
+    expect(item.aiAnalysis?.source).toBe("opencode");
+    expect(item.research).not.toHaveProperty("demo");
+    expect(item.research?.source).toBe("ebay_browse");
     expect(item.research?.comps).toHaveLength(6);
     expect(item.pricing?.recommendedCents).toBeGreaterThan(0);
     expect(item.listingPriceCents).toBe(item.pricing?.recommendedCents);
-    expect(item.shipping?.source).toBe("estimate");
-    expect(item.listing?.demo).toBe(true);
-    expect(item.listing?.title.length).toBeLessThanOrEqual(80);
+    expect(item.shipping).toBeNull();
+    expect(item.listing).toBeNull();
     expect(item.publication).toBeNull();
-    expect(item.weightOz).toBe(34);
-    expect(item.dimensions).toEqual({ lengthIn: 8, widthIn: 7, heightIn: 6 });
+    expect(item.weightOz).toBeNull();
+    expect(item.dimensions).toBeNull();
+    expect(item.fragile).toBe(false);
     expect(item.createdAt).toBe(NOW.toISOString());
 
     const stored = await inventory.get(USER, item.id);
-    expect(stored?.listing).not.toBeNull();
+    expect(stored?.listing).toBeNull();
+    expect(stored?.shipping).toBeNull();
     expect(stored?.research?.comps).toHaveLength(6);
 
     const storedPhotos = await photos.listByItem(USER, item.id);
@@ -322,7 +379,6 @@ describe("capture flow and analysis pipeline", () => {
     const failingAi: AiAnalysisProvider = {
       id: "failing",
       label: "Failing provider",
-      demo: false,
       analyze: vi.fn(async () => {
         throw new Error("Provider offline");
       }),
@@ -373,11 +429,10 @@ describe("capture flow and analysis pipeline", () => {
   it("clamps a 240-character hint to a <=200-character title while preserving the full hint", async () => {
     const hint = `${"Vintage camera note ".repeat(11)}Vintage camera note!`;
     expect(hint).toHaveLength(240);
-    const analyze = vi.fn(async (input: AnalysisInput) => buildDemoAnalysis(input, NOW));
+    const analyze = vi.fn(async (_input: AnalysisInput) => makeLiveAnalysis());
     const ai: AiAnalysisProvider = {
       id: "opencode",
       label: "Preview AI",
-      demo: false,
       analyze,
     };
     const createSpy = vi.spyOn(inventory, "create");
@@ -401,11 +456,10 @@ describe("capture flow and analysis pipeline", () => {
   });
 
   it("passes persisted photo ids to the AI provider instead of base64 image data", async () => {
-    const analyze = vi.fn(async (input: AnalysisInput) => buildDemoAnalysis(input, NOW));
+    const analyze = vi.fn(async (_input: AnalysisInput) => makeLiveAnalysis());
     const ai: AiAnalysisProvider = {
       id: "opencode",
       label: "Preview AI",
-      demo: false,
       analyze,
     };
     const result = await captureNewItem(makeDeps({ ai }), {
@@ -427,37 +481,85 @@ describe("capture flow and analysis pipeline", () => {
     expect(JSON.stringify(input)).not.toContain("base64");
   });
 
-  it("does not invent demo shipping defaults for a live analysis item with missing measurements", async () => {
-    const liveAnalysis = {
-      ...buildDemoAnalysis(
-        { hint: "Nikon FG-20 camera", photoCount: 1, images: [] },
-        NOW,
-      ),
-      source: "openrouter" as const,
-      demo: false,
-      profileId: "openrouter",
-    };
-    const ai: AiAnalysisProvider = {
-      id: "opencode",
-      label: "Preview AI",
-      demo: false,
-      analyze: vi.fn(async () => liveAnalysis),
-    };
-    const result = await captureNewItem(makeDeps({ ai }), {
+  it("keeps missing measurements and explicit fragile=false for live analysis with no shipping estimate", async () => {
+    const results = await captureNewItem(makeDeps(), {
       userId: USER,
       hint: "Nikon FG-20 camera",
       photos: [jpegPhoto],
       autoEnhance: false,
     });
-    expect(result.analysisFailed).toBe(false);
-    expect(result.item.weightOz).toBeNull();
-    expect(result.item.dimensions).toBeNull();
-    expect(result.item.fragile).toBe(false);
-    expect(result.item.shipping).toBeNull();
-    expect(result.warnings.join(" ")).toMatch(
+    expect(results.analysisFailed).toBe(false);
+    expect(results.item.weightOz).toBeNull();
+    expect(results.item.dimensions).toBeNull();
+    expect(results.item.fragile).toBe(false);
+    expect(results.item.shipping).toBeNull();
+    expect(results.item.listing).toBeNull();
+    expect(results.warnings.join(" ")).toMatch(
       /Shipping estimate skipped: Shipping measurements are missing/,
     );
-    expect(result.item.aiAnalysis?.demo).toBe(false);
+    expect(results.item.aiAnalysis).not.toHaveProperty("demo");
+    expect(results.item.research).not.toHaveProperty("demo");
+  });
+
+  it("fails closed during capture when the AI provider is not configured", async () => {
+    const analyze = vi.fn(async () => {
+      throw new Error("OPENCODE_API_KEY is required");
+    });
+    const result = await captureNewItem(
+      makeDeps({
+        ai: liveAnalysisProvider(analyze),
+        research: liveResearchProvider(async () => makeLiveResearch()),
+      }),
+      {
+        userId: USER,
+        hint: "Nikon camera",
+        photos: [jpegPhoto],
+        autoEnhance: false,
+      },
+    );
+    expect(result.analysisFailed).toBe(true);
+    expect(result.item.status).toBe("draft");
+    expect(result.warnings.join(" ")).toContain("OPENCODE_API_KEY is required");
+    expect(result.item.aiAnalysis).toBeNull();
+  });
+
+  it("completes the live pipeline with shipping and listing success when measurements exist", async () => {
+    const createdAt = NOW.toISOString();
+    const created = await inventory.create({
+      id: "measured-item-1",
+      userId: USER,
+      title: "Nikon FG-20 camera",
+      hint: "Nikon FG-20 camera",
+      weightOz: 34,
+      dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
+      fragile: false,
+    });
+    const result = await runItemAnalysisPipeline(
+      {
+        inventory,
+        ai: liveAnalysisProvider(),
+        research: liveResearchProvider(),
+        listing: liveListingStub(),
+        now: () => NOW,
+      },
+      {
+        item: { ...created, createdAt, updatedAt: created.updatedAt },
+        hint: "Nikon FG-20 camera",
+        photoCount: 1,
+        photoIds: [],
+      },
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.item.aiAnalysis).not.toHaveProperty("demo");
+    expect(result.item.research).not.toHaveProperty("demo");
+    expect(result.item.shipping?.source).toBe("estimate");
+    expect(result.item.shipping?.package.fragile).toBe(false);
+    expect(result.item.listing).not.toBeNull();
+    expect(result.item.listing).not.toHaveProperty("demo");
+    expect(result.item.listing?.source).toBe("opencode");
+    expect(result.item.weightOz).toBe(34);
+    expect(result.item.dimensions).toEqual({ lengthIn: 8, widthIn: 7, heightIn: 6 });
+    expect(result.item.fragile).toBe(false);
   });
 
   it("rejects capture without photos or with too many photos", async () => {

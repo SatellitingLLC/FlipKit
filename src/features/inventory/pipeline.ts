@@ -4,7 +4,6 @@ import type {
   AnalysisImageInput,
 } from "@/features/analysis/types";
 import { conditionGradeMeta } from "@/features/condition/types";
-import { detectDemoProfile } from "@/features/demo/demo-catalog";
 import type { ListingGenerationProvider } from "@/features/listings/types";
 import { calculatePricing } from "@/features/research/pricing";
 import type { MarketResearchProvider } from "@/features/research/types";
@@ -33,7 +32,7 @@ export type AnalysisPipelineInput = {
   item: InventoryItem;
   hint: string;
   photoCount: number;
-  /** Resolved image data URLs for server-side/demo calls; remote live analysis loads photos by id. */
+  /** Resolved image data URLs for server-side providers; remote analysis loads photos by id. */
   images?: AnalysisImageInput[];
   /** Persisted photo ids to analyze, in display order (max 4). */
   photoIds?: string[];
@@ -61,9 +60,6 @@ export function applyAnalysisToItem(
   item: InventoryItem,
   analysis: AiAnalysis,
 ): InventoryItem {
-  const profile = detectDemoProfile(analysis.identification.title);
-  // Only the clearly labeled demo analysis path may seed demo shipping measurements.
-  const useDemoShippingSeed = analysis.demo;
   return {
     ...item,
     title: clampInventoryTitle(analysis.identification.title, item.title),
@@ -77,15 +73,10 @@ export function applyAnalysisToItem(
     conditionNotes: "",
     defects: [...analysis.condition.defects],
     tags: analysis.keywords.slice(0, 8),
-    weightOz: useDemoShippingSeed ? profile.shipping.weightOz : item.weightOz,
-    dimensions: useDemoShippingSeed
-      ? {
-          lengthIn: profile.shipping.lengthIn,
-          widthIn: profile.shipping.widthIn,
-          heightIn: profile.shipping.heightIn,
-        }
-      : item.dimensions,
-    fragile: useDemoShippingSeed ? profile.shipping.fragile : item.fragile,
+    // Analysis never invents physical measurements or fragility; preserve seller-entered values.
+    weightOz: item.weightOz,
+    dimensions: item.dimensions,
+    fragile: item.fragile,
     aiAnalysis: analysis,
   };
 }
@@ -112,8 +103,8 @@ export function attachResearchAndPricing(
 }
 
 export function attachShipping(item: InventoryItem, now: Date): InventoryItem {
-  // Missing live measurements stay an explicit missing state (no shipping estimate),
-  // never synthetic demo-catalog package defaults.
+  // Missing measurements stay an explicit missing state (no shipping estimate),
+  // never synthetic package defaults.
   if (
     !hasShippingMeasurements({ weightOz: item.weightOz, dimensions: item.dimensions })
   ) {

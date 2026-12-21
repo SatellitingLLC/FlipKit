@@ -13,6 +13,7 @@ import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import {
   resolveAiProvider,
   resolveEbayListingConfig,
+  resolveListingProvider,
   resolveListingRevisionProvider,
   resolveMarketplaceAdapter,
   resolveResearchProvider,
@@ -85,11 +86,15 @@ describe("server AI provider resolution", () => {
   it("uses OpenCode Console in non-production when its key is set, and fails closed when missing", () => {
     expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveAiProvider()).toThrow("OPENCODE_API_KEY");
+    expect(() => resolveListingProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveListingProvider()).toThrow("OPENCODE_API_KEY");
     expect(() => resolveListingRevisionProvider()).toThrow(ProviderNotConfiguredError);
 
     process.env.OPENCODE_API_KEY = "oc_sk_local_provider";
     const analysis = resolveAiProvider();
     expect(analysis.id).toBe("opencode");
+    expect(analysis).not.toHaveProperty("demo");
+    expect(resolveListingProvider().id).toBe("opencode");
     const revision = resolveListingRevisionProvider();
     expect(revision.id).toBe("opencode");
     expect(revision.label).toContain("OpenCode Console");
@@ -101,10 +106,12 @@ describe("server AI provider resolution", () => {
 
     expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveAiProvider()).toThrow("Add OPENROUTER_API_KEY");
+    expect(() => resolveListingProvider()).toThrow("OPENROUTER_API_KEY");
     expect(() => resolveListingRevisionProvider()).toThrow("Add OPENROUTER_API_KEY");
 
     process.env.OPENROUTER_API_KEY = "sk-or-v1-production_provider";
     expect(resolveAiProvider().id).toBe("openrouter");
+    expect(resolveListingProvider().id).toBe("openrouter");
     const revision = resolveListingRevisionProvider();
     expect(revision.id).toBe("openrouter");
     expect(revision.label).toBe("OpenRouter listing refresh");
@@ -123,6 +130,8 @@ describe("server AI provider resolution", () => {
     process.env.LISTING_PROVIDER = "DEMO";
     expect(() => resolveAiProvider()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveAiProvider()).toThrow("invalid value");
+    expect(() => resolveListingProvider()).toThrow(ProviderNotConfiguredError);
+    expect(() => resolveListingProvider()).toThrow("invalid value");
     expect(() => resolveListingRevisionProvider()).toThrow(ProviderNotConfiguredError);
     expect(() => resolveListingRevisionProvider()).toThrow("invalid value");
   });

@@ -1,6 +1,5 @@
 import "server-only";
 import { z } from "zod";
-import { buildGenericRevisionProposal } from "@/features/ebay/edit-draft";
 import type {
   ListingRevisionInput,
   ListingRevisionProposal,
@@ -62,10 +61,12 @@ const JSON_SCHEMA = {
  * AI listing-refresh provider for existing eBay listings. Uses the same gateway routing as
  * FlipKit's listing writer (OpenCode Console for non-production/preview builds, OpenRouter in production).
  */
-export class GatewayListingRevisionProvider implements ListingRevisionProvider {
+export class GatewayListingRevisionProvider implements Omit<
+  ListingRevisionProvider,
+  "demo"
+> {
   readonly id: string;
   readonly label: string;
-  readonly demo = false;
 
   constructor(private readonly config: AiGatewayConfig) {
     this.id = config.provider;
@@ -152,16 +153,5 @@ export class GatewayListingRevisionProvider implements ListingRevisionProvider {
       keywords: normalizeListingKeywords(data.keywords, 20),
       summary,
     };
-  }
-}
-
-/** Deterministic refresh for explicit demo mode in deployed workspaces. */
-export class DemoListingRevisionProvider implements ListingRevisionProvider {
-  readonly id = "demo";
-  readonly label = "Demo refresh writer";
-  readonly demo = true;
-
-  async revise(input: ListingRevisionInput): Promise<ListingRevisionProposal> {
-    return buildGenericRevisionProposal(input.listing, input.pricing);
   }
 }

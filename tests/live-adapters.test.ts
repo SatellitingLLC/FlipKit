@@ -149,7 +149,7 @@ describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () =
     });
 
     const provider = new EbayBrowseResearchProvider(makeEbayConfig(clientId));
-    expect(provider.demo).toBe(false);
+    expect(provider).not.toHaveProperty("demo");
     const research = await provider.research({
       query: "Nikon FG-20 35mm film camera",
       category: "Cameras & Photo > Film Cameras",
@@ -157,7 +157,7 @@ describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () =
     });
 
     expect(research.source).toBe("ebay_browse");
-    expect(research.demo).toBe(false);
+    expect(research).not.toHaveProperty("demo");
     expect(research.compType).toBe("active");
     expect(research.comps).toHaveLength(3);
     expect(

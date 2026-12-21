@@ -133,11 +133,7 @@ export function calculatePricing({
   const quote = quoteAtPrice(recommendedCents, costBasisCents, feeRate, fixedFeeCents);
   const gradeLabel = conditionGradeMeta[conditionGrade].label;
   const compWord = research.compType === "sold" ? "sold comps" : "active listings";
-  const sourceWord = research.demo
-    ? "demo "
-    : research.source === "ebay_browse"
-      ? "eBay "
-      : "";
+  const sourceWord = "eBay ";
 
   return {
     ...quote,
@@ -169,8 +165,8 @@ export function repriceFromResearch(
   return calculatePricing({ research, conditionGrade, costBasisCents, now });
 }
 
-export function researchSourceLabel(source: ResearchSource): string {
-  return source === "demo" ? "Demo comps" : "eBay active listings";
+export function researchSourceLabel(_source: ResearchSource): string {
+  return "eBay active listings";
 }
 
 function formatCents(cents: number): string {

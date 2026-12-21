@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildDemoAnalysis } from "@/features/analysis/demo-provider";
 import { applyAnalysisToItem, attachShipping } from "@/features/inventory/pipeline";
-import { buildDemoListing } from "@/features/listings/generation";
+import { makeLiveAnalysis } from "./helpers/live-stubs";
 import { buildSampleItem, SAMPLE_ITEM_IDS } from "./helpers/sample-item";
 import { ValidationError } from "@/lib/errors";
 import {
@@ -81,7 +80,7 @@ describe("shipping planning estimates", () => {
     expect(pkg.label).toBe("Poly mailer");
   });
 
-  it("requires real packed measurements instead of substituting demo-catalog defaults", () => {
+  it("requires real packed measurements instead of substituting synthetic defaults", () => {
     expect(hasShippingMeasurements({ weightOz: null, dimensions: null })).toBe(false);
     expect(() =>
       buildPackage({
@@ -110,7 +109,7 @@ describe("shipping planning estimates", () => {
     ).toThrow("packed weight and box dimensions");
   });
 
-  it("preserves explicit fragile=false even for demo-catalog fragile categories", () => {
+  it("preserves explicit fragile=false for camera-category items", () => {
     const pkg = buildPackage({
       title: "Nikon FG-20 35mm Film Camera with lens",
       category: "Cameras & Photo > Film Cameras",
@@ -187,7 +186,7 @@ describe("shipping planning estimates", () => {
   });
 });
 
-describe("live analysis shipping defaults", () => {
+describe("live analysis shipping behavior", () => {
   const cameraSeed = {
     key: "camera" as const,
     id: SAMPLE_ITEM_IDS.camera,
@@ -208,26 +207,14 @@ describe("live analysis shipping defaults", () => {
     };
   }
 
-  function liveAnalysis() {
-    const base = buildDemoAnalysis(
-      { hint: "Nikon FG-20 camera", photoCount: 1, images: [] },
-      NOW,
-    );
-    return {
-      ...base,
-      source: "openrouter" as const,
-      demo: false,
-      profileId: "openrouter",
-    };
-  }
-
-  it("keeps null measurements and explicit fragile=false for live analysis with no shipping estimate", () => {
+  it("keeps null measurements and explicit fragile=false with no shipping estimate", () => {
     const item = unmeasuredItem();
-    const withAnalysis = applyAnalysisToItem(item, liveAnalysis());
+    const withAnalysis = applyAnalysisToItem(item, makeLiveAnalysis());
     expect(withAnalysis.weightOz).toBeNull();
     expect(withAnalysis.dimensions).toBeNull();
     expect(withAnalysis.fragile).toBe(false);
-    expect(withAnalysis.aiAnalysis?.demo).toBe(false);
+    expect(withAnalysis.aiAnalysis?.source).toBe("opencode");
+    expect(withAnalysis.aiAnalysis).not.toHaveProperty("demo");
 
     const withShipping = attachShipping(withAnalysis, NOW);
     expect(withShipping.weightOz).toBeNull();
@@ -236,23 +223,17 @@ describe("live analysis shipping defaults", () => {
     expect(withShipping.shipping).toBeNull();
   });
 
-  it("still seeds demo measurements and labels demo analysis/listing for demo items", () => {
-    const item = unmeasuredItem();
-    const demoAnalysis = buildDemoAnalysis(
-      { hint: "Nikon FG-20 camera", photoCount: 1, images: [] },
-      NOW,
+  it("preserves seller-entered measurements and computes a live estimate", () => {
+    const measured = buildSampleItem(cameraSeed, "preview-user", NOW);
+    const withAnalysis = applyAnalysisToItem(
+      { ...measured, shipping: null },
+      makeLiveAnalysis(),
     );
-    expect(demoAnalysis.demo).toBe(true);
-    const withAnalysis = applyAnalysisToItem(item, demoAnalysis);
-    expect(withAnalysis.weightOz).toBeGreaterThan(0);
-    expect(withAnalysis.dimensions).not.toBeNull();
-    expect(withAnalysis.aiAnalysis?.demo).toBe(true);
+    expect(withAnalysis.weightOz).toBe(34);
+    expect(withAnalysis.dimensions).toEqual({ lengthIn: 8, widthIn: 7, heightIn: 6 });
+    expect(withAnalysis.fragile).toBe(true);
     const withShipping = attachShipping(withAnalysis, NOW);
     expect(withShipping.shipping?.source).toBe("estimate");
-    expect(withShipping.fragile).toBe(true);
-    const listing = buildDemoListing(withShipping, NOW);
-    expect(listing.demo).toBe(true);
-    expect(listing.source).toBe("demo");
-    expect(listing.disclaimer).toContain("demo writer");
+    expect(withShipping.shipping?.package.fragile).toBe(true);
   });
 });

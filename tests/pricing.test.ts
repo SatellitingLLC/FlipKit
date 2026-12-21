@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDemoResearch } from "@/features/research/demo-provider";
+import { makeLiveResearch } from "./helpers/live-stubs";
 import {
   DEFAULT_FIXED_FEE_CENTS,
   DEFAULT_MARKETPLACE_FEE_RATE,
@@ -14,14 +14,10 @@ import type { MarketComp } from "@/features/research/types";
 const NOW = new Date("2026-12-18T12:00:00.000Z");
 
 function cameraResearch() {
-  return buildDemoResearch(
-    {
-      query: "Nikon FG-20 35mm Film Camera with 50mm f/1.8 Lens",
-      category: "Cameras & Photo > Film Cameras",
-      conditionGrade: "good",
-    },
-    NOW,
-  );
+  return makeLiveResearch({
+    now: NOW,
+    query: "Nikon FG-20 35mm Film Camera with 50mm f/1.8 Lens",
+  });
 }
 
 describe("pricing math", () => {
@@ -93,9 +89,10 @@ describe("pricing math", () => {
     expect(stats.averageCents).toBe(3000);
   });
 
-  it("builds a condition-adjusted recommendation from demo research", () => {
+  it("builds a condition-adjusted recommendation from live eBay research", () => {
     const research = cameraResearch();
-    expect(research.demo).toBe(true);
+    expect(research).not.toHaveProperty("demo");
+    expect(research.source).toBe("ebay_browse");
     expect(research.stats.count).toBe(6);
     expect(research.stats.medianCents).toBe(18600);
 
@@ -105,18 +102,18 @@ describe("pricing math", () => {
       costBasisCents: 6500,
       now: NOW,
     });
-    expect(pricing.recommendedCents).toBe(charmPrice(18600));
+    expect(pricing.recommendedCents).toBe(charmPrice(research.stats.medianCents));
     expect(pricing.quickSaleCents).toBeLessThan(pricing.recommendedCents);
     expect(pricing.highCents).toBeGreaterThan(pricing.recommendedCents);
     expect(pricing.conditionMultiplier).toBe(1);
     expect(pricing.compCount).toBe(6);
-    expect(pricing.researchSource).toBe("demo");
+    expect(pricing.researchSource).toBe("ebay_browse");
     expect(pricing.estimatedFeeCents).toBe(
       Math.round(pricing.recommendedCents * DEFAULT_MARKETPLACE_FEE_RATE) +
         DEFAULT_FIXED_FEE_CENTS,
     );
     expect(pricing.profitCents).toBe(pricing.netProceedsCents - 6500);
-    expect(pricing.rationale.join(" ")).toContain("demo sold comps");
+    expect(pricing.rationale.join(" ")).toContain("eBay active listings");
     expect(pricing.calculatedAt).toBe(NOW.toISOString());
   });
 

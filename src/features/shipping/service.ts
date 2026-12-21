@@ -16,7 +16,7 @@ export const SHIPPING_DISCLAIMER =
 export const MISSING_SHIPPING_MEASUREMENTS_MESSAGE =
   "Shipping measurements are missing. Add the packed weight and box dimensions before calculating a shipping estimate.";
 
-/** Live shipping estimates need real packed measurements; demo defaults are never substituted. */
+/** Shipping estimates require real packed measurements; synthetic defaults are never substituted. */
 export function hasShippingMeasurements(
   input: Pick<ShippingInput, "weightOz" | "dimensions">,
 ): boolean {
@@ -61,7 +61,7 @@ export function buildPackage(input: ShippingInput): PackageSpec {
   }
   const dims = input.dimensions!;
   const rawWeight = input.weightOz!;
-  // Preserve explicit false: never OR with a demo/profile default.
+  // Preserve explicit false: never OR with a profile default.
   const fragile = input.fragile === true;
   const type = choosePackageType(rawWeight, dims, fragile);
   return {
@@ -266,7 +266,6 @@ export function recommendShipping(
 export class EstimateShippingProvider implements ShippingRateProvider {
   readonly id = "estimate";
   readonly label = "Carrier planning estimates";
-  readonly demo = true;
 
   async recommend(input: ShippingInput): Promise<ShippingRecommendation> {
     return recommendShipping(input);

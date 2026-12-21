@@ -11,8 +11,7 @@ export const conditionGradeSchema = z.enum(conditionGrades);
 export const inventoryStatusSchema = z.enum(inventoryStatuses);
 
 export const analysisSchema = z.object({
-  source: z.enum(["demo", "opencode", "openrouter", "openai"]),
-  demo: z.boolean(),
+  source: z.enum(["opencode", "openrouter", "openai"]),
   generatedAt: isoDateString,
   profileId: z.string().min(1),
   identification: z.object({
@@ -52,8 +51,7 @@ export const marketCompSchema = z.object({
 });
 
 export const marketResearchSchema = z.object({
-  source: z.enum(["demo", "ebay_browse"]),
-  demo: z.boolean(),
+  source: z.enum(["ebay_browse"]),
   compType: z.enum(["sold", "active"]),
   query: z.string(),
   currency: z.literal("USD"),
@@ -74,7 +72,7 @@ export const marketResearchSchema = z.object({
 export const pricingRecommendationSchema = z.object({
   source: z.literal("calculated"),
   currency: z.literal("USD"),
-  researchSource: z.enum(["demo", "ebay_browse"]),
+  researchSource: z.enum(["ebay_browse"]),
   compCount: z.number().int().nonnegative(),
   conditionMultiplier: z.number(),
   quickSaleCents: z.number().int().nonnegative(),
@@ -144,8 +142,7 @@ export const listingPackageSchema = z.object({
 });
 
 export const listingDraftSchema = z.object({
-  source: z.enum(["demo", "opencode", "openrouter", "openai", "manual"]),
-  demo: z.boolean(),
+  source: z.enum(["opencode", "openrouter", "openai", "manual"]),
   generatedAt: isoDateString,
   updatedAt: isoDateString,
   title: z.string().min(1).max(80),

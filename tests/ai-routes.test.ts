@@ -3,12 +3,8 @@ import sharp from "sharp";
 import { POST as analyzePOST } from "@/app/api/ai/analyze/route";
 import { POST as enhancePOST } from "@/app/api/images/enhance/route";
 import { POST as listingsGeneratePOST } from "@/app/api/listings/generate/route";
-import { buildDemoAnalysis } from "@/features/analysis/demo-provider";
 import type { AnalysisInput } from "@/features/analysis/types";
-import {
-  buildDemoListing,
-  toListingGenerationInput,
-} from "@/features/listings/generation";
+import { toListingGenerationInput } from "@/features/listings/generation";
 import type { ListingDraft } from "@/features/listings/types";
 import {
   RemoteAiAnalysisProvider,
@@ -20,6 +16,7 @@ import {
   MAX_ENHANCE_INPUT_BYTES,
   MAX_ENHANCE_REQUEST_BYTES,
 } from "@/server/images/enhance";
+import { makeLiveAnalysis } from "./helpers/live-stubs";
 import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
 
 const mocks = vi.hoisted(() => ({
@@ -103,8 +100,8 @@ function photoRecord(id: string, sortOrder = 0) {
   };
 }
 
-function demoAnalysis() {
-  return buildDemoAnalysis({ hint: "Nikon camera", photoCount: 1, images: [] }, NOW);
+function liveAnalysisFixture() {
+  return makeLiveAnalysis({ generatedAt: NOW.toISOString() });
 }
 
 beforeEach(() => {
@@ -129,11 +126,10 @@ afterEach(() => {
 
 describe("POST /api/ai/analyze (ids-only, bounded payload)", () => {
   beforeEach(() => {
-    const analyze = vi.fn(async (_input: AnalysisInput) => demoAnalysis());
+    const analyze = vi.fn(async (_input: AnalysisInput) => liveAnalysisFixture());
     mocks.resolveAiProvider.mockReturnValue({
       id: "opencode",
       label: "OpenCode Console vision analysis",
-      demo: false,
       analyze,
     });
   });
@@ -166,7 +162,8 @@ describe("POST /api/ai/analyze (ids-only, bounded payload)", () => {
     expect(input.images[0]!.mimeType).toBe("image/jpeg");
     expect(input.images[0]!.dataUrl.startsWith("data:image/jpeg;base64,")).toBe(true);
     const payload = await response.json();
-    expect(payload.analysis.demo).toBe(true);
+    expect(payload.analysis).toMatchObject({ source: "opencode", profileId: "opencode" });
+    expect(payload.analysis).not.toHaveProperty("demo");
   });
 
   it("returns 413 for oversized Content-Length and oversized streamed bodies", async () => {
@@ -253,7 +250,6 @@ describe("POST /api/ai/analyze (ids-only, bounded payload)", () => {
     mocks.resolveAiProvider.mockReturnValue({
       id: "opencode",
       label: "OpenCode Console vision analysis",
-      demo: false,
       analyze,
     });
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -274,16 +270,11 @@ describe("POST /api/ai/analyze (ids-only, bounded payload)", () => {
 describe("POST /api/listings/generate (minimal listing-context DTO)", () => {
   it("passes only allowlisted context to the provider and strips sensitive fields", async () => {
     const item = buildSampleItem(cameraSeed, USER_ID, NOW);
-    const draft: ListingDraft = {
-      ...buildDemoListing(item, NOW),
-      source: "opencode",
-      demo: false,
-    };
+    const draft: ListingDraft = item.listing!;
     const generate = vi.fn(async (_input: unknown) => draft);
     mocks.resolveListingProvider.mockReturnValue({
       id: "opencode",
       label: "OpenCode Console listing writer",
-      demo: false,
       generate,
     });
     const itemWithSensitive = {
@@ -330,7 +321,6 @@ describe("POST /api/listings/generate (minimal listing-context DTO)", () => {
     mocks.resolveListingProvider.mockReturnValue({
       id: "opencode",
       label: "OpenCode Console listing writer",
-      demo: false,
       generate,
     });
     const item = toListingGenerationInput(buildSampleItem(cameraSeed, USER_ID, NOW));
@@ -362,7 +352,7 @@ describe("POST /api/listings/generate (minimal listing-context DTO)", () => {
 describe("remote providers send bounded, minimal requests", () => {
   it("RemoteListingProvider omits internal notes, costs, acquisition, research, publication, and location", async () => {
     const item = buildSampleItem(cameraSeed, USER_ID, NOW);
-    const draft = buildDemoListing(item, NOW);
+    const draft = item.listing!;
     const bodies: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -414,7 +404,7 @@ describe("remote providers send bounded, minimal requests", () => {
       "fetch",
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
         bodies.push(typeof init?.body === "string" ? init.body : "");
-        return Response.json({ analysis: demoAnalysis() });
+        return Response.json({ analysis: liveAnalysisFixture() });
       }),
     );
     const provider = new RemoteAiAnalysisProvider();
@@ -430,7 +420,8 @@ describe("remote providers send bounded, minimal requests", () => {
         },
       ],
     });
-    expect(analysis.demo).toBe(true);
+    expect(analysis.source).toBe("opencode");
+    expect(analysis).not.toHaveProperty("demo");
     expect(bodies).toHaveLength(1);
     expect(bodies[0]!.length).toBeLessThan(500);
     expect(JSON.parse(bodies[0]!)).toEqual({

@@ -150,12 +150,10 @@ describe("OpenCode Console gateway (non-production / preview provider)", () => {
       images: [sampleImage],
     });
 
-    expect(provider.demo).toBe(false);
     expect(provider.id).toBe("opencode");
     expect(provider.label).toBe("OpenCode Console vision analysis");
     expect(analysis).toMatchObject({
       source: "opencode",
-      demo: false,
       profileId: "opencode",
       identification: {
         title: "Nikon FG-20 35mm Film Camera",
@@ -220,7 +218,7 @@ describe("OpenCode Console gateway (non-production / preview provider)", () => {
     const listing = await provider.generate(item);
 
     expect(listing.source).toBe("opencode");
-    expect(listing.demo).toBe(false);
+    expect(listing).not.toHaveProperty("demo");
     expect(listing.disclaimer).toContain("OpenCode Console");
     expect(listing.title.length).toBeLessThanOrEqual(80);
     expect(calls[0]?.url).toBe(
@@ -324,7 +322,7 @@ describe("OpenCode Console gateway (non-production / preview provider)", () => {
     expect(listing.description).not.toContain("INTERNAL-NOTES-MARKER-7c1b");
   });
 
-  it("requires explicit shipping measurements for live listing generation instead of demo defaults", async () => {
+  it("requires explicit shipping measurements for live listing generation", async () => {
     const item = {
       ...buildSampleItem(cameraSeed, "preview-user", NOW),
       weightOz: null,
@@ -487,7 +485,7 @@ describe("OpenRouter gateway (production provider)", () => {
 
     expect(provider.id).toBe("openrouter");
     expect(listing.source).toBe("openrouter");
-    expect(listing.demo).toBe(false);
+    expect(listing).not.toHaveProperty("demo");
     expect(listing.title.length).toBeLessThanOrEqual(80);
     expect(listing.categoryId).toBe("");
     expect(listing.categoryPath).toBe("Cameras & Photo > Film Cameras");
