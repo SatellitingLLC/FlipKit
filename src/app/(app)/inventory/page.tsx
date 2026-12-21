@@ -52,12 +52,10 @@ export default function InventoryPage() {
 
   const filterOptions: Array<{ value: InventoryStatusFilter; label: string }> = [
     { value: "all", label: "All items" },
-    ...inventoryStatuses
-      .filter((status) => String(status) !== "demo_listed")
-      .map((status) => ({
-        value: status,
-        label: inventoryStatusMeta[status].label,
-      })),
+    ...inventoryStatuses.map((status) => ({
+      value: status,
+      label: inventoryStatusMeta[status].label,
+    })),
   ];
 
   if (error && items.length === 0) {

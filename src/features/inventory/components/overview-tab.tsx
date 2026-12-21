@@ -511,15 +511,11 @@ export function OverviewTab({
                 update("status", event.target.value as InventoryStatus)
               }
             >
-              {inventoryStatuses
-                .filter(
-                  (status) => String(status) !== "demo_listed" || form.status === status,
-                )
-                .map((status) => (
-                  <option key={status} value={status}>
-                    {inventoryStatusMeta[status].label}
-                  </option>
-                ))}
+              {inventoryStatuses.map((status) => (
+                <option key={status} value={status}>
+                  {inventoryStatusMeta[status].label}
+                </option>
+              ))}
             </Select>
           </Field>
           {item.pricing ? (
