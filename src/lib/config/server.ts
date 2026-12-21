@@ -353,7 +353,6 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
     return {
       id: "invalid",
       label: "AI configuration invalid",
-      demo: false,
       configured: false,
       note: resolved.error,
       envVars: [envVar],
@@ -369,7 +368,6 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
   return {
     id: provider,
     label: `${labelName} ${noun}`,
-    demo: false,
     configured: !keyMissing,
     note: config
       ? `${route} using ${config.baseUrl} · ${kind === "analysis" ? config.visionModel : config.textModel}. Not verified until your first live request.`
@@ -515,7 +513,6 @@ function getResearchProviderStatus(): ProviderStatus {
     return {
       id: "ebay_browse",
       label: "eBay Browse API",
-      demo: false,
       configured: false,
       note:
         ebay.environmentIssue ??
@@ -527,7 +524,6 @@ function getResearchProviderStatus(): ProviderStatus {
   return {
     id: "ebay_browse",
     label: "eBay Browse API",
-    demo: false,
     configured: ebay.researchConfigured,
     note: ebay.researchConfigured
       ? "Returns live active eBay listings — not sold comps. Not verified by FlipKit until your first live request."
@@ -558,7 +554,6 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     return {
       id: "ebay",
       label: "eBay Sell + Trading APIs",
-      demo: false,
       configured: false,
       note:
         ebay.environmentIssue ??
@@ -579,7 +574,6 @@ function getMarketplaceProviderStatus(): ProviderStatus {
   return {
     id: "ebay",
     label: "eBay Sell + Trading APIs",
-    demo: false,
     configured: ebay.publishConfigured,
     note: ebay.publishConfigured
       ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Publishing uses the configured eBay business policies; free-shipping drafts require ${envName("FREE_SHIPPING_FULFILLMENT_POLICY_ID")}. Not verified until your first live call — test in sandbox with a low-risk listing first.`
@@ -620,7 +614,6 @@ export function getPublicConfig(): PublicConfig {
       imageEnhancement: {
         id: "sharp",
         label: "Studio enhance (Sharp)",
-        demo: false,
         configured: true,
         note: "Real server-side image processing: auto-rotate, exposure lift, color polish, gentle sharpen. Originals are kept.",
         envVars: [],

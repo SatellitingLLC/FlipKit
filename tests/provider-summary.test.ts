@@ -13,7 +13,7 @@ function provider(id: string, options: { configured?: boolean } = {}): ProviderS
     configured: options.configured ?? true,
     note: "",
     envVars: [],
-  } as unknown as ProviderStatus;
+  };
 }
 
 function providers(

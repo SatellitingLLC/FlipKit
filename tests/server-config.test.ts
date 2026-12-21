@@ -201,6 +201,14 @@ describe("strict configuration and AI routing", () => {
     });
   });
 
+  it("omits the removed demo flag from every provider status", () => {
+    configureProviderEnums();
+    const { providers } = getPublicConfig();
+    for (const status of Object.values(providers)) {
+      expect(status).not.toHaveProperty("demo");
+    }
+  });
+
   it("always uses Supabase storage and reports missing live credentials without fallback", () => {
     configureProviderEnums();
     process.env.OPENAI_API_KEY = "legacy-openai-key-must-be-ignored";
