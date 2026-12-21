@@ -282,36 +282,37 @@ export function candidateItemFromForm(
   item: InventoryItem,
   form: ListingFormState,
 ): InventoryItem {
-  const base: ListingDraft = item.listing ?? {
-    source: "manual",
-    demo: false,
-    generatedAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    title: item.title,
-    description: item.description,
-    categoryPath: item.category,
-    categoryId: "",
-    conditionGrade: item.conditionGrade,
-    conditionDescription: item.conditionSummary,
-    priceCents: 0,
-    currency: "USD",
-    quantity: item.quantity,
-    itemSpecifics: [],
-    keywords: [],
-    shippingStrategy: "buyer_pays",
-    shippingCostCents: 0,
-    returns: "",
-    package: {
-      type: "box",
-      label: "Box",
-      lengthIn: item.dimensions?.lengthIn ?? 0,
-      widthIn: item.dimensions?.widthIn ?? 0,
-      heightIn: item.dimensions?.heightIn ?? 0,
-      weightOz: item.weightOz ?? 0,
-    },
-    status: "draft",
-    disclaimer: null,
-  };
+  const base: ListingDraft =
+    item.listing ??
+    ({
+      source: "manual",
+      generatedAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      title: item.title,
+      description: item.description,
+      categoryPath: item.category,
+      categoryId: "",
+      conditionGrade: item.conditionGrade,
+      conditionDescription: item.conditionSummary,
+      priceCents: 0,
+      currency: "USD",
+      quantity: item.quantity,
+      itemSpecifics: [],
+      keywords: [],
+      shippingStrategy: "buyer_pays",
+      shippingCostCents: 0,
+      returns: "",
+      package: {
+        type: "box",
+        label: "Box",
+        lengthIn: item.dimensions?.lengthIn ?? 0,
+        widthIn: item.dimensions?.widthIn ?? 0,
+        heightIn: item.dimensions?.heightIn ?? 0,
+        weightOz: item.weightOz ?? 0,
+      },
+      status: "draft",
+      disclaimer: null,
+    } as ListingDraft);
   return { ...item, listing: candidateListingFromForm(base, form) };
 }
 
@@ -335,7 +336,6 @@ export function getPublishBlockReason(
   item: InventoryItem,
   options: {
     hasPhotos: boolean;
-    mode: "demo" | "live";
     dirty: boolean;
     validation: ListingValidationResult;
     form: ListingFormState;
@@ -343,12 +343,6 @@ export function getPublishBlockReason(
 ): string | null {
   if (["listed", "sold", "archived"].includes(item.status)) {
     return "This item is already listed, sold, or archived and cannot be published again.";
-  }
-  if (
-    options.mode === "live" &&
-    (item.listing?.demo || item.listing?.source === "demo")
-  ) {
-    return "This is a demo draft and cannot be published live to eBay. Create or convert to a live draft first.";
   }
   const publicationStatus = getPublicationStatus(item.publication);
   if (publicationStatus === "publishing") {
@@ -367,10 +361,8 @@ export function getPublishBlockReason(
     return "Save your draft changes before publishing.";
   }
   const candidate = candidateItemFromForm(item, options.form);
-  if (!draftReadyForPublish(candidate, options.hasPhotos, options.mode)) {
-    return options.mode === "live"
-      ? "Complete the readiness checks above — including a numeric eBay category ID, shipping plan, and hosted photos."
-      : "Complete the readiness checks above before running demo publish.";
+  if (!draftReadyForPublish(candidate, options.hasPhotos, "live")) {
+    return "Complete the readiness checks above — including a numeric eBay category ID, shipping plan, and hosted photos.";
   }
   return null;
 }

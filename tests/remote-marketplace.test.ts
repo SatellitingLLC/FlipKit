@@ -17,7 +17,6 @@ const cameraSeed: SampleSeed = {
 
 const publication: MarketplacePublication = {
   marketplace: "ebay",
-  mode: "live",
   status: "published",
   externalId: "1234567890123",
   listingUrl: "https://sandbox.ebay.com/itm/1234567890123",

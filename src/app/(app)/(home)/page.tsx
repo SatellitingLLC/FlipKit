@@ -16,11 +16,7 @@ import {
   Wallet,
   Wand2,
 } from "lucide-react";
-import {
-  getFeaturedAnalysisLabel,
-  isLiveMarketplace as isLiveMarketplaceConfig,
-} from "@/components/providers/provider-summary";
-import { useFlipKit } from "@/components/providers/workspace-provider";
+import { getFeaturedAnalysisLabel } from "@/components/providers/provider-summary";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -35,10 +31,7 @@ import { useSettings } from "@/features/settings/hooks";
 import { formatMoney, pluralize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-function nextStepFor(
-  item: InventoryItem,
-  liveMarketplace: boolean,
-): { label: string; hint: string } {
+function nextStepFor(item: InventoryItem): { label: string; hint: string } {
   if (item.status === "analyzing")
     return { label: "View progress", hint: "Analysis is in progress" };
   if (!item.aiAnalysis)
@@ -49,12 +42,8 @@ function nextStepFor(
   if (item.status === "ready")
     return {
       label: "Review & publish",
-      hint: liveMarketplace
-        ? "Polish the draft and publish to eBay"
-        : "Polish the draft and run demo publish",
+      hint: "Polish the draft and publish to eBay",
     };
-  if (item.status === "demo_listed")
-    return { label: "View demo listing", hint: "Demo sandbox — not sent to eBay" };
   if (item.status === "listed") return { label: "View listing", hint: "Live on eBay" };
   return { label: "Open item", hint: "Review item details" };
 }
@@ -76,16 +65,14 @@ const PIPELINE_STEPS = [
     icon: ClipboardCheck,
     step: "03",
     title: "Review & list",
-    body: "Edit the draft, check packaging and profit, then publish — or run a clearly labeled demo.",
+    body: "Edit the draft, check packaging and profit, then publish to eBay.",
   },
 ];
 
 export default function HomePage() {
-  const { config } = useFlipKit();
   const { items, loading, error: inventoryError, refresh } = useInventoryItems();
   const { settings, error: settingsError, refresh: refreshSettings } = useSettings();
   const loadError = inventoryError ?? settingsError;
-  const liveMarketplace = isLiveMarketplaceConfig(config.providers);
 
   const active = items.filter((item) => !["sold", "archived"].includes(item.status));
   const readyCount = active.filter((item) => item.status === "ready").length;
@@ -398,7 +385,7 @@ export default function HomePage() {
                   </div>
                 ) : (
                   attention.map((item) => {
-                    const step = nextStepFor(item, liveMarketplace);
+                    const step = nextStepFor(item);
                     const status = inventoryStatusMeta[item.status];
                     return (
                       <Link

@@ -41,7 +41,6 @@ describe("eBay listing card accessibility", () => {
     const html = renderToStaticMarkup(
       React.createElement(EbayListingCard, {
         listing,
-        demo: true,
         onOpen: () => undefined,
       }),
     );
@@ -55,7 +54,8 @@ describe("eBay listing card accessibility", () => {
     expect(html).toContain("Active");
     expect(html).toContain("Fixed price");
     expect(html).toContain("Created with FlipKit");
-    expect(html).toContain("Demo listing");
+    expect(html).toContain("Live eBay listing");
+    expect(html).not.toContain("Demo");
     expect(html).toContain("focus-visible:ring-forest");
   });
 });
@@ -91,12 +91,18 @@ describe("eBay workspace and dialog accessibility contracts", () => {
     expect(dialogSource).toContain("onInteractOutside");
   });
 
-  it("exposes reset demo data, live-send disclosure, and high-contrast focus rings", () => {
-    expect(workspaceSource).toContain("Reset demo data");
-    expect(workspaceSource).toContain("ebay.reset?.()");
+  it("has no demo marketplace UI and keeps live disclosures, focus rings, and status", () => {
+    expect(workspaceSource).not.toContain("Reset demo data");
+    expect(workspaceSource).not.toContain("ebay.reset");
+    expect(workspaceSource).not.toContain("DemoNotice");
+    expect(workspaceSource).not.toContain("Demo account");
     expect(workspaceSource).not.toContain("clear browser site data");
     expect(workspaceSource).toContain("focus-visible:ring-forest");
+    expect(workspaceSource).toContain("Live eBay");
     expect(workspaceSource).toContain("uploaded photos to eBay");
+    expect(dialogSource).not.toContain("DemoNotice");
+    expect(dialogSource).not.toContain("Apply demo changes");
+    expect(dialogSource).not.toContain("End demo listing");
     expect(dialogSource).toContain("are sent to eBay");
     expect(dialogSource).not.toContain("connected mode");
   });

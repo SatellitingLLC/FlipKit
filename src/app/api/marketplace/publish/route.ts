@@ -33,28 +33,16 @@ export async function POST(request: Request) {
     const server = await requireServerUser();
     supabase = server.supabase;
     const { user } = server;
-    // Resolve the adapter first so explicit demo mode works without a seller
-    // allowlist, while live seller-token operations stay fail-closed.
+    // Live eBay publishing is restricted to the seller allowlist and fails closed.
     const adapter = resolveMarketplaceAdapter();
-    if (adapter.mode === "live") {
-      assertAuthorizedEbaySeller(user);
-    }
+    assertAuthorizedEbaySeller(user);
     const body = await parseJsonBody(request, publishRequestSchema);
-    if (
-      adapter.mode === "live" &&
-      (body.listing.demo || body.listing.source === "demo")
-    ) {
-      throw new AppError(
-        "This listing draft is demo-only and cannot be published to live eBay. Create a live listing draft or convert the draft to manual/live content before publishing.",
-        { code: "EBAY_DEMO_DRAFT_LIVE_PUBLISH", status: 400 },
-      );
-    }
 
     const inventory = new SupabaseInventoryRepository(supabase);
     const item = await inventory.get(user.id, body.itemId);
     if (!item) throw new NotFoundError("Inventory item not found.");
 
-    if (adapter.mode === "live" && hasRecordedLivePublication(item.publication)) {
+    if (hasRecordedLivePublication(item.publication)) {
       // Return authoritative persisted state instead of leaving the UI stuck on an
       // already-recorded conflict; direct adapter republish remains a 409 guard.
       return jsonOk({
@@ -84,33 +72,30 @@ export async function POST(request: Request) {
     claimItemId = item.id;
     previousPublication = item.publication ?? null;
 
-    // Demo publishing never contacts eBay, so only live publishes need signed photo URLs.
-    if (adapter.mode === "live") {
-      const photosRepo = new SupabasePhotoRepository(supabase, PHOTO_BUCKET);
-      const photos = await photosRepo.listByItem(user.id, item.id);
-      const slots = groupPhotoSlots(photos).slice(0, 24);
-      const paths = slots
-        .map((slot) => slot.display.storagePath)
-        .filter((path): path is string => Boolean(path));
+    const photosRepo = new SupabasePhotoRepository(supabase, PHOTO_BUCKET);
+    const photos = await photosRepo.listByItem(user.id, item.id);
+    const slots = groupPhotoSlots(photos).slice(0, 24);
+    const paths = slots
+      .map((slot) => slot.display.storagePath)
+      .filter((path): path is string => Boolean(path));
 
-      if (paths.length > 0) {
-        const { data, error } = await supabase.storage
-          .from(PHOTO_BUCKET)
-          .createSignedUrls(paths, SIGNED_URL_TTL_SECONDS);
-        if (error) {
-          throw new ProviderRequestError(
-            "Could not prepare marketplace photo URLs for publishing. Try again or check the item photos.",
-            500,
-          );
-        }
-        const urlByPath = new Map<string, string>();
-        for (const entry of data ?? []) {
-          if (entry.path && entry.signedUrl) urlByPath.set(entry.path, entry.signedUrl);
-        }
-        imageUrls = paths
-          .map((path) => urlByPath.get(path))
-          .filter((url): url is string => Boolean(url));
+    if (paths.length > 0) {
+      const { data, error } = await supabase.storage
+        .from(PHOTO_BUCKET)
+        .createSignedUrls(paths, SIGNED_URL_TTL_SECONDS);
+      if (error) {
+        throw new ProviderRequestError(
+          "Could not prepare marketplace photo URLs for publishing. Try again or check the item photos.",
+          500,
+        );
       }
+      const urlByPath = new Map<string, string>();
+      for (const entry of data ?? []) {
+        if (entry.path && entry.signedUrl) urlByPath.set(entry.path, entry.signedUrl);
+      }
+      imageUrls = paths
+        .map((path) => urlByPath.get(path))
+        .filter((url): url is string => Boolean(url));
     }
 
     const publication = await adapter.publish({
@@ -124,11 +109,7 @@ export async function POST(request: Request) {
     // The route is the sole persistence owner: persist authoritative publication and
     // listed state on the server before responding.
     const lockedStatus = item.status === "sold" || item.status === "archived";
-    const nextStatus = lockedStatus
-      ? item.status
-      : publication.mode === "demo"
-        ? "demo_listed"
-        : "listed";
+    const nextStatus = lockedStatus ? item.status : "listed";
     const updated = await inventory.update(user.id, item.id, {
       publication,
       listing: { ...body.listing, status: "ready" },

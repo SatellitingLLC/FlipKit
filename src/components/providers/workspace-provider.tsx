@@ -2,13 +2,10 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { demoAiAnalysisProvider } from "@/features/analysis/demo-provider";
 import type { AiAnalysisProvider } from "@/features/analysis/types";
 import { SupabaseInventoryRepository } from "@/features/inventory/supabase-repository";
 import type { InventoryRepository } from "@/features/inventory/types";
-import { demoListingGenerationProvider } from "@/features/listings/generation";
 import type { ListingGenerationProvider } from "@/features/listings/types";
-import { demoMarketplaceAdapter } from "@/features/marketplace/demo-adapter";
 import type { MarketplaceAdapter } from "@/features/marketplace/types";
 import { SupabasePhotoRepository } from "@/features/photos/supabase-repository";
 import type { PhotoRepository } from "@/features/photos/types";
@@ -18,11 +15,9 @@ import {
   RemoteMarketplaceAdapter,
   RemoteMarketResearchProvider,
 } from "@/features/providers/remote";
-import { demoResearchProvider } from "@/features/research/demo-provider";
 import type { MarketResearchProvider } from "@/features/research/types";
 import { SupabaseSettingsRepository } from "@/features/settings/supabase-repository";
 import type { SettingsRepository } from "@/features/settings/types";
-import { clearDemoEbayStateForUser, DemoEbayGateway } from "@/features/ebay/demo-gateway";
 import { RemoteEbayGateway } from "@/features/ebay/remote-gateway";
 import type { EbayInventoryGateway } from "@/features/ebay/types";
 import type { PublicConfig } from "@/lib/config/types";
@@ -44,31 +39,19 @@ export type FlipKitWorkspace = {
 const WorkspaceContext = createContext<FlipKitWorkspace | null>(null);
 
 function clientProviders(config: PublicConfig) {
-  const ai =
-    config.providers.ai.id === "demo"
-      ? demoAiAnalysisProvider
-      : new RemoteAiAnalysisProvider({
-          id: config.providers.ai.id,
-          label: config.providers.ai.label,
-        });
-  const research =
-    config.providers.research.id === "demo"
-      ? demoResearchProvider
-      : new RemoteMarketResearchProvider();
-  const listing =
-    config.providers.listing.id === "demo"
-      ? demoListingGenerationProvider
-      : new RemoteListingProvider({
-          id: config.providers.listing.id,
-          label: config.providers.listing.label,
-        });
-  const marketplace =
-    config.providers.marketplace.id === "demo"
-      ? demoMarketplaceAdapter
-      : new RemoteMarketplaceAdapter({
-          configured: config.providers.marketplace.configured,
-          label: config.providers.marketplace.label,
-        });
+  const ai = new RemoteAiAnalysisProvider({
+    id: config.providers.ai.id,
+    label: config.providers.ai.label,
+  });
+  const research = new RemoteMarketResearchProvider();
+  const listing = new RemoteListingProvider({
+    id: config.providers.listing.id,
+    label: config.providers.listing.label,
+  });
+  const marketplace = new RemoteMarketplaceAdapter({
+    configured: config.providers.marketplace.configured,
+    label: config.providers.marketplace.label,
+  });
   return { ai, research, listing, marketplace };
 }
 
@@ -87,10 +70,7 @@ function buildWorkspace(
     photos,
     settings,
     ...clientProviders(config),
-    ebay:
-      config.providers.marketplace.id === "demo"
-        ? new DemoEbayGateway({ userId })
-        : new RemoteEbayGateway(),
+    ebay: new RemoteEbayGateway(),
   };
 }
 
@@ -142,23 +122,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     reload();
   }
 
-  // Clear per-user demo eBay browser state whenever the Supabase session signs out.
-  useEffect(() => {
-    if (!supabase || !workspace?.userId) return;
-    const userId = workspace.userId;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_OUT") clearDemoEbayStateForUser(userId);
-    });
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [supabase, workspace?.userId]);
-
   if (error === "SUPABASE_NOT_CONFIGURED") {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas px-5 text-ink">
+      <main className="flex min-h-dvh items-center justify-center bg-canvas px-5 text-ink">
         <div className="w-full max-w-lg rounded-3xl border border-line bg-paper p-7 shadow-soft">
           <p className="text-xs font-bold tracking-[0.2em] text-tangerine uppercase">
             Setup required
@@ -186,14 +152,17 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
             Reload
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (error) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas px-5 text-ink">
-        <div className="w-full max-w-md rounded-3xl border border-line bg-paper p-7 text-center shadow-soft">
+      <main className="flex min-h-dvh items-center justify-center bg-canvas px-5 text-ink">
+        <div
+          className="w-full max-w-md rounded-3xl border border-line bg-paper p-7 text-center shadow-soft"
+          role="alert"
+        >
           <h1 className="font-display text-2xl font-semibold">
             Could not open your workspace
           </h1>
@@ -206,7 +175,7 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
             Try again
           </button>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -221,12 +190,14 @@ SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
 
 function WorkspaceLoading() {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-canvas px-5">
+    <main className="flex min-h-dvh items-center justify-center bg-canvas px-5">
       <div className="flex flex-col items-center gap-3 text-center">
         <span className="size-9 animate-spin rounded-full border-2 border-line border-t-tangerine" />
-        <p className="text-sm font-semibold text-muted">Opening your workspace…</p>
+        <p className="text-sm font-semibold text-muted" role="status" aria-live="polite">
+          Opening your workspace…
+        </p>
       </div>
-    </div>
+    </main>
   );
 }
 

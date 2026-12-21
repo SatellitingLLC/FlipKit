@@ -1,4 +1,4 @@
-export type ResearchSource = "demo" | "ebay_browse";
+export type ResearchSource = "ebay_browse";
 export type CompKind = "sold" | "active";
 
 export type MarketComp = {
@@ -8,7 +8,7 @@ export type MarketComp = {
   currency: "USD";
   condition: string;
   kind: CompKind;
-  /** ISO timestamp for sold comps (demo) or listing date when provided by a live source. */
+  /** ISO timestamp for sold comps or listing date when provided by the live source. */
   date: string | null;
   platform: "eBay";
   url: string | null;
@@ -27,7 +27,6 @@ export type MarketResearchStats = {
 
 export type MarketResearch = {
   source: ResearchSource;
-  demo: boolean;
   compType: CompKind;
   query: string;
   currency: "USD";
@@ -78,6 +77,5 @@ export type ResearchInput = {
 export interface MarketResearchProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo: boolean;
   research(input: ResearchInput): Promise<MarketResearch>;
 }

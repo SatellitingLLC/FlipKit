@@ -18,10 +18,6 @@ import {
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
-import {
-  getItemProviderMode,
-  hasDemoItemOutput,
-} from "@/components/providers/provider-summary";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -92,7 +88,6 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     listing: listingProvider,
     marketplace,
     userId,
-    config,
   } = useFlipKit();
   const { item, loading, error, refresh } = useInventoryItem(itemId);
   const {
@@ -135,8 +130,6 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
   const activeUrl = activeRecord ? photoUrls[activeRecord.id] : undefined;
   const coverUrl = slots[0] ? (photoUrls[slots[0].display.id] ?? null) : null;
   const hasPhotos = slots.length > 0;
-  const isLiveMarketplace =
-    config.providers.marketplace.id === "ebay" && !config.providers.marketplace.demo;
 
   async function handleSaveDetails(patch: ItemDetailsPatch) {
     if (!item) return;
@@ -295,10 +288,8 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
         listing: listingSyncAfterShipping(item, shipping, listingPriceCents, nowIso),
       });
       await refresh();
-      toast.success(result.demo ? "Demo comps refreshed" : "eBay listings refreshed", {
-        description: result.demo
-          ? "Synthetic sold comps regenerated from the demo catalog."
-          : "Active eBay asking prices loaded — these are not sold comps.",
+      toast.success("eBay listings refreshed", {
+        description: "Active eBay asking prices loaded — these are not sold comps.",
       });
     } catch (err) {
       toast.error("Research failed", {
@@ -411,9 +402,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
       });
       await refresh();
       toast.success("Listing draft generated", {
-        description: draft.demo
-          ? "Demo writer used — review every word before publishing."
-          : "Review every claim before publishing.",
+        description: "Review every claim before publishing.",
       });
     } catch (err) {
       toast.error("Could not generate listing", {
@@ -435,7 +424,6 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
         ? {
             ...parsed,
             source: existing.source,
-            demo: existing.demo,
             disclaimer: existing.disclaimer,
             generatedAt: existing.generatedAt,
           }
@@ -456,7 +444,12 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     if (["listed", "sold", "archived"].includes(item.status)) {
       throw new Error("This item cannot be published again.");
     }
-    if (item.publication && item.publication.status !== "failed") {
+    const publicationStatus = item.publication?.status;
+    if (
+      item.publication &&
+      publicationStatus !== "failed" &&
+      publicationStatus !== "ended"
+    ) {
       throw new Error("This item already has a recorded publication.");
     }
     setBusy("publishing");
@@ -492,15 +485,6 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
         return publication;
       }
       publication = await marketplace.publish(request);
-      if (marketplace.mode === "demo") {
-        // Demo publishing runs client-side, so persist its synthetic recording here.
-        await inventory.update(userId, item.id, {
-          publication,
-          listing: { ...listing, status: "ready" },
-          listingPriceCents: listing.priceCents,
-          status: "demo_listed",
-        });
-      }
       // Live publishing is persisted server-side; refresh for the authoritative item state.
       await refresh();
       return publication;
@@ -547,8 +531,6 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
   }
 
   const status = inventoryStatusMeta[item.status];
-  const providerMode = getItemProviderMode(item, config.providers);
-  const itemHasDemoOutput = hasDemoItemOutput(item);
 
   return (
     <div className="mx-auto w-full max-w-[1240px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
@@ -760,7 +742,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
           <ListingReadinessCard
             item={item}
             hasPhotos={hasPhotos}
-            includeLive={isLiveMarketplace}
+            includeLive
             className="hidden lg:block"
           />
 
@@ -798,21 +780,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
                   {item.pricing ? formatMoney(item.pricing.profitCents) : "—"}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-muted">Provider mode</dt>
-                <dd>
-                  <Badge tone={providerMode.demo ? "amber" : "green"}>
-                    {providerMode.label}
-                  </Badge>
-                </dd>
-              </div>
             </dl>
-            {itemHasDemoOutput ? (
-              <p className="mt-3 border-t border-line/70 pt-3 text-[11px] leading-relaxed text-muted">
-                Demo outputs are clearly labeled in each tab. Nothing in this item is live
-                unless a badge says so.
-              </p>
-            ) : null}
           </Card>
 
           {photoError ? (

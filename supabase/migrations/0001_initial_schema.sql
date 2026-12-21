@@ -1,5 +1,5 @@
 -- FlipKit initial schema for connected mode (Supabase Postgres + Storage)
--- Apply with: supabase db push   (or paste into the Supabase SQL editor)
+-- Apply in the Supabase SQL Editor (this project uses the SQL Editor setup path only).
 -- Every table is protected by row-level security keyed to auth.uid().
 
 create extension if not exists pgcrypto;
@@ -17,7 +17,7 @@ create table if not exists public.items (
   model text not null default '',
   description text not null default '',
   status text not null default 'draft'
-    check (status in ('draft', 'analyzing', 'ready', 'demo_listed', 'listed', 'sold', 'archived')),
+    check (status in ('draft', 'analyzing', 'ready', 'listed', 'sold', 'archived')),
   condition_grade text not null default 'good'
     check (condition_grade in ('new', 'like_new', 'good', 'fair', 'for_parts')),
   condition_score integer not null default 7 check (condition_score between 1 and 10),
@@ -70,10 +70,6 @@ create table if not exists public.photos (
   parent_id uuid references public.photos (id) on delete cascade,
   role text not null check (role in ('original', 'enhanced')),
   file_name text not null,
-  mime_type text not null check (mime_type in ('image/jpeg', 'image/png', 'image/webp')),
-  width integer not null check (width > 0),
-  height integer not null check (height > 0),
-  size_bytes bigint not null check (size_bytes >= 0),
   sort_order integer not null default 0,
   storage_path text not null unique,
   created_at timestamptz not null default now()

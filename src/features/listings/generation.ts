@@ -1,12 +1,8 @@
-import { conditionGradeMeta } from "@/features/condition/types";
-import { detectDemoProfile } from "@/features/demo/demo-catalog";
 import type { InventoryItem } from "@/features/inventory/types";
 import { buildPackage, hasShippingMeasurements } from "@/features/shipping/service";
 import { ValidationError } from "@/lib/errors";
 import type {
-  ListingDraft,
   ListingGenerationInput,
-  ListingGenerationProvider,
   ListingPackage,
   ListingReadinessCheck,
   ListingSpecific,
@@ -31,7 +27,9 @@ export const MISSING_LISTING_PACKAGE_MESSAGE =
  * notes, costs, acquisition details, location, research, and publication are excluded.
  */
 export function toListingGenerationInput(
-  item: ListingGenerationInput,
+  item: ListingGenerationInput & {
+    research?: { stats: { medianCents: number } } | null;
+  },
 ): ListingGenerationInput {
   return {
     title: item.title,
@@ -138,7 +136,7 @@ export function listingPriceForItem(item: ListingGenerationInput): number {
     item.listingPriceCents,
     item.targetPriceCents,
     item.pricing?.recommendedCents,
-    item.researchMedianCents ?? item.research?.stats.medianCents ?? null,
+    item.researchMedianCents ?? null,
   ];
   for (const candidate of candidates) {
     if (typeof candidate !== "number" || !Number.isFinite(candidate)) continue;
@@ -148,10 +146,7 @@ export function listingPriceForItem(item: ListingGenerationInput): number {
   return 1999;
 }
 
-export function defaultListingPackage(
-  item: ListingGenerationInput,
-  options?: { allowDemoFallback?: boolean },
-): ListingPackage {
+export function defaultListingPackage(item: ListingGenerationInput): ListingPackage {
   if (item.shipping) {
     const p = item.shipping.package;
     return {
@@ -186,173 +181,7 @@ export function defaultListingPackage(
       weightOz: p.weightOz,
     };
   }
-  if (!options?.allowDemoFallback) {
-    throw new ValidationError(MISSING_LISTING_PACKAGE_MESSAGE);
-  }
-  // Demo writer only: a deterministic demo-profile package for labeled demo drafts.
-  const profile = detectDemoProfile(`${item.title} ${item.category}`);
-  const p = profile.shipping;
-  return {
-    type: p.type,
-    label: p.label,
-    lengthIn: p.lengthIn,
-    widthIn: p.widthIn,
-    heightIn: p.heightIn,
-    weightOz: item.weightOz ?? p.weightOz,
-  };
-}
-
-export function buildItemSpecifics(item: ListingGenerationInput): ListingSpecific[] {
-  const specifics: ListingSpecific[] = [];
-  const seen = new Set<string>();
-  const add = (name: string, value: string | undefined | null) => {
-    const key = name.trim().slice(0, MAX_SPECIFIC_NAME_LENGTH);
-    const normalized = (value ?? "").trim().slice(0, MAX_SPECIFIC_VALUE_LENGTH);
-    if (!key || !normalized || seen.has(key.toLowerCase())) return;
-    if (["unknown", "n/a", "none"].includes(normalized.toLowerCase())) return;
-    seen.add(key.toLowerCase());
-    specifics.push({ name: key, value: normalized });
-  };
-
-  add("Brand", item.brand);
-  add("Model", item.model);
-  if (item.aiAnalysis) {
-    for (const [name, value] of Object.entries(item.aiAnalysis.attributes))
-      add(name, value);
-  }
-  add("Condition", conditionGradeMeta[item.conditionGrade].label);
-  add("Type", item.category.split(">").pop()?.trim());
-  return specifics.slice(0, 16);
-}
-
-export function buildListingDescription(
-  item: ListingGenerationInput,
-  specifics: ListingSpecific[],
-): string {
-  const grade = conditionGradeMeta[item.conditionGrade];
-  // Internal condition notes are private to the seller and never enter public copy.
-  const conditionLine = item.conditionSummary.trim();
-  const defects =
-    item.defects.length > 0
-      ? item.defects.map((d) => `• ${d}`).join("\n")
-      : "• No major flaws noted beyond normal wear.";
-  const positives = item.aiAnalysis?.condition.positives ?? [];
-  const positivesBlock =
-    positives.length > 0 ? `\n${positives.map((p) => `• ${p}`).join("\n")}` : "";
-  const details = specifics.map((s) => `• ${s.name}: ${s.value}`).join("\n");
-  const shipping = item.shipping;
-  const shipLine = shipping?.freeShippingSuggested
-    ? "Free shipping within the contiguous United States."
-    : "Shipping calculated at checkout. Ships with tracking.";
-  const description =
-    item.description.trim() ||
-    "Pre-owned item in used condition. Please review all photos for details.";
-
-  return `${description}
-
-CONDITION
-${conditionLine || grade.description}
-${grade.label} — rated ${item.conditionScore}/10.
-${item.defects.length > 0 ? "Flaws noted:" : "Flaws:"}
-${defects}${positivesBlock}
-
-DETAILS
-${details || `• Type: ${item.category}`}
-
-SHIPPING
-${shipLine} Packed carefully and typically shipped within 2 business days.
-
-RETURNS
-30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.
-
-Please review all photos and message with any questions before purchase.`;
-}
-
-/**
- * Deterministic demo listing writer. Uses the item's current fields, analysis, and
- * pricing snapshot; it never calls an external AI service.
- */
-export class DemoListingGenerationProvider implements ListingGenerationProvider {
-  readonly id = "demo";
-  readonly label = "Demo listing writer";
-  readonly demo = true;
-
-  async generate(item: ListingGenerationInput): Promise<ListingDraft> {
-    return buildDemoListing(item);
-  }
-}
-
-export const demoListingGenerationProvider = new DemoListingGenerationProvider();
-
-export function buildDemoListing(
-  item: ListingGenerationInput,
-  now = new Date(),
-): ListingDraft {
-  const timestamp = now.toISOString();
-  const profile = detectDemoProfile(`${item.title} ${item.category}`);
-  const title = truncateTitle(item.title) || truncateTitle(profile.title);
-  const specifics = buildItemSpecifics(item);
-  const description = buildListingDescription(item, specifics)
-    .trim()
-    .slice(0, MAX_LISTING_DESCRIPTION_LENGTH);
-  const condition = conditionGradeMeta[item.conditionGrade];
-  const priceCents = listingPriceForItem(item);
-  const shipping = item.shipping;
-  const pkg = defaultListingPackage(item, { allowDemoFallback: true });
-  const freeShipping = shipping?.freeShippingSuggested ?? priceCents >= 5000;
-  const shippingCostCents = normalizeNonNegativeCents(shipping?.recommendedCostCents);
-  const keywords = normalizeListingKeywords(
-    [
-      ...(item.aiAnalysis?.keywords ?? []),
-      ...item.tags,
-      ...title
-        .toLowerCase()
-        .split(/\W+/)
-        .filter((w) => w.length > 3 && !["with", "from", "that", "this"].includes(w)),
-    ],
-    13,
-  );
-
-  const flaws =
-    item.defects.length > 0
-      ? ` Noted flaws: ${item.defects.join("; ")}.`
-      : " No major flaws noted beyond light wear.";
-  const conditionDescription =
-    `${condition.label} condition (${item.conditionScore}/10). ${item.conditionSummary || condition.description}${flaws}`
-      .trim()
-      .slice(0, MAX_CONDITION_DESCRIPTION_LENGTH);
-
-  return {
-    source: "demo",
-    demo: true,
-    generatedAt: timestamp,
-    updatedAt: timestamp,
-    title,
-    description,
-    categoryPath: item.category || profile.category,
-    categoryId: "",
-    conditionGrade: item.conditionGrade,
-    conditionDescription,
-    priceCents,
-    currency: "USD",
-    quantity: normalizeListingQuantity(item.quantity),
-    itemSpecifics: specifics,
-    keywords,
-    shippingStrategy: freeShipping ? "free_shipping" : "buyer_pays",
-    shippingCostCents,
-    returns:
-      "30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.".slice(
-        0,
-        MAX_RETURNS_LENGTH,
-      ),
-    package: pkg,
-    status:
-      title.length > 0 && description.length >= MIN_DESCRIPTION_LENGTH && priceCents > 0
-        ? "ready"
-        : "draft",
-    disclaimer:
-      "Draft written by FlipKit's deterministic demo writer. Review every claim, measurement, and policy before publishing.",
-  };
+  throw new ValidationError(MISSING_LISTING_PACKAGE_MESSAGE);
 }
 
 export function checkListingReadiness(
@@ -429,18 +258,16 @@ export function checkListingReadiness(
 export function draftReadyForPublish(
   item: InventoryItem,
   hasPhotos: boolean,
-  mode: "demo" | "live",
+  _mode: "live" = "live",
 ): boolean {
   const checks = checkListingReadiness(item, hasPhotos);
   const required = checks.filter((check) => check.requiredFor === "draft");
-  if (mode === "live") {
-    // Live publishing additionally enforces a numeric category ID and a shipping plan;
-    // the presence of photos hosted in Supabase Storage is verified server-side at publish time.
-    required.push(
-      ...checks.filter(
-        (check) => check.requiredFor === "live" && check.id !== "publicPhotos",
-      ),
-    );
-  }
+  // Live publishing additionally enforces a numeric category ID and a shipping plan;
+  // the presence of photos hosted in Supabase Storage is verified server-side at publish time.
+  required.push(
+    ...checks.filter(
+      (check) => check.requiredFor === "live" && check.id !== "publicPhotos",
+    ),
+  );
   return required.every((check) => check.passed);
 }

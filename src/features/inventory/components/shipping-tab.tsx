@@ -127,8 +127,7 @@ export function ShippingTab({
       <div className="space-y-5">
         <Notice tone="warning" role="status" title="Shipping measurements missing">
           Add the packed weight and box dimensions below to calculate a shipping estimate.
-          FlipKit will not generate estimates from demo defaults. Estimates are planning
-          guidance, not live carrier rates.
+          Estimates are planning guidance, not live carrier rates.
         </Notice>
         <PackageForm
           weightId={weightId}

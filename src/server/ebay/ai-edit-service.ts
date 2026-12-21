@@ -128,12 +128,7 @@ export async function generateEbayListingEditDraft(args: {
       ? draftPricingFromRecommendation(listing, research, pricing)
       : null;
   const proposal = await revision.revise({ listing, pricing: draftPricing });
-  const source =
-    revision.demo || revision.id === "demo"
-      ? "demo"
-      : revision.id === "openrouter"
-        ? "openrouter"
-        : "opencode";
+  const source = revision.id === "openrouter" ? "openrouter" : "opencode";
 
   return assembleEbayEditDraft({
     listing,
@@ -141,12 +136,9 @@ export async function generateEbayListingEditDraft(args: {
     research,
     pricing,
     source,
-    demo: revision.demo,
     modelLabel: revision.label,
     generatedAt: now,
     warnings,
-    disclaimer: revision.demo
-      ? "Demo refresh — deterministic copy. No live AI model was called and market data marked demo is synthetic. Review every change before applying."
-      : `${revision.label} draft. Review every change before applying — applying revises your live eBay listing.`,
+    disclaimer: `${revision.label} draft. Review every change before applying — applying revises your live eBay listing.`,
   });
 }

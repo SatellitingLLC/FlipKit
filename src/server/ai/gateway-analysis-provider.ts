@@ -99,7 +99,6 @@ const JSON_SCHEMA = {
 export class GatewayAnalysisProvider implements AiAnalysisProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo = false;
 
   constructor(private readonly config: AiGatewayConfig) {
     this.id = config.provider;
@@ -167,7 +166,6 @@ export class GatewayAnalysisProvider implements AiAnalysisProvider {
 
     return {
       source: this.config.provider,
-      demo: false,
       generatedAt: now,
       profileId: this.config.provider,
       identification: {

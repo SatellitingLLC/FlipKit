@@ -5,6 +5,7 @@ import type {
   MarketplaceAdapter,
   MarketplacePublishRequest,
 } from "@/features/marketplace/types";
+import { ebayEnvVarName } from "@/lib/config/server";
 import { AppError, ProviderRequestError } from "@/lib/errors";
 import type { EbayServerConfig } from "./client";
 import { ebayApiError, ebayFetch, ebayHosts } from "./client";
@@ -95,12 +96,6 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
         503,
       );
     }
-    if (listing.demo || listing.source === "demo") {
-      throw new AppError(
-        "This listing draft is demo-only and cannot be published to live eBay. Create a live listing draft or convert the draft to manual/live content before publishing.",
-        { code: "EBAY_DEMO_DRAFT_LIVE_PUBLISH", status: 400 },
-      );
-    }
     if (!/^\d+$/.test(listing.categoryId)) {
       throw new AppError(
         "A numeric eBay category ID is required before live publishing.",
@@ -138,7 +133,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       !merchantLocationKey
     ) {
       throw new ProviderRequestError(
-        "eBay publishing credentials are incomplete on the server.",
+        `eBay publishing credentials are incomplete on the server for the ${config.environment} environment. Add ${ebayEnvVarName(config.environment, "FULFILLMENT_POLICY_ID")}, ${ebayEnvVarName(config.environment, "PAYMENT_POLICY_ID")}, ${ebayEnvVarName(config.environment, "RETURN_POLICY_ID")}, and ${ebayEnvVarName(config.environment, "MERCHANT_LOCATION_KEY")}.`,
         503,
       );
     }
@@ -148,7 +143,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       : baseFulfillmentPolicyId;
     if (!fulfillmentPolicyId) {
       throw new AppError(
-        "This draft uses free shipping, but no free-shipping eBay fulfillment policy is configured on the server. Add EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID with a fulfillment policy that offers free shipping, or change the draft to buyer-pays shipping.",
+        `This draft uses free shipping, but no free-shipping eBay fulfillment policy is configured on the server for the ${config.environment} environment. Add ${ebayEnvVarName(config.environment, "FREE_SHIPPING_FULFILLMENT_POLICY_ID")} with a fulfillment policy that offers free shipping, or change the draft to buyer-pays shipping.`,
         { code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED", status: 409 },
       );
     }
@@ -188,8 +183,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       publishedOffers.find((candidate) => candidate.listing?.listingId) ??
       publishedOffers[0];
     const offer = publishedOffer ?? offers[0];
-    const recordedLivePublication =
-      item.publication?.mode === "live" && item.publication.status === "published";
+    const recordedLivePublication = item.publication?.status === "published";
     if (recordedLivePublication) {
       const listingId =
         publishedOffer?.listing?.listingId ?? item.publication?.externalId ?? null;
@@ -217,7 +211,6 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       const hosts = ebayHosts(config.environment);
       return {
         marketplace: "ebay",
-        mode: "live",
         status: "published",
         externalId: listingId,
         listingUrl: `${hosts.web}/itm/${listingId}`,
@@ -353,7 +346,6 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     const hosts = ebayHosts(config.environment);
     return {
       marketplace: "ebay",
-      mode: "live",
       status: "published",
       externalId: published.listingId,
       listingUrl: `${hosts.web}/itm/${published.listingId}`,

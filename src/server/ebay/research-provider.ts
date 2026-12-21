@@ -32,7 +32,6 @@ type BrowseSearchResponse = {
 export class EbayBrowseResearchProvider implements MarketResearchProvider {
   readonly id = "ebay_browse";
   readonly label = "eBay Browse API";
-  readonly demo = false;
 
   constructor(private readonly config: EbayServerConfig) {}
 
@@ -95,7 +94,6 @@ export class EbayBrowseResearchProvider implements MarketResearchProvider {
     const stats = computeResearchStats(comps);
     return {
       source: "ebay_browse",
-      demo: false,
       compType: "active",
       query,
       currency: "USD",

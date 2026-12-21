@@ -1,7 +1,7 @@
 import type { ConditionGrade } from "@/features/condition/types";
 
 /** `openai` is retained only so items saved by older builds still validate. */
-export type AnalysisSource = "demo" | "opencode" | "openrouter" | "openai";
+export type AnalysisSource = "opencode" | "openrouter" | "openai";
 
 export type AnalysisCondition = {
   grade: ConditionGrade;
@@ -24,8 +24,6 @@ export type AnalysisIdentification = {
 
 export type AiAnalysis = {
   source: AnalysisSource;
-  /** True whenever the result was produced by the deterministic demo provider. */
-  demo: boolean;
   generatedAt: string;
   profileId: string;
   identification: AnalysisIdentification;
@@ -56,6 +54,5 @@ export type AnalysisInput = {
 export interface AiAnalysisProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo: boolean;
   analyze(input: AnalysisInput): Promise<AiAnalysis>;
 }

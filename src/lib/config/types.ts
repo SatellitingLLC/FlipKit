@@ -1,7 +1,6 @@
 export type ProviderStatus = {
   id: string;
   label: string;
-  demo: boolean;
   configured: boolean;
   note: string;
   envVars: string[];

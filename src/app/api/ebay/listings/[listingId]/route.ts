@@ -71,7 +71,6 @@ export async function DELETE(_request: Request, context: Context) {
       if (
         !publication ||
         publication.marketplace !== "ebay" ||
-        publication.mode !== "live" ||
         publication.status !== "published" ||
         publication.externalId !== listingId
       ) {

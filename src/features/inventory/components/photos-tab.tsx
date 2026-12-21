@@ -128,10 +128,6 @@ export function PhotosTab({
               parentId: null,
               role: "original",
               fileName: prepared.fileName,
-              mimeType: prepared.mimeType,
-              width: prepared.width,
-              height: prepared.height,
-              sizeBytes: prepared.blob.size,
               sortOrder: maxSort,
               storagePath: null,
             },
@@ -186,10 +182,6 @@ export function PhotosTab({
           parentId: slot.original.id,
           role: "enhanced",
           fileName: baseNameEnhanced(slot.original.fileName),
-          mimeType: enhanced.mimeType,
-          width: enhanced.width,
-          height: enhanced.height,
-          sizeBytes: enhanced.blob.size,
           sortOrder: slot.original.sortOrder,
           storagePath: null,
         },
@@ -230,10 +222,6 @@ export function PhotosTab({
             parentId: slot.original.id,
             role: "enhanced",
             fileName: baseNameEnhanced(slot.original.fileName),
-            mimeType: enhanced.mimeType,
-            width: enhanced.width,
-            height: enhanced.height,
-            sizeBytes: enhanced.blob.size,
             sortOrder: slot.original.sortOrder,
             storagePath: null,
           },
@@ -615,9 +603,6 @@ export function PhotosTab({
                 </div>
                 <figcaption className="flex items-center justify-between px-3.5 py-2.5 text-xs font-bold">
                   Original
-                  <span className="font-medium text-muted">
-                    {compareSlot.original.width} × {compareSlot.original.height}
-                  </span>
                 </figcaption>
               </figure>
               <figure className="overflow-hidden rounded-2xl border border-forest/20 bg-canvas">
@@ -635,11 +620,6 @@ export function PhotosTab({
                 <figcaption className="flex items-center justify-between px-3.5 py-2.5 text-xs font-bold">
                   <span className="inline-flex items-center gap-1.5 text-forest">
                     <Wand2 className="size-3.5" /> Studio enhanced
-                  </span>
-                  <span className="font-medium text-muted">
-                    {compareSlot.enhanced
-                      ? `${compareSlot.enhanced.width} × ${compareSlot.enhanced.height}`
-                      : "—"}
                   </span>
                 </figcaption>
               </figure>

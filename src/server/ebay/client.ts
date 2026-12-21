@@ -1,5 +1,5 @@
 import "server-only";
-import type { getEbayConfig } from "@/lib/config/server";
+import { ebayEnvVarName, type getEbayConfig } from "@/lib/config/server";
 import { ProviderRequestError } from "@/lib/errors";
 
 export type EbayServerConfig = ReturnType<typeof getEbayConfig>;
@@ -27,7 +27,7 @@ function requireOAuthCredentials(config: EbayServerConfig): {
 } {
   if (!config.clientId || !config.clientSecret) {
     throw new ProviderRequestError(
-      "eBay OAuth credentials are not configured on the server.",
+      `eBay OAuth credentials are not configured on the server. Add ${ebayEnvVarName(config.environment, "CLIENT_ID")} and ${ebayEnvVarName(config.environment, "CLIENT_SECRET")} for the ${config.environment} environment.`,
       503,
     );
   }
@@ -123,7 +123,7 @@ export async function getEbayUserToken(
 ): Promise<string> {
   if (!config.refreshToken) {
     throw new ProviderRequestError(
-      "EBAY_REFRESH_TOKEN is not configured on the server.",
+      `${ebayEnvVarName(config.environment, "REFRESH_TOKEN")} is not configured on the server.`,
       503,
     );
   }

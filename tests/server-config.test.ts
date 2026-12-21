@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import {
   defaultAiProviderForEnvironment,
+  ebayEnvVarName,
   getAiGatewayConfig,
   getEbayConfig,
   getPublicConfig,
@@ -17,6 +18,21 @@ import {
   parseAiProviderChoice,
   resolveAiProviderId,
 } from "@/lib/config/server";
+
+const EBAY_SCOPED_KEYS = [
+  "CLIENT_ID",
+  "CLIENT_SECRET",
+  "REFRESH_TOKEN",
+  "FULFILLMENT_POLICY_ID",
+  "FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+  "PAYMENT_POLICY_ID",
+  "RETURN_POLICY_ID",
+  "MERCHANT_LOCATION_KEY",
+] as const;
+
+const EBAY_SANDBOX_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_SANDBOX_${key}`);
+const EBAY_PRODUCTION_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_PRODUCTION_${key}`);
+const LEGACY_EBAY_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_${key}`);
 
 const ENV_KEYS = [
   "VERCEL_ENV",
@@ -43,25 +59,21 @@ const ENV_KEYS = [
   "OPENROUTER_TEXT_MODEL",
   "OPENROUTER_SITE_URL",
   "OPENROUTER_APP_NAME",
-  // Legacy native-OpenAI variables must no longer configure AI.
+  // Legacy native-OpenAI variables must not configure AI.
   "OPENAI_API_KEY",
   "OPENAI_BASE_URL",
   "OPENAI_VISION_MODEL",
   "OPENAI_TEXT_MODEL",
+  // Removed selectors must not alter live-only resolution.
   "RESEARCH_PROVIDER",
   "MARKETPLACE_PROVIDER",
   "EBAY_ENVIRONMENT",
-  "EBAY_CLIENT_ID",
-  "EBAY_CLIENT_SECRET",
-  "EBAY_REFRESH_TOKEN",
-  "EBAY_FULFILLMENT_POLICY_ID",
-  "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
-  "EBAY_PAYMENT_POLICY_ID",
-  "EBAY_RETURN_POLICY_ID",
-  "EBAY_MERCHANT_LOCATION_KEY",
+  "EBAY_SELLER_USER_IDS",
   "EBAY_MARKETPLACE_ID",
   "EBAY_TRADING_COMPATIBILITY_LEVEL",
-  "EBAY_SELLER_USER_IDS",
+  ...EBAY_SANDBOX_KEYS,
+  ...EBAY_PRODUCTION_KEYS,
+  ...LEGACY_EBAY_KEYS,
 ] as const;
 
 const saved = new Map<string, string | undefined>();
@@ -93,10 +105,8 @@ afterAll(() => {
 });
 
 function configureProviderEnums() {
-  process.env.AI_PROVIDER = "auto";
-  process.env.LISTING_PROVIDER = "auto";
-  process.env.RESEARCH_PROVIDER = "ebay_browse";
-  process.env.MARKETPLACE_PROVIDER = "ebay";
+  process.env.AI_PROVIDER = "opencode";
+  process.env.LISTING_PROVIDER = "opencode";
   process.env.EBAY_ENVIRONMENT = "sandbox";
 }
 
@@ -105,14 +115,19 @@ function configureSupabase(baseUrl = "https://demo-project.supabase.co") {
   process.env.SUPABASE_ANON_KEY = "public-anon-key";
 }
 
-function configureEbay(extra: Record<string, string> = {}) {
-  process.env.EBAY_CLIENT_ID = "client-id-value";
-  process.env.EBAY_CLIENT_SECRET = "super-secret-client-secret";
-  process.env.EBAY_REFRESH_TOKEN = "super-secret-refresh-token";
-  process.env.EBAY_FULFILLMENT_POLICY_ID = "fulfillment-1";
-  process.env.EBAY_PAYMENT_POLICY_ID = "payment-1";
-  process.env.EBAY_RETURN_POLICY_ID = "return-1";
-  process.env.EBAY_MERCHANT_LOCATION_KEY = "warehouse-1";
+function configureEbay(
+  extra: Record<string, string> = {},
+  environment: "sandbox" | "production" = "sandbox",
+) {
+  const label = environment === "sandbox" ? "sandbox" : "production";
+  const prefix = environment === "sandbox" ? "EBAY_SANDBOX_" : "EBAY_PRODUCTION_";
+  process.env[`${prefix}CLIENT_ID`] = `${label}-client-id-value`;
+  process.env[`${prefix}CLIENT_SECRET`] = `${label}-super-secret-client-secret`;
+  process.env[`${prefix}REFRESH_TOKEN`] = `${label}-super-secret-refresh-token`;
+  process.env[`${prefix}FULFILLMENT_POLICY_ID`] = `${label}-fulfillment-1`;
+  process.env[`${prefix}PAYMENT_POLICY_ID`] = `${label}-payment-1`;
+  process.env[`${prefix}RETURN_POLICY_ID`] = `${label}-return-1`;
+  process.env[`${prefix}MERCHANT_LOCATION_KEY`] = `${label}-warehouse-1`;
   process.env.EBAY_SELLER_USER_IDS = "seller-user-id";
   Object.assign(process.env, extra);
 }
@@ -132,16 +147,20 @@ function anonJwt(): string {
 }
 
 describe("strict configuration and AI routing", () => {
-  it("trim/case-normalizes provider choices and fails closed on unset/invalid values", () => {
+  it("trim/case-normalizes live AI provider choices and rejects demo/unset/invalid values", () => {
     expect(parseAiProviderChoice("  AUTO ")).toEqual({ ok: true, value: "auto" });
+    expect(parseAiProviderChoice("OpenCode")).toEqual({
+      ok: true,
+      value: "opencode",
+    });
     expect(parseAiProviderChoice("OpenRouter")).toEqual({
       ok: true,
       value: "openrouter",
     });
-    expect(parseAiProviderChoice(" DEMO ")).toEqual({ ok: true, value: "demo" });
+    expect(parseAiProviderChoice(" DEMO ").ok).toBe(false);
     expect(parseAiProviderChoice(undefined).ok).toBe(false);
     expect(parseAiProviderChoice("bogus").ok).toBe(false);
-    // Legacy `openai` is no longer accepted as an alias.
+    // Legacy `openai` is not accepted as an alias.
     expect(parseAiProviderChoice("openai").ok).toBe(false);
   });
 
@@ -156,25 +175,27 @@ describe("strict configuration and AI routing", () => {
     );
   });
 
-  it("fails closed when provider enums are unset instead of falling through", () => {
+  it("fails closed when AI enums are unset and live eBay reports missing environment", () => {
     configureSupabase();
     const config = getPublicConfig();
     expect(config.providers.ai).toMatchObject({
       id: "invalid",
       configured: false,
-      demo: false,
     });
     expect(config.providers.ai.note).toContain("AI_PROVIDER is required");
     expect(config.providers.listing).toMatchObject({ id: "invalid", configured: false });
-    expect(config.providers.research).toMatchObject({ id: "invalid", configured: false });
-    expect(config.providers.research.note).toContain("RESEARCH_PROVIDER is required");
-    expect(config.providers.marketplace).toMatchObject({
-      id: "invalid",
+    expect(config.providers.research).toMatchObject({
+      id: "ebay_browse",
       configured: false,
     });
-    expect(config.providers.marketplace.note).toContain(
-      "MARKETPLACE_PROVIDER is required",
-    );
+    expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.marketplace).toMatchObject({
+      id: "ebay",
+      configured: false,
+    });
+    expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
     expect(resolveAiProviderId("analysis")).toMatchObject({
       provider: "invalid",
       intended: null,
@@ -182,7 +203,15 @@ describe("strict configuration and AI routing", () => {
     });
   });
 
-  it("always uses Supabase storage and reports missing credentials without silent demo fallback", () => {
+  it("omits the removed demo flag from every provider status", () => {
+    configureProviderEnums();
+    const { providers } = getPublicConfig();
+    for (const status of Object.values(providers)) {
+      expect(status).not.toHaveProperty("demo");
+    }
+  });
+
+  it("always uses Supabase storage and reports missing live credentials without fallback", () => {
     configureProviderEnums();
     process.env.OPENAI_API_KEY = "legacy-openai-key-must-be-ignored";
     const config = getPublicConfig();
@@ -195,25 +224,25 @@ describe("strict configuration and AI routing", () => {
     expect(config).not.toHaveProperty("features");
     expect(config.providers.ai).toMatchObject({
       id: "opencode",
-      demo: false,
       configured: false,
     });
     expect(config.providers.ai.note).toContain("OPENCODE_API_KEY");
     expect(config.providers.research).toMatchObject({
       id: "ebay_browse",
-      demo: false,
       configured: false,
     });
+    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_ID");
     expect(config.providers.marketplace).toMatchObject({
       id: "ebay",
-      demo: false,
       configured: false,
     });
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_CLIENT_ID");
     expect(config.providers.imageEnhancement).toMatchObject({
       id: "sharp",
-      demo: false,
       configured: true,
     });
+    expect(JSON.stringify(config)).not.toContain("RESEARCH_PROVIDER");
+    expect(JSON.stringify(config)).not.toContain("MARKETPLACE_PROVIDER");
   });
 
   it("reports configured Supabase storage and accepts NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", () => {
@@ -286,7 +315,7 @@ describe("strict configuration and AI routing", () => {
     expect(getPublicConfig().auth.signupEnabled).toBe(false);
   });
 
-  it("uses OpenCode Console for non-production builds when OPENCODE_API_KEY exists", () => {
+  it("reports OpenCode Console for non-production builds when OPENCODE_API_KEY exists", () => {
     configureProviderEnums();
     process.env.OPENCODE_API_KEY = "oc_sk_local_secret_key";
     process.env.OPENCODE_MODEL = "gpt-6-luna";
@@ -294,7 +323,6 @@ describe("strict configuration and AI routing", () => {
     const config = getPublicConfig();
     expect(config.providers.ai).toMatchObject({
       id: "opencode",
-      demo: false,
       configured: true,
     });
     expect(config.providers.ai.label).toContain("OpenCode Console");
@@ -317,7 +345,8 @@ describe("strict configuration and AI routing", () => {
   });
 
   it("routes Vercel Preview (NODE_ENV=production) auto AI to OpenCode, not OpenRouter", () => {
-    configureProviderEnums();
+    process.env.AI_PROVIDER = "auto";
+    process.env.LISTING_PROVIDER = "auto";
     vi.stubEnv("NODE_ENV", "production");
     process.env.VERCEL_ENV = "preview";
     process.env.OPENCODE_API_KEY = "oc_sk_preview_key";
@@ -327,7 +356,6 @@ describe("strict configuration and AI routing", () => {
     expect(config.providers.ai).toMatchObject({
       id: "opencode",
       configured: true,
-      demo: false,
     });
     expect(config.providers.ai.note).toContain("Preview route");
     expect(config.providers.listing).toMatchObject({ id: "opencode", configured: true });
@@ -335,6 +363,8 @@ describe("strict configuration and AI routing", () => {
       provider: "opencode",
       explicit: false,
     });
+    expect(config.providers.ai.envVars).toContain("OPENCODE_API_KEY");
+    expect(config.providers.ai.envVars).not.toContain("OPENROUTER_API_KEY");
     expect(JSON.stringify(config)).not.toContain("oc_sk_preview_key");
     expect(JSON.stringify(config)).not.toContain(
       "sk-or-v1-should-not-be-used-in-auto-preview",
@@ -342,7 +372,8 @@ describe("strict configuration and AI routing", () => {
   });
 
   it("preview auto stays unconfigured when OpenCode key is missing even if OpenRouter key exists", () => {
-    configureProviderEnums();
+    process.env.AI_PROVIDER = "auto";
+    process.env.LISTING_PROVIDER = "auto";
     vi.stubEnv("NODE_ENV", "production");
     process.env.VERCEL_ENV = "preview";
     process.env.OPENROUTER_API_KEY = "sk-or-v1-prod-key";
@@ -354,8 +385,9 @@ describe("strict configuration and AI routing", () => {
     expect(config.providers.ai.note).toContain("OPENCODE_API_KEY");
   });
 
-  it("uses OpenRouter for production builds and supports model/base/header overrides", () => {
-    configureProviderEnums();
+  it("keeps the OpenRouter production code path for future use without exposing keys", () => {
+    process.env.AI_PROVIDER = "auto";
+    process.env.LISTING_PROVIDER = "auto";
     vi.stubEnv("NODE_ENV", "production");
     process.env.OPENROUTER_API_KEY = "sk-or-v1-production-secret";
     process.env.OPENROUTER_SITE_URL = "https://flipkit.example";
@@ -364,7 +396,6 @@ describe("strict configuration and AI routing", () => {
     expect(config.environment).toBe("production");
     expect(config.providers.ai).toMatchObject({
       id: "openrouter",
-      demo: false,
       configured: true,
     });
     expect(config.providers.ai.label).toContain("OpenRouter");
@@ -387,38 +418,35 @@ describe("strict configuration and AI routing", () => {
     expect(serialized).not.toContain("sk-or-v1-production-secret");
   });
 
-  it("does not silently fall back to demo in production when the OpenRouter key is missing", () => {
-    configureProviderEnums();
+  it("does not fall back when the production route key is missing", () => {
+    process.env.AI_PROVIDER = "auto";
+    process.env.LISTING_PROVIDER = "auto";
     vi.stubEnv("NODE_ENV", "production");
     configureSupabase();
     process.env.OPENCODE_API_KEY = "oc_sk_local_only";
     const config = getPublicConfig();
     expect(config.providers.ai).toMatchObject({
       id: "openrouter",
-      demo: false,
       configured: false,
     });
     expect(config.providers.ai.note).toContain("OPENROUTER_API_KEY");
     expect(resolveAiProviderId("analysis").provider).toBe("openrouter");
-    expect(config.storage.configured).toBe(true);
-    expect(config.supabase).toEqual({
-      url: "https://demo-project.supabase.co",
-      anonKey: "public-anon-key",
-    });
+    expect(JSON.stringify(config)).not.toContain("oc_sk_local_only");
   });
 
-  it("supports explicit case-insensitive provider overrides and rejects invalid values", () => {
+  it("supports explicit live AI overrides and rejects removed demo values", () => {
     configureProviderEnums();
     vi.stubEnv("NODE_ENV", "production");
     configureSupabase();
     process.env.OPENCODE_API_KEY = "oc_sk_dev_route";
+    process.env.OPENROUTER_API_KEY = "sk-or-v1-production_override";
     process.env.AI_PROVIDER = "  OPENCODE ";
     process.env.LISTING_PROVIDER = "openrouter";
     let config = getPublicConfig();
     expect(config.providers.ai).toMatchObject({ id: "opencode", configured: true });
     expect(config.providers.listing).toMatchObject({
       id: "openrouter",
-      configured: false,
+      configured: true,
     });
 
     process.env.AI_PROVIDER = "invalid-provider";
@@ -427,15 +455,12 @@ describe("strict configuration and AI routing", () => {
     expect(config.providers.ai).toMatchObject({ id: "invalid", configured: false });
     expect(config.providers.ai.note).toContain("invalid value");
     expect(config.providers.listing).toMatchObject({
-      id: "demo",
-      demo: true,
-      configured: true,
+      id: "invalid",
+      configured: false,
     });
+    expect(config.providers.listing.note).toContain("invalid value");
     expect(resolveAiProviderId("analysis")).toMatchObject({ provider: "invalid" });
-    expect(resolveAiProviderId("listing")).toMatchObject({
-      provider: "demo",
-      explicit: true,
-    });
+    expect(resolveAiProviderId("listing")).toMatchObject({ provider: "invalid" });
   });
 
   it("omits x-opencode-session unless OPENCODE_SESSION_ID is explicitly configured", () => {
@@ -461,75 +486,113 @@ describe("strict configuration and AI routing", () => {
   });
 });
 
-describe("eBay configuration status", () => {
-  it("requires explicit valid provider enums and EBAY_ENVIRONMENT", () => {
+describe("eBay live configuration status", () => {
+  it("maps environment-specific eBay variable names without unsuffixed fallback", () => {
+    expect(ebayEnvVarName("sandbox", "CLIENT_ID")).toBe("EBAY_SANDBOX_CLIENT_ID");
+    expect(ebayEnvVarName("production", "FREE_SHIPPING_FULFILLMENT_POLICY_ID")).toBe(
+      "EBAY_PRODUCTION_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+    );
+  });
+
+  it("requires valid EBAY_ENVIRONMENT and reports the active suffix in status and errors", () => {
+    configureProviderEnums();
+    configureSupabase();
     configureEbay();
     let config = getPublicConfig();
-    expect(config.providers.research).toMatchObject({ id: "invalid", configured: false });
-    expect(config.providers.marketplace).toMatchObject({
-      id: "invalid",
-      configured: false,
-    });
-    expect(getEbayConfig().researchConfigured).toBe(false);
-    expect(getEbayConfig().listingManagementConfigured).toBe(false);
-    expect(getEbayConfig().publishConfigured).toBe(false);
-
-    process.env.RESEARCH_PROVIDER = "  DEMO ";
-    process.env.MARKETPLACE_PROVIDER = "eBaY";
-    config = getPublicConfig();
     expect(config.providers.research).toMatchObject({
-      id: "demo",
-      demo: true,
+      id: "ebay_browse",
       configured: true,
     });
-    // EBAY_ENVIRONMENT is still unset/invalid -> live eBay stays unconfigured.
-    expect(config.providers.marketplace).toMatchObject({
-      id: "ebay",
-      configured: false,
-    });
-    expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
-    expect(getEbayConfig().publishConfigured).toBe(false);
+    expect(config.providers.marketplace).toMatchObject({ id: "ebay", configured: true });
+    expect(config.providers.marketplace.note).toContain("sandbox");
+    expect(config.providers.marketplace.note).toContain(
+      "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+    );
+    expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_CLIENT_ID");
+    expect(config.providers.marketplace.envVars).not.toContain(
+      "EBAY_PRODUCTION_CLIENT_ID",
+    );
+    expect(config.providers.marketplace.envVars).not.toContain("MARKETPLACE_PROVIDER");
 
     process.env.EBAY_ENVIRONMENT = "staging";
     expect(getEbayConfig().environmentConfigured).toBe(false);
+    expect(getEbayConfig().publishConfigured).toBe(false);
+    config = getPublicConfig();
+    expect(config.providers.research.configured).toBe(false);
+    expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.marketplace.configured).toBe(false);
+    expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+
+    delete process.env.EBAY_ENVIRONMENT;
+    config = getPublicConfig();
+    expect(config.providers.research.configured).toBe(false);
+    expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT is required");
+    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+
     process.env.EBAY_ENVIRONMENT = " SANDBOX ";
     expect(getEbayConfig().environmentConfigured).toBe(true);
     expect(getEbayConfig().environment).toBe("sandbox");
     expect(getEbayConfig().publishConfigured).toBe(true);
   });
 
-  it("rejects invalid provider enums instead of falling through to live", () => {
+  it("ignores removed provider selectors and legacy unsuffixed eBay keys", () => {
     configureProviderEnums();
-    process.env.RESEARCH_PROVIDER = "ebay";
-    process.env.MARKETPLACE_PROVIDER = "amazon";
     configureSupabase();
-    configureEbay();
+    process.env.RESEARCH_PROVIDER = "demo";
+    process.env.MARKETPLACE_PROVIDER = "demo";
+    process.env.EBAY_CLIENT_ID = "legacy-client-id";
+    process.env.EBAY_CLIENT_SECRET = "legacy-client-secret";
+    process.env.EBAY_REFRESH_TOKEN = "legacy-refresh-token";
+    process.env.EBAY_FULFILLMENT_POLICY_ID = "legacy-fulfillment";
+    process.env.EBAY_PAYMENT_POLICY_ID = "legacy-payment";
+    process.env.EBAY_RETURN_POLICY_ID = "legacy-return";
+    process.env.EBAY_MERCHANT_LOCATION_KEY = "legacy-location";
+    process.env.EBAY_SELLER_USER_IDS = "seller-user-id";
+
     const config = getPublicConfig();
-    expect(config.providers.research).toMatchObject({ id: "invalid", configured: false });
-    expect(config.providers.marketplace).toMatchObject({
-      id: "invalid",
+    expect(config.providers.research).toMatchObject({
+      id: "ebay_browse",
       configured: false,
     });
-    expect(config.providers.marketplace.note).toContain("invalid value");
+    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_ID");
+    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_SECRET");
+    expect(config.providers.marketplace).toMatchObject({
+      id: "ebay",
+      configured: false,
+    });
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_REFRESH_TOKEN");
+    expect(config.providers.marketplace.note).toContain(
+      "EBAY_SANDBOX_MERCHANT_LOCATION_KEY",
+    );
+    expect(getEbayConfig().clientId).toBeNull();
+    expect(getEbayConfig().publishConfigured).toBe(false);
   });
 
-  it("reports missing eBay settings without pretending to be ready", () => {
+  it("reports missing settings for the active environment without pretending to be ready", () => {
     configureProviderEnums();
     configureSupabase();
     const config = getPublicConfig();
     expect(config.providers.research).toMatchObject({
       id: "ebay_browse",
-      demo: false,
       configured: false,
     });
-    expect(config.providers.marketplace).toMatchObject({
-      id: "ebay",
-      demo: false,
-      configured: false,
-    });
-    expect(config.providers.marketplace.note).toContain("EBAY_REFRESH_TOKEN");
-    expect(config.providers.marketplace.note).toContain("EBAY_MERCHANT_LOCATION_KEY");
+    expect(config.providers.marketplace).toMatchObject({ id: "ebay", configured: false });
+    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_ID");
+    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_SECRET");
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_REFRESH_TOKEN");
+    expect(config.providers.marketplace.note).toContain(
+      "EBAY_SANDBOX_MERCHANT_LOCATION_KEY",
+    );
     expect(config.providers.marketplace.note).toContain("EBAY_SELLER_USER_IDS");
+    expect(config.providers.marketplace.envVars).toContain(
+      "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+    );
+    expect(config.providers.marketplace.envVars).toContain(
+      "EBAY_TRADING_COMPATIBILITY_LEVEL",
+    );
     expect(getEbayConfig().publishConfigured).toBe(false);
     expect(getEbayConfig().listingManagementConfigured).toBe(false);
   });
@@ -559,40 +622,42 @@ describe("eBay configuration status", () => {
     expect(config.providers.marketplace.envVars).toContain(
       "EBAY_TRADING_COMPATIBILITY_LEVEL",
     );
+    expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_CLIENT_ID");
     expect(getEbayConfig().listingManagementConfigured).toBe(true);
     expect(getEbayConfig().tradingCompatibilityLevel).toBe("1400");
     const serialized = JSON.stringify(config);
     expect(serialized).not.toContain("oc_sk_connected_dev");
     expect(serialized).not.toContain("sk-or-v1-connected_prod_secret");
-    expect(serialized).not.toContain("super-secret-client-secret");
-    expect(serialized).not.toContain("super-secret-refresh-token");
+    expect(serialized).not.toContain("sandbox-super-secret-client-secret");
+    expect(serialized).not.toContain("sandbox-super-secret-refresh-token");
     expect(serialized).toContain("public-anon-key");
   });
 
   it("requires complete eBay Sell policies before marking the marketplace configured", () => {
     configureProviderEnums();
     configureSupabase();
-    configureEbay({ EBAY_RETURN_POLICY_ID: "" });
+    configureEbay({ EBAY_SANDBOX_RETURN_POLICY_ID: "" });
     const config = getPublicConfig();
     expect(config.providers.research.configured).toBe(true);
     expect(getEbayConfig().listingManagementConfigured).toBe(true);
     expect(config.providers.marketplace.configured).toBe(false);
-    expect(config.providers.marketplace.note).toContain("EBAY_RETURN_POLICY_ID");
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_RETURN_POLICY_ID");
   });
 
-  it("supports an optional free-shipping fulfillment policy without requiring it", () => {
+  it("supports an optional environment-scoped free-shipping fulfillment policy", () => {
     configureProviderEnums();
     configureSupabase();
     configureEbay();
     let config = getPublicConfig();
     expect(config.providers.marketplace.configured).toBe(true);
     expect(config.providers.marketplace.envVars).toContain(
-      "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+      "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
     );
     expect(getEbayConfig().freeShippingFulfillmentPolicyId).toBeNull();
     expect(getEbayConfig().publishConfigured).toBe(true);
 
-    process.env.EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID = "free-shipping-policy-1";
+    process.env.EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID =
+      "free-shipping-policy-1";
     config = getPublicConfig();
     expect(getEbayConfig().freeShippingFulfillmentPolicyId).toBe(
       "free-shipping-policy-1",
@@ -601,25 +666,60 @@ describe("eBay configuration status", () => {
     expect(JSON.stringify(config)).not.toContain("free-shipping-policy-1");
   });
 
-  it("supports explicit demo research/marketplace overrides and reflects sandbox environment", () => {
-    configureProviderEnums();
+  it("switches sandbox/production blocks only via EBAY_ENVIRONMENT", () => {
+    process.env.AI_PROVIDER = "opencode";
+    process.env.LISTING_PROVIDER = "opencode";
     configureSupabase();
-    configureEbay({ EBAY_ENVIRONMENT: "sandbox" });
-    process.env.RESEARCH_PROVIDER = "demo";
-    process.env.MARKETPLACE_PROVIDER = "demo";
-    const config = getPublicConfig();
-    expect(config.storage).toMatchObject({ kind: "supabase", configured: true });
-    expect(config.providers.research).toMatchObject({
-      id: "demo",
-      demo: true,
-      configured: true,
+    configureEbay({}, "sandbox");
+    configureEbay({}, "production");
+
+    process.env.EBAY_ENVIRONMENT = "sandbox";
+    let ebay = getEbayConfig();
+    expect(ebay).toMatchObject({
+      environment: "sandbox",
+      clientId: "sandbox-client-id-value",
+      clientSecret: "sandbox-super-secret-client-secret",
+      refreshToken: "sandbox-super-secret-refresh-token",
+      fulfillmentPolicyId: "sandbox-fulfillment-1",
+      paymentPolicyId: "sandbox-payment-1",
+      returnPolicyId: "sandbox-return-1",
+      merchantLocationKey: "sandbox-warehouse-1",
+      researchConfigured: true,
+      listingManagementConfigured: true,
+      publishConfigured: true,
     });
-    expect(config.providers.marketplace).toMatchObject({
-      id: "demo",
-      demo: true,
-      configured: true,
+
+    process.env.EBAY_ENVIRONMENT = "production";
+    ebay = getEbayConfig();
+    expect(ebay).toMatchObject({
+      environment: "production",
+      clientId: "production-client-id-value",
+      clientSecret: "production-super-secret-client-secret",
+      refreshToken: "production-super-secret-refresh-token",
+      fulfillmentPolicyId: "production-fulfillment-1",
+      paymentPolicyId: "production-payment-1",
+      returnPolicyId: "production-return-1",
+      merchantLocationKey: "production-warehouse-1",
+      researchConfigured: true,
+      listingManagementConfigured: true,
+      publishConfigured: true,
     });
-    process.env.MARKETPLACE_PROVIDER = "ebay";
-    expect(getPublicConfig().providers.marketplace.note).toContain("sandbox");
+    let config = getPublicConfig();
+    expect(config.providers.marketplace.configured).toBe(true);
+    expect(config.providers.marketplace.note).toContain("production");
+    expect(config.providers.marketplace.envVars).toContain("EBAY_PRODUCTION_CLIENT_ID");
+    expect(config.providers.marketplace.envVars).not.toContain("EBAY_SANDBOX_CLIENT_ID");
+
+    delete process.env.EBAY_PRODUCTION_CLIENT_SECRET;
+    ebay = getEbayConfig();
+    expect(ebay.researchConfigured).toBe(false);
+    expect(ebay.publishConfigured).toBe(false);
+    config = getPublicConfig();
+    expect(config.providers.research.configured).toBe(false);
+    expect(config.providers.research.note).toContain("EBAY_PRODUCTION_CLIENT_SECRET");
+    expect(config.providers.marketplace.note).toContain("EBAY_PRODUCTION_CLIENT_SECRET");
+
+    process.env.EBAY_ENVIRONMENT = "sandbox";
+    expect(getEbayConfig().publishConfigured).toBe(true);
   });
 });

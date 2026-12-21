@@ -23,7 +23,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Field, Input, InputAffix, Select, Textarea } from "@/components/ui/input";
-import { DemoNotice, Notice } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import {
   conditionGradeMeta,
   conditionGrades,
@@ -187,15 +187,9 @@ export function OverviewTab({
   return (
     <div className="space-y-5">
       {analysis ? (
-        analysis.demo ? (
-          <DemoNotice title="Demo analysis — not computer vision">
-            {analysis.disclaimer}
-          </DemoNotice>
-        ) : (
-          <Notice tone="info" title="AI-generated analysis">
-            {analysis.disclaimer}
-          </Notice>
-        )
+        <Notice tone="info" title="AI-generated analysis">
+          {analysis.disclaimer}
+        </Notice>
       ) : (
         <Notice
           tone="warning"
@@ -509,15 +503,7 @@ export function OverviewTab({
               placeholder="0.00"
             />
           </Field>
-          <Field
-            label="Inventory status"
-            htmlFor={fieldId("status")}
-            hint={
-              form.status === "demo_listed"
-                ? "Demo listed items were only simulated — nothing went to eBay."
-                : undefined
-            }
-          >
+          <Field label="Inventory status" htmlFor={fieldId("status")}>
             <Select
               id={fieldId("status")}
               value={form.status}
@@ -603,8 +589,7 @@ export function OverviewTab({
         <Card className="border-dashed bg-paper/60">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Wand2 className="size-4 text-forest" /> Refresh with{" "}
-              {analysis.demo ? "demo analysis" : "AI"}
+              <Wand2 className="size-4 text-forest" /> Refresh with AI
             </CardTitle>
             <CardDescription>
               Re-run identification, condition, research, pricing, shipping, and the

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDemoEbaySeeds } from "@/features/ebay/demo-data";
 import { draftPricingFromRecommendation } from "@/features/ebay/edit-draft";
 import type {
+  EbayListingDetail,
   ListingRevisionInput,
   ListingRevisionProvider,
   ListingRevisionProposal,
@@ -9,31 +9,52 @@ import type {
 import type { AiGatewayConfig } from "@/lib/config/server";
 import { ProviderRequestError } from "@/lib/errors";
 import { ebayAiEditDraftSchema } from "@/lib/schemas";
-import {
-  buildDemoResearch,
-  demoResearchProvider,
-} from "@/features/research/demo-provider";
 import { calculatePricing } from "@/features/research/pricing";
 import type { MarketResearch, MarketResearchProvider } from "@/features/research/types";
 import { generateEbayListingEditDraft } from "@/server/ebay/ai-edit-service";
-import {
-  DemoListingRevisionProvider,
-  GatewayListingRevisionProvider,
-} from "@/server/ebay/revision-provider";
+import { GatewayListingRevisionProvider } from "@/server/ebay/revision-provider";
+import { makeLiveResearch } from "./helpers/live-stubs";
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
-const seeds = createDemoEbaySeeds(NOW);
-const lamp = seeds.find((seed) => seed.detail.id === "204800000102")!.detail;
-const usdResearch = buildDemoResearch(
-  { query: lamp.title, category: lamp.categoryPath ?? "", conditionGrade: "good" },
-  NOW,
-);
+const lamp: EbayListingDetail = {
+  id: "204800000102",
+  title: "Mid Century Ceramic Table Lamp Working",
+  priceCents: 7200,
+  currency: "USD",
+  quantity: 1,
+  quantityAvailable: 1,
+  quantitySold: 0,
+  imageUrl: null,
+  listingUrl: "https://sandbox.ebay.com/itm/204800000102",
+  format: "fixed_price",
+  startTime: null,
+  endTime: null,
+  timeLeft: null,
+  sku: "FK-204800000102",
+  origin: "external",
+  management: "trading_api",
+  status: "active",
+  categoryId: "11232",
+  categoryName: "Lamps",
+  watchCount: 4,
+  description: "Mid-century ceramic table lamp with a linen shade.",
+  condition: "Used",
+  conditionId: 3000,
+  conditionDescription: "Working with a small chip on the rear base.",
+  itemSpecifics: [
+    { name: "Type", value: "Table lamp" },
+    { name: "Style", value: "Mid-century modern" },
+  ],
+  imageUrls: ["https://sandbox.ebay.com/photo-1.jpg"],
+  categoryPath: "Home & Garden > Lamps & Lighting > Lamps",
+  hasVariations: false,
+};
+const usdResearch = makeLiveResearch({ now: NOW, query: lamp.title });
 
 function fakeResearchProvider(result: MarketResearch): MarketResearchProvider {
   return {
     id: "ebay_browse",
     label: "eBay Browse API",
-    demo: false,
     research: vi.fn(async () => result),
   };
 }
@@ -59,7 +80,6 @@ function fakeRevisionProvider(
   return {
     id: "opencode",
     label: "OpenCode Console listing refresh",
-    demo: false,
     revise: vi.fn(async () => proposal),
     ...overrides,
   };
@@ -75,30 +95,30 @@ describe("AI listing refresh service", () => {
     const draft = await generateEbayListingEditDraft({
       listing: lamp,
       revision,
-      research: demoResearchProvider,
+      research: fakeResearchProvider(usdResearch),
       now: NOW,
     });
 
     expect(revision.revise).toHaveBeenCalledTimes(1);
     const passed = (revision.revise as ReturnType<typeof vi.fn>).mock
       .calls[0]![0] as ListingRevisionInput;
-    expect(passed.pricing?.researchSource).toBe("demo");
+    expect(passed.pricing?.researchSource).toBe("ebay_browse");
     expect(passed.pricing?.recommendedCents).toBeGreaterThan(0);
     expect(passed.listing.id).toBe(lamp.id);
 
     expect(draft).toMatchObject({
       listingId: lamp.id,
       source: "opencode",
-      demo: false,
       modelLabel: "OpenCode Console listing refresh",
       generatedAt: NOW.toISOString(),
       warnings: [],
     });
+    expect(draft).not.toHaveProperty("demo");
     expect(draft.disclaimer).toContain("applying revises your live eBay listing");
     expect(draft.summary).toBe("Clarified condition and added structured details.");
     expect(draft.pricing).toMatchObject({
       currentCents: 7200,
-      researchSource: "demo",
+      researchSource: "ebay_browse",
       suggestedPriceCents: draft.proposed.priceCents,
     });
     expect(draft.proposed.priceCents).toBe(draft.pricing?.recommendedCents);
@@ -126,7 +146,6 @@ describe("AI listing refresh service", () => {
     const failingResearch = {
       id: "ebay_browse",
       label: "eBay Browse API",
-      demo: false,
       research: vi.fn(async () => {
         throw new Error("eBay research credentials missing");
       }),
@@ -150,7 +169,7 @@ describe("AI listing refresh service", () => {
     const draft = await generateEbayListingEditDraft({
       listing: gbpListing,
       revision,
-      research: demoResearchProvider,
+      research: fakeResearchProvider(usdResearch),
       now: NOW,
     });
     expect(draft.pricing).toBeNull();
@@ -307,21 +326,20 @@ describe("AI listing refresh service", () => {
     expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
   });
 
-  it("marks demo-mode revisions clearly and never mislabels them as live AI", async () => {
+  it("always labels drafts as live AI output", async () => {
     const draft = await generateEbayListingEditDraft({
       listing: lamp,
-      revision: new DemoListingRevisionProvider(),
-      research: demoResearchProvider,
+      revision: fakeRevisionProvider(),
+      research: fakeResearchProvider(usdResearch),
       now: NOW,
     });
     expect(draft).toMatchObject({
-      source: "demo",
-      demo: true,
-      modelLabel: "Demo refresh writer",
+      source: "opencode",
+      modelLabel: "OpenCode Console listing refresh",
     });
-    expect(draft.disclaimer).toContain("No live AI model was called");
-    expect(draft.proposed.description).toContain("CONDITION");
-    expect(draft.pricing?.researchSource).toBe("demo");
+    expect(draft).not.toHaveProperty("demo");
+    expect(draft.disclaimer).toContain("applying revises your live eBay listing");
+    expect(draft.pricing?.researchSource).toBe("ebay_browse");
     expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);
   });
 });
@@ -372,10 +390,7 @@ describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
       }),
     );
 
-    const research = buildDemoResearch(
-      { query: lamp.title, category: lamp.categoryPath ?? "", conditionGrade: "good" },
-      NOW,
-    );
+    const research = makeLiveResearch({ now: NOW, query: lamp.title });
     const pricing = calculatePricing({
       research,
       conditionGrade: "good",
@@ -385,7 +400,6 @@ describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
     const provider = new GatewayListingRevisionProvider(config);
     expect(provider).toMatchObject({
       id: "openrouter",
-      demo: false,
       label: "OpenRouter listing refresh",
     });
     const result = await provider.revise({
@@ -473,7 +487,6 @@ describe("GatewayListingRevisionProvider (OpenRouter production route)", () => {
       revision: {
         id: provider.id,
         label: provider.label,
-        demo: provider.demo,
         revise: async () => result,
       },
       research: null,

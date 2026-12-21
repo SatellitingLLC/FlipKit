@@ -468,7 +468,7 @@ describe("eBay Trading API: detail, revisions, and ending external listings", ()
     expect(calls[3]!.body).toContain("<Title>Rare Auction Camera — Updated</Title>");
 
     const ended = await endEbayListing(config(clientId), "123456789099");
-    expect(ended).toMatchObject({ listingId: "123456789099", demo: false });
+    expect(ended).toMatchObject({ listingId: "123456789099" });
     expect(ended.message).toContain("Ended eBay listing 123456789099");
     expect(tradingCallName(calls[5]!)).toBe("EndItem");
     expect(calls[5]!.body).toContain("<EndingReason>NotAvailable</EndingReason>");
@@ -498,7 +498,7 @@ describe("eBay Trading API: detail, revisions, and ending external listings", ()
     });
 
     const result = await endEbayListing(config(clientId), "123456789001");
-    expect(result).toMatchObject({ listingId: "123456789001", demo: false });
+    expect(result).toMatchObject({ listingId: "123456789001" });
     const endCall = calls[2]!;
     expect(tradingCallName(endCall)).toBe("EndFixedPriceItem");
     expect(endCall.body).toContain("<ItemID>123456789001</ItemID>");
@@ -725,7 +725,7 @@ describe("eBay Inventory API actions for FlipKit-created listings", () => {
       throw new Error("Unreachable");
     });
     const result = await endEbayListing(config(clientId), "123456789002");
-    expect(result).toMatchObject({ listingId: "123456789002", demo: false });
+    expect(result).toMatchObject({ listingId: "123456789002" });
     expect(
       calls.some(
         (call) => call.method === "POST" && call.url.endsWith("/offer/offer-1/withdraw"),

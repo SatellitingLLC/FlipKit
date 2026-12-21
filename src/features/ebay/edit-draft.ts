@@ -32,7 +32,7 @@ export function conditionGradeFromEbayText(
 
 export function draftPricingFromRecommendation(
   listing: EbayListingDetail,
-  research: MarketResearch,
+  _research: MarketResearch,
   pricing: PricingRecommendation,
 ): EbayDraftPricing {
   return {
@@ -42,7 +42,7 @@ export function draftPricingFromRecommendation(
     highCents: pricing.highCents,
     suggestedPriceCents:
       listing.format === "fixed_price" ? pricing.recommendedCents : listing.priceCents,
-    researchSource: research.source,
+    researchSource: "ebay_browse",
     compCount: pricing.compCount,
     conditionMultiplier: pricing.conditionMultiplier,
     rationale: pricing.rationale,
@@ -81,7 +81,6 @@ function normalizeSpecifics(specifics: ListingSpecific[]): ListingSpecific[] {
 function buildChanges(
   listing: EbayListingDetail,
   proposed: EbayListingAiEditDraft["proposed"],
-  pricing: EbayDraftPricing | null,
 ): EbayEditChange[] {
   const changes: EbayEditChange[] = [];
   const beforeTitle = listing.title.replace(/\s+/g, " ").trim();
@@ -132,10 +131,7 @@ function buildChanges(
       label: "Price",
       before: formatMoney(listing.priceCents),
       after: formatMoney(proposed.priceCents),
-      reason:
-        pricing?.researchSource === "demo"
-          ? "Demo comps formula — review before applying."
-          : "Condition-adjusted comparable listing formula — review before applying.",
+      reason: "Condition-adjusted comparable listing formula — review before applying.",
     });
   }
   if (proposed.keywords.length > 0) {
@@ -158,7 +154,6 @@ export function assembleEbayEditDraft(args: {
   research: MarketResearch | null;
   pricing: PricingRecommendation | null;
   source: Exclude<EbayDraftSource, "manual">;
-  demo: boolean;
   modelLabel: string;
   generatedAt?: Date;
   warnings?: string[];
@@ -184,7 +179,6 @@ export function assembleEbayEditDraft(args: {
     listingId: listing.id,
     generatedAt: now.toISOString(),
     source: args.source,
-    demo: args.demo,
     modelLabel: args.modelLabel,
     current: {
       title: listing.title,
@@ -194,60 +188,13 @@ export function assembleEbayEditDraft(args: {
       itemSpecifics: listing.itemSpecifics,
     },
     proposed,
-    changes: buildChanges(listing, proposed, draftPricing),
+    changes: buildChanges(listing, proposed),
     pricing: draftPricing,
     summary: proposal.summary.trim(),
     warnings: args.warnings ?? [],
     disclaimer:
       args.disclaimer ??
       "Review every change before applying it to your live eBay listing.",
-  };
-}
-
-export function buildGenericRevisionProposal(
-  listing: EbayListingDetail,
-  pricing: EbayDraftPricing | null,
-): ListingRevisionProposal {
-  const title = truncateTitle(
-    listing.title
-      .replace(/\s+/g, " ")
-      .replace(/\s+[-–—]\s+/g, " — ")
-      .trim(),
-  );
-  const specifics = listing.itemSpecifics.length
-    ? listing.itemSpecifics
-    : [{ name: "Condition", value: listing.condition ?? "Pre-owned" }];
-  const conditionLine =
-    listing.conditionDescription?.trim() ||
-    `Pre-owned ${listing.condition?.toLowerCase() ?? "used"} condition with light cosmetic wear. Review all photos for details.`;
-  const priceLine =
-    pricing &&
-    listing.format === "fixed_price" &&
-    pricing.suggestedPriceCents !== listing.priceCents
-      ? `\n\nPRICE\nThe refreshed asking price is based on ${pricing.researchSource === "demo" ? "demo comparable sales" : "active comparable eBay listings"}; see the pricing panel for the full range.`
-      : "";
-  return {
-    title,
-    description: `${title}
-
-CONDITION
-${conditionLine}
-
-DETAILS
-${specifics.map((entry) => `• ${entry.name}: ${entry.value}`).join("\n")}
-
-SHIPPING
-Packed carefully and shipped with tracking, typically within 2 business days.
-
-RETURNS
-30-day returns accepted. Buyer pays return shipping unless the item arrives not as described.${priceLine}
-
-Please review all photos and message with any questions before purchase.`,
-    conditionDescription: conditionLine,
-    itemSpecifics: specifics,
-    keywords: [],
-    summary:
-      "Rewrites the rough listing into scannable sections, clarifies condition, and keeps item specifics structured for search.",
   };
 }
 
@@ -266,7 +213,6 @@ export function buildManualEbayEditDraft(
     listingId: listing.id,
     generatedAt: now.toISOString(),
     source: "manual",
-    demo: false,
     modelLabel: "Manual edit",
     current,
     proposed: { ...current, itemSpecifics: [...current.itemSpecifics], keywords: [] },

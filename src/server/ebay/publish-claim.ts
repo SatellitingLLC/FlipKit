@@ -10,7 +10,7 @@ export const PUBLISH_CLAIM_TTL_MS = 5 * 60 * 1000;
 export function hasRecordedLivePublication(
   publication: MarketplacePublication | null | undefined,
 ): boolean {
-  return publication?.mode === "live" && publication.status === "published";
+  return publication?.status === "published";
 }
 
 export function createPublishClaim(
@@ -20,7 +20,6 @@ export function createPublishClaim(
   const claimedAt = now.toISOString();
   return {
     marketplace: "ebay",
-    mode: "live",
     status: "publishing",
     externalId: null,
     listingUrl: null,

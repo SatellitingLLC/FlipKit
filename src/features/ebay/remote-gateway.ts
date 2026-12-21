@@ -69,10 +69,8 @@ async function requestJson<T>(
   return payload as T;
 }
 
-/** Connected-mode eBay gateway. All credentials stay on the server API routes. */
+/** Live eBay gateway. All credentials stay on the server API routes. */
 export class RemoteEbayGateway implements EbayInventoryGateway {
-  readonly mode = "live" as const;
-
   async list(): Promise<EbayListingsResult> {
     const data = await requestJson<unknown>("GET", "/api/ebay/listings");
     return ebayListingsResultSchema.parse(data);

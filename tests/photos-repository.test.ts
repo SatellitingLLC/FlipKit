@@ -5,6 +5,7 @@ import type { PhotoRecord } from "@/features/photos/types";
 
 type CallLog = {
   uploads: string[];
+  uploadOptions: unknown[];
   removes: string[][];
   lists: Array<{ folder: string; search: string | undefined }>;
   signed: string[];
@@ -17,14 +18,16 @@ function makeSupabase(options: {
 }): { client: SupabaseClient; calls: CallLog } {
   const calls: CallLog = {
     uploads: [],
+    uploadOptions: [],
     removes: [],
     lists: [],
     signed: [],
     upserts: [],
   };
   const bucket = {
-    async upload(path: string) {
+    async upload(path: string, _body?: unknown, uploadOptions?: unknown) {
       calls.uploads.push(path);
+      calls.uploadOptions.push(uploadOptions ?? {});
       return { data: { path }, error: null };
     },
     async list(folder: string, listOptions?: { search?: string }) {
@@ -81,10 +84,6 @@ function photoRecord(overrides: Partial<PhotoRecord> = {}): PhotoRecord {
     parentId: null,
     role: "original",
     fileName: "photo-1.jpg",
-    mimeType: "image/jpeg",
-    width: 100,
-    height: 100,
-    sizeBytes: 10,
     sortOrder: 0,
     createdAt: "2026-12-18T12:00:00.000Z",
     storagePath: "user-1/item-1/photo-1.jpg",
@@ -141,10 +140,6 @@ describe("SupabasePhotoRepository save cleanup", () => {
     parentId: null,
     role: "original" as const,
     fileName: "photo-1.jpg",
-    mimeType: "image/jpeg",
-    width: 100,
-    height: 100,
-    sizeBytes: 10,
     sortOrder: 0,
     storagePath: null,
   };
@@ -192,6 +187,27 @@ describe("SupabasePhotoRepository save cleanup", () => {
       file_name: "photo-1.jpg",
       storage_path: "user-1/item-1/photo-1.jpg",
     });
+    expect(calls.uploadOptions[0]).toMatchObject({
+      contentType: "image/jpeg",
+      upsert: true,
+    });
+    const row = calls.upserts[0] as Record<string, unknown>;
+    expect(row).not.toHaveProperty("mime_type");
+    expect(row).not.toHaveProperty("width");
+    expect(row).not.toHaveProperty("height");
+    expect(row).not.toHaveProperty("size_bytes");
+  });
+
+  it("sniffs a blob with no declared type to derive storage extension and content type", async () => {
+    const { client, calls } = makeSupabase({});
+    const repo = new SupabasePhotoRepository(client);
+    const pngBlob = new Blob(
+      [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      { type: "" },
+    );
+    const saved = await repo.save("user-1", { ...saveInput, id: "photo-png" }, pngBlob);
+    expect(saved.storagePath).toBe("user-1/item-1/photo-png.png");
+    expect(calls.uploadOptions[0]).toMatchObject({ contentType: "image/png" });
   });
 });
 
@@ -205,10 +221,6 @@ describe("SupabasePhotoRepository metadata-only sort order updates", () => {
       parent_id: null,
       role: "original",
       file_name: "photo-1.jpg",
-      mime_type: "image/jpeg",
-      width: 100,
-      height: 100,
-      size_bytes: 10,
       sort_order: -1,
       storage_path: "user-1/item-1/photo-1.jpg",
       created_at: "2026-12-18T12:00:00.000Z",

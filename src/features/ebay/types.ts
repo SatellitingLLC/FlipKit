@@ -2,7 +2,7 @@ import type { ListingSpecific } from "@/features/listings/types";
 
 export type EbayListingOrigin = "flipkit" | "external";
 export type EbayListingFormat = "fixed_price" | "auction" | "unknown";
-export type EbayListingManagement = "inventory_api" | "trading_api" | "demo";
+export type EbayListingManagement = "inventory_api" | "trading_api";
 
 export type EbayListingSummary = {
   id: string;
@@ -50,8 +50,6 @@ export type EbayListingPatch = {
 export type EbayListingsResult = {
   listings: EbayListingSummary[];
   total: number;
-  source: "demo" | "ebay";
-  demo: boolean;
   fetchedAt: string;
   note: string;
 };
@@ -59,7 +57,6 @@ export type EbayListingsResult = {
 export type EbayEndResult = {
   listingId: string;
   endedAt: string;
-  demo: boolean;
   message: string;
 };
 
@@ -85,19 +82,18 @@ export type EbayDraftPricing = {
   quickSaleCents: number;
   highCents: number;
   suggestedPriceCents: number;
-  researchSource: "demo" | "ebay_browse";
+  researchSource: "ebay_browse";
   compCount: number;
   conditionMultiplier: number;
   rationale: string[];
 };
 
-export type EbayDraftSource = "demo" | "opencode" | "openrouter" | "openai" | "manual";
+export type EbayDraftSource = "opencode" | "openrouter" | "openai" | "manual";
 
 export type EbayListingAiEditDraft = {
   listingId: string;
   generatedAt: string;
   source: EbayDraftSource;
-  demo: boolean;
   modelLabel: string;
   current: {
     title: string;
@@ -139,17 +135,13 @@ export type ListingRevisionInput = {
 export interface ListingRevisionProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo: boolean;
   revise(input: ListingRevisionInput): Promise<ListingRevisionProposal>;
 }
 
 export interface EbayInventoryGateway {
-  readonly mode: "demo" | "live";
   list(): Promise<EbayListingsResult>;
   get(listingId: string): Promise<EbayListingDetail>;
   revise(listingId: string, patch: EbayListingPatch): Promise<EbayListingDetail>;
   end(listingId: string): Promise<EbayEndResult>;
   aiEdit(listingId: string): Promise<EbayListingAiEditDraft>;
-  /** Demo gateway only: restores the simulated seller account to seed state. */
-  reset?(): void;
 }

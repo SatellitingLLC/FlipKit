@@ -149,7 +149,7 @@ describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () =
     });
 
     const provider = new EbayBrowseResearchProvider(makeEbayConfig(clientId));
-    expect(provider.demo).toBe(false);
+    expect(provider).not.toHaveProperty("demo");
     const research = await provider.research({
       query: "Nikon FG-20 35mm film camera",
       category: "Cameras & Photo > Film Cameras",
@@ -157,7 +157,7 @@ describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () =
     });
 
     expect(research.source).toBe("ebay_browse");
-    expect(research.demo).toBe(false);
+    expect(research).not.toHaveProperty("demo");
     expect(research.compType).toBe("active");
     expect(research.comps).toHaveLength(3);
     expect(
@@ -219,7 +219,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       categoryId: "15230",
       shippingStrategy,
       source: "manual" as const,
-      demo: false,
     };
     return {
       item,
@@ -276,7 +275,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
 
     expect(publication).toMatchObject({
       marketplace: "ebay",
-      mode: "live",
       status: "published",
       externalId: "listing-456",
       listingUrl: "https://sandbox.ebay.com/itm/listing-456",
@@ -406,7 +404,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     const publication = await adapter.publish(cameraPublicationRequest());
     expect(publication).toMatchObject({
       marketplace: "ebay",
-      mode: "live",
       status: "published",
       externalId: "555",
       listingUrl: "https://sandbox.ebay.com/itm/555",
@@ -433,7 +430,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
     const publication = await adapter.publish(cameraPublicationRequest());
     expect(publication).toMatchObject({
-      mode: "live",
       status: "published",
       externalId: "555",
       error: null,
@@ -463,7 +459,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
           ...request.item,
           publication: {
             marketplace: "ebay",
-            mode: "live",
             status: "published",
             externalId: "555",
             listingUrl: "https://sandbox.ebay.com/itm/555",
@@ -498,7 +493,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
           ...request.item,
           publication: {
             marketplace: "ebay",
-            mode: "live",
             status: "published",
             externalId: "555",
             listingUrl: "https://sandbox.ebay.com/itm/555",
@@ -599,7 +593,9 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     await expect(failure).rejects.toMatchObject({
       code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED",
       status: 409,
-      message: expect.stringContaining("EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID"),
+      message: expect.stringContaining(
+        "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+      ),
     });
     await expect(failure).rejects.toThrow("buyer-pays");
     expect(fn).not.toHaveBeenCalled();
@@ -662,22 +658,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     await expect(failure).rejects.toThrow("Category 99999 is invalid.");
   });
 
-  it("rejects demo-only drafts before any eBay request", async () => {
-    const clientId = unique("sell-demo-draft");
-    const { fn } = stubFetch(() => ({ status: 500 }));
-    const request = cameraPublicationRequest();
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const failure = adapter.publish({
-      ...request,
-      listing: { ...request.listing, demo: true, source: "demo" },
-    });
-    await expect(failure).rejects.toMatchObject({
-      code: "EBAY_DEMO_DRAFT_LIVE_PUBLISH",
-      status: 400,
-    });
-    expect(fn).not.toHaveBeenCalled();
-  });
-
   it("ignores offers returned for a different SKU during reconciliation", async () => {
     const clientId = unique("sell-sku-mismatch");
     const { calls } = installSellMock(clientId, {
@@ -710,7 +690,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
         ...request.item,
         publication: {
           marketplace: "ebay",
-          mode: "live",
           status: "ended",
           externalId: "555",
           listingUrl: "https://sandbox.ebay.com/itm/555",

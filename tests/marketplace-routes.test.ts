@@ -121,7 +121,6 @@ const cameraSeed: SampleSeed = {
 
 const livePublication: MarketplacePublication = {
   marketplace: "ebay",
-  mode: "live",
   status: "published",
   externalId: "1234567890123",
   listingUrl: "https://sandbox.ebay.com/itm/1234567890123",
@@ -172,7 +171,6 @@ function sampleItem(overrides: Partial<InventoryItem> = {}): InventoryItem {
       categoryId: "15230",
       status: "ready",
       source: "manual",
-      demo: false,
     },
     ...overrides,
   };
@@ -314,7 +312,6 @@ beforeEach(() => {
   mocks.resolveMarketplaceAdapter.mockReturnValue({
     id: "ebay",
     label: "eBay Sell API",
-    mode: "live",
     configured: true,
     publish: mocks.adapterPublish,
   });
@@ -328,15 +325,16 @@ beforeEach(() => {
   mocks.endEbayListing.mockResolvedValue({
     listingId: LISTING_ID,
     endedAt: NOW.toISOString(),
-    demo: false,
     message: `Ended eBay listing ${LISTING_ID}.`,
   });
   mocks.resolveListingRevisionProvider.mockReturnValue({
-    id: "demo",
-    label: "Demo listing refresh",
-    demo: true,
+    id: "opencode",
+    label: "OpenCode Console listing refresh",
   });
-  mocks.resolveResearchProvider.mockReturnValue({ id: "demo", demo: true });
+  mocks.resolveResearchProvider.mockReturnValue({
+    id: "ebay_browse",
+    label: "eBay Browse API",
+  });
   mocks.generateEbayListingEditDraft.mockResolvedValue({ listingId: LISTING_ID });
 });
 
@@ -520,26 +518,6 @@ describe("POST /api/marketplace/publish server-side persistence", () => {
     },
   );
 
-  it("marks the item demo_listed for demo adapter publications", async () => {
-    const demoPublication: MarketplacePublication = {
-      ...livePublication,
-      mode: "demo",
-      status: "demo_only",
-      externalId: "DEMO-CAMERA-1",
-      listingUrl: null,
-      message: "Demo only — nothing was sent to eBay.",
-    };
-    mocks.adapterPublish.mockResolvedValueOnce(demoPublication);
-
-    const res = await publishPOST(makeRequest(publishBody()));
-    expect(res.status).toBe(200);
-    expect(mocks.inventoryUpdate).toHaveBeenCalledWith(
-      OWNER_ID,
-      currentItem.id,
-      expect.objectContaining({ publication: demoPublication, status: "demo_listed" }),
-    );
-  });
-
   it("returns a safe 500 when persistence fails, and a retry persists the recovered publication", async () => {
     const item = sampleItem();
     currentItem = item;
@@ -588,53 +566,6 @@ describe("POST /api/marketplace/publish server-side persistence", () => {
     expect(mocks.adapterPublish).not.toHaveBeenCalled();
     expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
   });
-
-  it("allows the demo marketplace route without any seller allowlist", async () => {
-    delete process.env.EBAY_SELLER_USER_IDS;
-    const demoPublication: MarketplacePublication = {
-      ...livePublication,
-      mode: "demo",
-      status: "demo_only",
-      externalId: "DEMO-1",
-      listingUrl: null,
-      message: "Demo only — nothing was sent to eBay.",
-    };
-    mocks.resolveMarketplaceAdapter.mockReturnValue({
-      id: "demo",
-      label: "Demo marketplace",
-      mode: "demo",
-      configured: true,
-      publish: mocks.adapterPublish,
-    });
-    mocks.adapterPublish.mockResolvedValueOnce(demoPublication);
-
-    const res = await publishPOST(makeRequest(publishBody()));
-    expect(res.status).toBe(200);
-    expect((await res.json()).publication).toEqual(demoPublication);
-    expect(mocks.adapterPublish).toHaveBeenCalledTimes(1);
-    expect(mocks.photoListByItem).not.toHaveBeenCalled();
-    expect(mocks.createSignedUrls).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["demo flag", { demo: true, source: "manual" as const }],
-    ["demo source", { demo: false, source: "demo" as const }],
-  ])(
-    "rejects a demo draft on live publish (%s) before calling the adapter",
-    async (_label, override) => {
-      const item = sampleItem();
-      currentItem = item;
-      const demoListing = { ...item.listing!, ...override };
-      const res = await publishPOST(
-        makeRequest({ itemId: item.id, listing: demoListing }),
-      );
-      expect(res.status).toBe(400);
-      expect((await res.json()).error.code).toBe("EBAY_DEMO_DRAFT_LIVE_PUBLISH");
-      expect(mocks.adapterPublish).not.toHaveBeenCalled();
-      expect(mocks.inventoryUpdate).not.toHaveBeenCalled();
-      expect(fakeDb.publication).toBeNull();
-    },
-  );
 
   it("returns authoritative persisted state instead of a stuck 409 for a recorded live publication", async () => {
     currentItem = sampleItem({ publication: livePublication, status: "listed" });
@@ -754,10 +685,6 @@ describe("POST /api/marketplace/publish server-side persistence", () => {
       parentId: null,
       role: "original",
       fileName: "camera.jpg",
-      mimeType: "image/jpeg",
-      width: 1200,
-      height: 1200,
-      sizeBytes: 1024,
       sortOrder: 0,
       createdAt: NOW.toISOString(),
       storagePath: `${OWNER_ID}/${item.id}/camera.jpg`,
@@ -828,7 +755,6 @@ describe("listing lifecycle: publish -> end -> republish reconciliation", () => 
     mocks.endEbayListing.mockResolvedValueOnce({
       listingId,
       endedAt: NOW.toISOString(),
-      demo: false,
       message: `Ended eBay listing ${listingId}.`,
     });
 

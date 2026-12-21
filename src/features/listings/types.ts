@@ -3,7 +3,7 @@ import type { ConditionGrade } from "@/features/condition/types";
 export const listingStatuses = ["draft", "ready"] as const;
 export type ListingStatus = (typeof listingStatuses)[number];
 /** `openai` is retained only so drafts saved by older builds still validate. */
-export type ListingSource = "demo" | "opencode" | "openrouter" | "openai" | "manual";
+export type ListingSource = "opencode" | "openrouter" | "openai" | "manual";
 export type ShippingStrategy = "buyer_pays" | "free_shipping";
 
 export type ListingSpecific = {
@@ -50,8 +50,6 @@ export type ListingGenerationInput = {
   pricing: { recommendedCents: number } | null;
   /** Derived median price so remote requests do not carry the full research payload. */
   researchMedianCents?: number | null;
-  /** In-memory demo items only; never sent over the network. */
-  research?: { stats: { medianCents: number } } | null;
   shipping: {
     package: {
       type: string;
@@ -70,7 +68,6 @@ export type ListingGenerationInput = {
 
 export type ListingDraft = {
   source: ListingSource;
-  demo: boolean;
   generatedAt: string;
   updatedAt: string;
   title: string;
@@ -101,8 +98,7 @@ export type MarketplacePublishClaim = {
 
 export type MarketplacePublication = {
   marketplace: "ebay";
-  mode: "demo" | "live";
-  status: "demo_only" | "published" | "failed" | "ended" | "publishing";
+  status: "published" | "failed" | "ended" | "publishing";
   externalId: string | null;
   listingUrl: string | null;
   publishedAt: string;
@@ -125,6 +121,5 @@ export type ListingReadinessCheck = {
 export interface ListingGenerationProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo: boolean;
   generate(item: ListingGenerationInput): Promise<ListingDraft>;
 }

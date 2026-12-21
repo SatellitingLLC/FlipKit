@@ -83,7 +83,6 @@ const JSON_SCHEMA = {
 export class GatewayListingProvider implements ListingGenerationProvider {
   readonly id: string;
   readonly label: string;
-  readonly demo = false;
 
   constructor(private readonly config: AiGatewayConfig) {
     this.id = config.provider;
@@ -94,7 +93,7 @@ export class GatewayListingProvider implements ListingGenerationProvider {
     const grade = conditionGradeMeta[item.conditionGrade];
     const priceCents = listingPriceForItem(item);
     const shipping = item.shipping;
-    // Live generation requires explicit package measurements/shipping; never demo defaults.
+    // Generation requires explicit package measurements/shipping; never synthetic defaults.
     const packageInfo = defaultListingPackage(item);
 
     const listingContext = {
@@ -168,7 +167,6 @@ export class GatewayListingProvider implements ListingGenerationProvider {
 
     return {
       source: this.config.provider,
-      demo: false,
       generatedAt: now,
       updatedAt: now,
       title,
