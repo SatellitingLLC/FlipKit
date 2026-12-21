@@ -599,7 +599,9 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     await expect(failure).rejects.toMatchObject({
       code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED",
       status: 409,
-      message: expect.stringContaining("EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID"),
+      message: expect.stringContaining(
+        "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+      ),
     });
     await expect(failure).rejects.toThrow("buyer-pays");
     expect(fn).not.toHaveBeenCalled();

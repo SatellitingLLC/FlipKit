@@ -11,15 +11,17 @@ routes.
 - Supabase Auth, Postgres (RLS), and private Storage (`item-photos` bucket).
 - Deployed on Vercel (Node 24); the app is always a deployed Supabase application.
 - Supabase env vars (`SUPABASE_URL`, `SUPABASE_ANON_KEY`) are required for auth and
-  storage. Explicit `*_PROVIDER=demo` values remain supported for deployed
-  preview/demo testing and must stay clearly labeled in UI and provider status.
+  storage. Providers are live-only: AI uses OpenCode Console, while research and
+  marketplace always use live eBay APIs and fail closed when credentials are missing.
+  Do not add demo providers or synthetic fallback selections.
 
 ## Repo layout and boundaries
 
 - `src/app/**` — App Router pages, layouts, and API route handlers. Handlers
   authenticate, validate, call feature/server services, and return `jsonOk`/`jsonError`.
-- `src/features/*` — domain types, pure logic, demo providers, Supabase repositories,
-  and UI components. Cross-feature reuse goes through exported types/helpers.
+- `src/features/*` — domain types, pure logic, live providers/adapters, Supabase
+  repositories, and UI components. Cross-feature reuse goes through exported
+  types/helpers.
 - `src/server/**` — server-only adapters and services (AI gateways, eBay clients,
   Sharp enhancement, provider resolution, account/storage cleanup, audit, rate limit,
   HTTP helpers). Never import `server-only` modules or server config into client code.
@@ -31,15 +33,27 @@ routes.
 
 ## Configuration rules (strict and fail-closed)
 
-- Provider enums are strict after trim/case-normalization and fail closed when unset
-  or invalid: `AI_PROVIDER`/`LISTING_PROVIDER` (`auto|opencode|openrouter|demo`),
-  `RESEARCH_PROVIDER` (`ebay_browse|demo`), `MARKETPLACE_PROVIDER` (`ebay|demo`).
-  `EBAY_ENVIRONMENT` must be explicitly `sandbox` or `production` for live eBay.
-- AI `auto` routes production to OpenRouter; non-production and Vercel Preview
-  (`VERCEL_ENV=preview`, even though Preview sets `NODE_ENV=production`) route to
-  OpenCode Console when `OPENCODE_API_KEY` is set. Missing keys report the provider
-  unconfigured and routes fail closed (HTTP 503) unless an explicit `demo` is set.
-  Legacy `OPENAI_*` env vars and the legacy `openai` provider alias are rejected.
+- AI provider enums are strict after trim/case-normalization and fail closed when unset
+  or invalid: `AI_PROVIDER`/`LISTING_PROVIDER` accept `auto|opencode|openrouter`.
+  OpenCode Console is the documented/configured gateway (`.env.example` and `SETUP.md`
+  configure explicit `opencode`); the OpenRouter production code path is retained for
+  future use but must stay out of the env guide. There are no demo choices. Legacy
+  `OPENAI_*` env vars and the legacy `openai` provider alias are rejected. Missing
+  keys report the provider unconfigured and routes fail closed (HTTP 503) with no
+  fallback. `auto` routing code remains environment-aware (production OpenRouter,
+  non-production/Preview OpenCode via `VERCEL_ENV=preview`).
+- `RESEARCH_PROVIDER` and `MARKETPLACE_PROVIDER` selectors are removed entirely:
+  research is always eBay Browse and marketplace is always live eBay, failing closed
+  when credentials are missing.
+- `EBAY_ENVIRONMENT` must be explicitly `sandbox` or `production` for live eBay. Read
+  scoped eBay settings only from the active prefix `EBAY_SANDBOX_` or
+  `EBAY_PRODUCTION_` + `CLIENT_ID`, `CLIENT_SECRET`, `REFRESH_TOKEN`,
+  `FULFILLMENT_POLICY_ID`, `FREE_SHIPPING_FULFILLMENT_POLICY_ID`,
+  `PAYMENT_POLICY_ID`, `RETURN_POLICY_ID`, `MERCHANT_LOCATION_KEY`. Both blocks may
+  sit in env and only `EBAY_ENVIRONMENT` switches between them; never read legacy
+  unsuffixed eBay keys. Shared keys stay `EBAY_SELLER_USER_IDS`,
+  `EBAY_MARKETPLACE_ID`, `EBAY_TRADING_COMPATIBILITY_LEVEL`. Status notes/envVars and
+  errors must name the active prefixed variables.
 - Supabase public keys: accept `SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
   `SUPABASE_PUBLISHABLE_KEY`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; reject
   `service_role` JWT / `sb_secret_` keys from the public slot. `SUPABASE_SERVICE_ROLE_KEY`
@@ -93,11 +107,11 @@ routes.
 - Live shipping estimates require packed weight and positive box dimensions:
   `recommendShipping`/`buildPackage` throw `ValidationError` (400) when missing,
   `attachShipping` sets `shipping: null`, and the pipeline records a warning. Live
-  listing generation fails fast before an AI call without a package; only explicit
-  `allowDemoFallback` may use demo defaults (for labeled demo providers).
+  listing generation fails fast before an AI call without a package; never substitute
+  synthetic or demo package defaults.
 - AI gateway session header: `OPENCODE_SESSION_ID` is sent as `x-opencode-session`
   only when explicitly set (no shared static default). OpenCode gateway role is
-  `"preview"`; OpenRouter role is `"production"`.
+  `"preview"`; retained OpenRouter role is `"production"`.
 - CSP and explicit HSTS are set in `next.config.ts`; `/api/health` is liveness,
   `/api/ready` checks Supabase with a short timeout and returns 503 when degraded.
 

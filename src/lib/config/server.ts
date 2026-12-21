@@ -165,7 +165,7 @@ export function getSignupEnabled(): boolean {
 // ---------------------------------------------------------------------------
 
 export type AiProviderId = "opencode" | "openrouter";
-export type AiProviderChoice = "auto" | "demo" | AiProviderId;
+export type AiProviderChoice = "auto" | AiProviderId;
 
 export type AiGatewayConfig = {
   provider: AiProviderId;
@@ -204,7 +204,6 @@ const AI_PROVIDER_CHOICES: readonly AiProviderChoice[] = [
   "auto",
   "opencode",
   "openrouter",
-  "demo",
 ];
 
 /**
@@ -309,10 +308,10 @@ export type ResolvedAiProvider =
       error: string;
     }
   | {
-      /** Provider that will actually serve requests. `demo` is only used when explicitly selected. */
-      provider: "demo" | AiProviderId;
-      /** Live provider chosen by auto/explicit routing. Null when demo is selected explicitly. */
-      intended: AiProviderId | null;
+      /** Live provider that will actually serve requests. */
+      provider: AiProviderId;
+      /** Live provider chosen by auto/explicit routing. */
+      intended: AiProviderId;
       explicit: boolean;
       error: null;
     };
@@ -329,9 +328,6 @@ export function resolveAiProviderId(
       explicit: false,
       error: selection.issue,
     };
-  }
-  if (selection.value === "demo") {
-    return { provider: "demo", intended: null, explicit: true, error: null };
   }
   if (selection.value === "opencode" || selection.value === "openrouter") {
     return {
@@ -364,18 +360,6 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
     };
   }
 
-  if (resolved.provider === "demo") {
-    const label = kind === "analysis" ? "Demo catalog analysis" : "Demo listing writer";
-    return {
-      id: "demo",
-      label,
-      demo: true,
-      configured: true,
-      note: `Demo provider explicitly selected. ${kind === "analysis" ? "Analysis is deterministic and never inspects photo pixels." : "Drafts are generated deterministically from your item fields."}`,
-      envVars: [],
-    };
-  }
-
   const provider = resolved.provider;
   const config = getAiGatewayConfig(provider);
   const labelName = provider === "opencode" ? "OpenCode Console" : "OpenRouter";
@@ -399,6 +383,26 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
 // ---------------------------------------------------------------------------
 
 export type EbayEnvironment = "production" | "sandbox";
+
+export const EBAY_ENVIRONMENT_SCOPED_KEYS = [
+  "CLIENT_ID",
+  "CLIENT_SECRET",
+  "REFRESH_TOKEN",
+  "FULFILLMENT_POLICY_ID",
+  "FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+  "PAYMENT_POLICY_ID",
+  "RETURN_POLICY_ID",
+  "MERCHANT_LOCATION_KEY",
+] as const;
+
+export type EbayEnvironmentScopedKey = (typeof EBAY_ENVIRONMENT_SCOPED_KEYS)[number];
+
+export function ebayEnvVarName(
+  environment: EbayEnvironment,
+  key: EbayEnvironmentScopedKey,
+): string {
+  return environment === "sandbox" ? `EBAY_SANDBOX_${key}` : `EBAY_PRODUCTION_${key}`;
+}
 
 function parseEbayEnvironment(): EnvParseResult<EbayEnvironment> {
   return parseEnumValue(
@@ -447,14 +451,18 @@ export function getEbayConfig(): EbayConfig {
   const environment: EbayEnvironment = environmentParsed.ok
     ? environmentParsed.value
     : "production";
-  const clientId = env("EBAY_CLIENT_ID");
-  const clientSecret = env("EBAY_CLIENT_SECRET");
-  const refreshToken = env("EBAY_REFRESH_TOKEN");
-  const fulfillmentPolicyId = env("EBAY_FULFILLMENT_POLICY_ID");
-  const freeShippingFulfillmentPolicyId = env("EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID");
-  const paymentPolicyId = env("EBAY_PAYMENT_POLICY_ID");
-  const returnPolicyId = env("EBAY_RETURN_POLICY_ID");
-  const merchantLocationKey = env("EBAY_MERCHANT_LOCATION_KEY");
+  const scopedEnv = (key: EbayEnvironmentScopedKey): string | undefined =>
+    environmentParsed.ok ? env(ebayEnvVarName(environment, key)) : undefined;
+  const clientId = scopedEnv("CLIENT_ID");
+  const clientSecret = scopedEnv("CLIENT_SECRET");
+  const refreshToken = scopedEnv("REFRESH_TOKEN");
+  const fulfillmentPolicyId = scopedEnv("FULFILLMENT_POLICY_ID");
+  const freeShippingFulfillmentPolicyId = scopedEnv(
+    "FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+  );
+  const paymentPolicyId = scopedEnv("PAYMENT_POLICY_ID");
+  const returnPolicyId = scopedEnv("RETURN_POLICY_ID");
+  const merchantLocationKey = scopedEnv("MERCHANT_LOCATION_KEY");
   const marketplaceId = env("EBAY_MARKETPLACE_ID") ?? "EBAY_US";
   const sellerConfigured = getAuthorizedEbaySellerUserIds().length > 0;
   const researchConfigured = Boolean(environmentConfigured && clientId && clientSecret);
@@ -494,55 +502,28 @@ export function getEbayConfig(): EbayConfig {
   };
 }
 
-export type ResearchProviderChoice = "ebay_browse" | "demo";
-export type MarketplaceProviderChoice = "ebay" | "demo";
-
-export function getResearchProviderSelection(): EnvParseResult<ResearchProviderChoice> {
-  return parseEnumValue(
-    env("RESEARCH_PROVIDER"),
-    ["ebay_browse", "demo"] as const,
-    "RESEARCH_PROVIDER",
-  );
-}
-
-export function getMarketplaceProviderSelection(): EnvParseResult<MarketplaceProviderChoice> {
-  return parseEnumValue(
-    env("MARKETPLACE_PROVIDER"),
-    ["ebay", "demo"] as const,
-    "MARKETPLACE_PROVIDER",
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Public runtime configuration (browser-safe)
 // ---------------------------------------------------------------------------
 
 function getResearchProviderStatus(): ProviderStatus {
-  const selection = getResearchProviderSelection();
-  if (!selection.ok) {
+  const ebay = getEbayConfig();
+  const clientIdVar = ebayEnvVarName(ebay.environment, "CLIENT_ID");
+  const clientSecretVar = ebayEnvVarName(ebay.environment, "CLIENT_SECRET");
+  const envVars = ["EBAY_ENVIRONMENT", clientIdVar, clientSecretVar];
+  if (!ebay.environmentConfigured) {
     return {
-      id: "invalid",
-      label: "eBay research configuration invalid",
+      id: "ebay_browse",
+      label: "eBay Browse API",
       demo: false,
       configured: false,
-      note: selection.issue,
-      envVars: ["RESEARCH_PROVIDER"],
+      note:
+        ebay.environmentIssue ??
+        "EBAY_ENVIRONMENT is required and must be sandbox or production.",
+      envVars,
     };
   }
-  if (selection.value === "demo") {
-    return {
-      id: "demo",
-      label: "Demo comps",
-      demo: true,
-      configured: true,
-      note: "Demo comps explicitly enabled. Not live marketplace data.",
-      envVars: ["RESEARCH_PROVIDER"],
-    };
-  }
-  const ebay = getEbayConfig();
-  const missing = ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET"].filter((name) => !env(name));
-  const issues = [...missing];
-  if (!ebay.environmentConfigured) issues.push("EBAY_ENVIRONMENT");
+  const missing = [clientIdVar, clientSecretVar].filter((name) => !env(name));
   return {
     id: "ebay_browse",
     label: "eBay Browse API",
@@ -550,77 +531,60 @@ function getResearchProviderStatus(): ProviderStatus {
     configured: ebay.researchConfigured,
     note: ebay.researchConfigured
       ? "Returns live active eBay listings — not sold comps. Not verified by FlipKit until your first live request."
-      : ebay.environmentIssue && missing.length === 0
-        ? ebay.environmentIssue
-        : `Add the missing eBay settings on the server: ${issues.join(", ")}.`,
-    envVars: [
-      "RESEARCH_PROVIDER",
-      "EBAY_CLIENT_ID",
-      "EBAY_CLIENT_SECRET",
-      "EBAY_ENVIRONMENT",
-    ],
+      : `Add the missing eBay research settings for the ${ebay.environment} environment on the server: ${missing.join(", ")}.`,
+    envVars,
   };
 }
 
 function getMarketplaceProviderStatus(): ProviderStatus {
-  const selection = getMarketplaceProviderSelection();
-  if (!selection.ok) {
+  const ebay = getEbayConfig();
+  const envName = (key: EbayEnvironmentScopedKey) =>
+    ebayEnvVarName(ebay.environment, key);
+  const envVars = [
+    "EBAY_ENVIRONMENT",
+    envName("CLIENT_ID"),
+    envName("CLIENT_SECRET"),
+    envName("REFRESH_TOKEN"),
+    envName("FULFILLMENT_POLICY_ID"),
+    envName("FREE_SHIPPING_FULFILLMENT_POLICY_ID"),
+    envName("PAYMENT_POLICY_ID"),
+    envName("RETURN_POLICY_ID"),
+    envName("MERCHANT_LOCATION_KEY"),
+    "EBAY_MARKETPLACE_ID",
+    "EBAY_TRADING_COMPATIBILITY_LEVEL",
+    "EBAY_SELLER_USER_IDS",
+  ];
+  if (!ebay.environmentConfigured) {
     return {
-      id: "invalid",
-      label: "Marketplace configuration invalid",
+      id: "ebay",
+      label: "eBay Sell + Trading APIs",
       demo: false,
       configured: false,
-      note: selection.issue,
-      envVars: ["MARKETPLACE_PROVIDER"],
+      note:
+        ebay.environmentIssue ??
+        "EBAY_ENVIRONMENT is required and must be sandbox or production.",
+      envVars,
     };
   }
-  if (selection.value === "demo") {
-    return {
-      id: "demo",
-      label: "Demo marketplace",
-      demo: true,
-      configured: true,
-      note: "Demo marketplace explicitly enabled. Nothing is sent to eBay.",
-      envVars: ["MARKETPLACE_PROVIDER"],
-    };
-  }
-  const ebay = getEbayConfig();
   const missing = [
-    "EBAY_CLIENT_ID",
-    "EBAY_CLIENT_SECRET",
-    "EBAY_REFRESH_TOKEN",
-    "EBAY_FULFILLMENT_POLICY_ID",
-    "EBAY_PAYMENT_POLICY_ID",
-    "EBAY_RETURN_POLICY_ID",
-    "EBAY_MERCHANT_LOCATION_KEY",
+    envName("CLIENT_ID"),
+    envName("CLIENT_SECRET"),
+    envName("REFRESH_TOKEN"),
+    envName("FULFILLMENT_POLICY_ID"),
+    envName("PAYMENT_POLICY_ID"),
+    envName("RETURN_POLICY_ID"),
+    envName("MERCHANT_LOCATION_KEY"),
     "EBAY_SELLER_USER_IDS",
   ].filter((name) => !env(name));
-  if (!ebay.environmentConfigured) missing.push("EBAY_ENVIRONMENT");
   return {
     id: "ebay",
     label: "eBay Sell + Trading APIs",
     demo: false,
     configured: ebay.publishConfigured,
     note: ebay.publishConfigured
-      ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Publishing uses the configured eBay business policies; free-shipping drafts require EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID. Not verified until your first live call — test in sandbox with a low-risk listing first.`
-      : !ebay.environmentConfigured && missing.length === 1
-        ? (ebay.environmentIssue ?? "EBAY_ENVIRONMENT is invalid.")
-        : `Add the missing eBay Sell settings on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
-    envVars: [
-      "MARKETPLACE_PROVIDER",
-      "EBAY_CLIENT_ID",
-      "EBAY_CLIENT_SECRET",
-      "EBAY_REFRESH_TOKEN",
-      "EBAY_FULFILLMENT_POLICY_ID",
-      "EBAY_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
-      "EBAY_PAYMENT_POLICY_ID",
-      "EBAY_RETURN_POLICY_ID",
-      "EBAY_MERCHANT_LOCATION_KEY",
-      "EBAY_MARKETPLACE_ID",
-      "EBAY_ENVIRONMENT",
-      "EBAY_TRADING_COMPATIBILITY_LEVEL",
-      "EBAY_SELLER_USER_IDS",
-    ],
+      ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Publishing uses the configured eBay business policies; free-shipping drafts require ${envName("FREE_SHIPPING_FULFILLMENT_POLICY_ID")}. Not verified until your first live call — test in sandbox with a low-risk listing first.`
+      : `Add the missing eBay Sell settings for the ${ebay.environment} environment on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
+    envVars,
   };
 }
 
