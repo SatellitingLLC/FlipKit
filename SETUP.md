@@ -6,12 +6,12 @@ never commit `.env*` files (only `.env.example` is tracked) or real credentials.
 
 ## Environment matrix (keep credentials isolated)
 
-| Set             | Production (`VERCEL_ENV=production`)                                                                                              | Preview (`VERCEL_ENV=preview`)                                                | Development (`VERCEL_ENV=development`) |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------- |
-| Supabase        | Production project URL + anon/publishable key; optional service-role key only if account erasure is enabled                       | Use a **separate** Supabase project/branch, never production service-role key | Optional separate dev project          |
-| AI              | OpenCode Console (`OPENCODE_API_KEY`; explicit `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`)                               | Separate OpenCode key for preview with the same explicit providers            | OpenCode key with explicit providers   |
-| eBay            | Active `EBAY_PRODUCTION_*` block only after sandbox verification                                                                  | Active `EBAY_SANDBOX_*` block only, never production refresh token            | Sandbox block                          |
-| Required config | `AI_PROVIDER`, `LISTING_PROVIDER`, `EBAY_ENVIRONMENT` (`sandbox` or `production`) for live eBay; research/marketplace always eBay | Same strict values                                                            | Same strict values                     |
+| Set             | Production (`VERCEL_ENV=production`)                                                                                          | Preview (`VERCEL_ENV=preview`)                                          | Development (`VERCEL_ENV=development`) |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- |
+| Supabase        | Production project URL + publishable key; optional secret key only if account erasure is enabled                              | Use a **separate** Supabase project/branch, never production secret key | Optional separate dev project          |
+| AI              | OpenCode Console (`OPENCODE_API_KEY`; explicit `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`)                           | Separate OpenCode key for preview with the same explicit providers      | OpenCode key with explicit providers   |
+| eBay            | Active `EBAY_PRODUCTION_*` block only after sandbox verification                                                              | Active `EBAY_SANDBOX_*` block only, never production refresh token      | Sandbox block                          |
+| Required config | `AI_PROVIDER`, `LISTING_PROVIDER`, `EBAY_API_ENV` (`sandbox` or `production`) for live eBay; research/marketplace always eBay | Same strict values                                                      | Same strict values                     |
 
 Never share production Supabase/OpenCode/eBay credentials with Preview deployments.
 Provider selections are strict after trim/case-normalization; unset/invalid values fail
@@ -23,17 +23,15 @@ changes require a redeploy.
 
 eBay credentials are environment-scoped: both `EBAY_SANDBOX_*` and
 `EBAY_PRODUCTION_*` blocks can sit in the environment at once, and the single string
-`EBAY_ENVIRONMENT=sandbox|production` selects which block is active. There is no
-legacy unsuffixed key fallback; research and marketplace are always live eBay APIs.
+`EBAY_API_ENV=sandbox|production` selects which block is active. There is no legacy
+unsuffixed key fallback; research and marketplace are always live eBay APIs.
 
 ## 1. Supabase set (required)
 
 1. Create a project in the [Supabase dashboard](https://supabase.com/dashboard).
 2. Open **Project Settings → API** (or **Data API**) and copy:
-   - **Project URL** → `SUPABASE_URL`
-   - **anon / publishable key** → `SUPABASE_ANON_KEY` (aliases accepted:
-     `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`,
-     `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
+   - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
+   - **Publishable key** → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
      Service-role JWTs and `sb_secret_` values are rejected from this public slot.
 3. Apply all four migrations **in order in the Supabase SQL Editor** — this project
    uses the SQL Editor setup path only (no CLI config/link/push):
@@ -59,13 +57,13 @@ legacy unsuffixed key fallback; research and marketplace are always live eBay AP
    the app signup UI; Supabase Auth is the enforcement point.
 6. Find a user's Supabase UUID in **Authentication → Users** (select user → copy
    User UID) for `EBAY_SELLER_USER_IDS`.
-7. **Optional server-only service role (required only for account erasure):**
-   - In Supabase **Project Settings → API**, copy the `service_role` secret (or
-     create an `sb_secret_...` key) → `SUPABASE_SERVICE_ROLE_KEY`.
+7. **Optional server-only secret key (required only for account erasure):**
+   - In Supabase **Project Settings → API**, copy the secret key (or legacy
+     `service_role` secret) → `SUPABASE_SECRET_KEY`.
    - Add it only to the Vercel environment where `DELETE /api/account` will be used;
      never expose it to browser/public config, and never share it with previews.
    - If absent/invalid, account deletion fails closed with HTTP 503 before touching
-     any data. The key is validated to be a service-role/secret key, not an anon key.
+     any data. The key is validated to be a secret key, not a publishable key.
 
 ## 2. Vercel set
 
@@ -74,12 +72,12 @@ legacy unsuffixed key fallback; research and marketplace are always live eBay AP
    **Next.js** framework defaults.
 3. In **Project Settings → Environment Variables**, add variables for **Production**,
    **Preview**, and **Development** separately following the matrix above:
-   - Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AI_PROVIDER=opencode`,
-     `LISTING_PROVIDER=opencode`, `OPENCODE_API_KEY`, and `EBAY_ENVIRONMENT` plus the
-     active environment-scoped eBay block if using live eBay.
-   - Optional: `SUPABASE_SERVICE_ROLE_KEY` (server-only, account deletion),
+   - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
+     `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`, `OPENCODE_API_KEY`, and
+     `EBAY_API_ENV` plus the active environment-scoped eBay block if using live eBay.
+   - Optional: `SUPABASE_SECRET_KEY` (server-only, account deletion),
      `AUTH_SIGNUP_ENABLED=false`, and OpenCode defaults (`OPENCODE_MODEL`,
-     `OPENCODE_BASE_URL`), plus the shared eBay settings (`EBAY_SELLER_USER_IDS`,
+     `OPENCODE_SESSION_ID`), plus the shared eBay settings (`EBAY_SELLER_USER_IDS`,
      `EBAY_MARKETPLACE_ID`, `EBAY_TRADING_COMPATIBILITY_LEVEL`).
 4. Deploy. Use **preview deployments** for testing before promoting to production;
    add each preview domain to Supabase Authentication redirect URLs.
@@ -102,14 +100,13 @@ OPENCODE_API_KEY=<your key>
 
 1. Create an [OpenCode Console](https://opencode.ai) API key and set it as
    `OPENCODE_API_KEY`.
-2. Optional OpenCode defaults:
+2. Optional OpenCode settings:
    - `OPENCODE_MODEL` (default `gpt-6-luna`; shared by analysis vision and listing text).
-   - `OPENCODE_BASE_URL` (default `https://opencode.ai/inference/openai/v1`).
    - `OPENCODE_SESSION_ID` (sent as `x-opencode-session` only when explicitly set; no
      shared static default).
+   - The OpenCode Console base URL is fixed at `https://opencode.ai/inference/openai/v1`.
 3. Keep `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode`. Unset/invalid values
-   fail closed as unconfigured; legacy `openai` and `OPENAI_*` env vars are rejected or
-   ignored. Providers are live-only.
+   fail closed as unconfigured. Providers are live-only.
 4. Request privacy/limits: `POST /api/ai/analyze` accepts only `{ itemId, photoIds
 (≤4), hint (≤240), photoCount }` (ids-only; images are loaded server-side by id);
    `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput`
@@ -126,9 +123,13 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
    **Cert ID (Client Secret)** into the sandbox block:
    `EBAY_SANDBOX_CLIENT_ID` and `EBAY_SANDBOX_CLIENT_SECRET`.
 2. In the keyset's **User Tokens / Auth Accepted URL** configuration, set the
-   Auth Accepted URL (e.g., `https://<your-domain>/auth/callback` or a dedicated
-   local callback page you control) and note the **RuName** (Redirect URI alias).
-   The RuName — not the raw callback URL — is passed as `redirect_uri` to eBay OAuth.
+   Auth Accepted URL and Auth Declined URL to FlipKit's callback page:
+   `https://<your-vercel-domain>/ebay/callback`, and set the Privacy Policy URL
+   to `https://<your-vercel-domain>/privacy`. Note the **RuName** (Redirect URI
+   alias). The RuName — not the raw callback URL — is passed as `redirect_uri` to
+   eBay OAuth. FlipKit's `/ebay/callback` page displays the short-lived authorization
+   code for the one-time token exchange; do not use `/auth/callback` for eBay, as
+   that route is reserved for Supabase Auth.
 3. Open the consent URL in a browser as the sandbox seller:
    - Sandbox: `https://auth.sandbox.ebay.com/oauth2/authorize?client_id=<AppID>&redirect_uri=<RuName>&response_type=code&scope=<space-separated scopes>&state=<random>`
    - Production (only after sandbox verification):
@@ -159,7 +160,7 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
      in Vercel env vars simultaneously. Shared settings are
      `EBAY_MARKETPLACE_ID=EBAY_US` (default) and
      `EBAY_TRADING_COMPATIBILITY_LEVEL=1323` (default). Set
-     `EBAY_ENVIRONMENT=sandbox` (or `production` only after verification) as the single
+     `EBAY_API_ENV=sandbox` (or `production` only after verification) as the single
      switch; there is no unsuffixed legacy fallback.
 6. Add allowed Supabase user UUID(s) (from Authentication → Users) as a
    comma/whitespace-separated list in `EBAY_SELLER_USER_IDS`. Missing allowlist =
@@ -167,7 +168,7 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
    users can still use their own inventory, but live eBay actions remain fail-closed
    until their UUID is allowlisted and the active environment block is configured.
 7. **Configured does not equal verified:** all adapters are tested with mocked
-   HTTP/XML only in this repo. Start with `EBAY_ENVIRONMENT=sandbox` and one low-risk
+   HTTP/XML only in this repo. Start with `EBAY_API_ENV=sandbox` and one low-risk
    listing before switching to production. Research and marketplace are live-only.
 
 ## Third-party data flows
@@ -179,20 +180,20 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
 - **eBay** receives OAuth credentials, listing fields (title, description, condition,
   specifics, price/quantity, policy/location IDs, SKU, category ID), and signed photo
   URLs for research/listing/publishing actions. Only the active
-  `EBAY_SANDBOX_*`/`EBAY_PRODUCTION_*` block selected by `EBAY_ENVIRONMENT` is used.
+  `EBAY_SANDBOX_*`/`EBAY_PRODUCTION_*` block selected by `EBAY_API_ENV` is used.
 - No analytics, ads, or other third-party processors are included.
 
 ## Release and rollback
 
 ### Environments and credentials
 
-| Environment | `VERCEL_ENV`                           | AI gateway       | Supabase                                                      | eBay                                   | Notes                                                                                                                                                                          |
-| ----------- | -------------------------------------- | ---------------- | ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Production  | `production`                           | OpenCode Console | Production project                                            | `EBAY_PRODUCTION_*` only after sandbox | Live customer data; restrict access.                                                                                                                                           |
-| Preview     | `preview` (Node `NODE_ENV=production`) | OpenCode Console | Separate staging/preview project **or** isolated preview data | `EBAY_SANDBOX_*` block only            | **Never reuse production Supabase service-role keys, production OpenCode keys, or production eBay seller tokens in Preview.** Use isolated/budgeted keys and a sandbox seller. |
-| Development | `development`                          | OpenCode Console | Local/staging project if used                                 | `EBAY_SANDBOX_*` block if used         | Local CLI is optional; production remains Vercel + Supabase.                                                                                                                   |
+| Environment | `VERCEL_ENV`                           | AI gateway       | Supabase                                                      | eBay                                   | Notes                                                                                                                                                                    |
+| ----------- | -------------------------------------- | ---------------- | ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Production  | `production`                           | OpenCode Console | Production project                                            | `EBAY_PRODUCTION_*` only after sandbox | Live customer data; restrict access.                                                                                                                                     |
+| Preview     | `preview` (Node `NODE_ENV=production`) | OpenCode Console | Separate staging/preview project **or** isolated preview data | `EBAY_SANDBOX_*` block only            | **Never reuse production Supabase secret keys, production OpenCode keys, or production eBay seller tokens in Preview.** Use isolated/budgeted keys and a sandbox seller. |
+| Development | `development`                          | OpenCode Console | Local/staging project if used                                 | `EBAY_SANDBOX_*` block if used         | Local CLI is optional; production remains Vercel + Supabase.                                                                                                             |
 
-- `AI_PROVIDER`/`LISTING_PROVIDER` and `EBAY_ENVIRONMENT` (`sandbox|production`) are
+- `AI_PROVIDER`/`LISTING_PROVIDER` and `EBAY_API_ENV` (`sandbox|production`) are
   strict; unset or invalid values fail closed and show unconfigured status in
   `/api/config`. Configure explicit `opencode` in every environment; providers are
   live-only.
@@ -202,7 +203,7 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   `PAYMENT_POLICY_ID`, `RETURN_POLICY_ID`, and `MERCHANT_LOCATION_KEY`. Shared keys
   are `EBAY_SELLER_USER_IDS`, `EBAY_MARKETPLACE_ID`, and
   `EBAY_TRADING_COMPATIBILITY_LEVEL`. Both blocks can be present; switching
-  `EBAY_ENVIRONMENT` selects one. No unsuffixed fallback is read.
+  `EBAY_API_ENV` selects one. No unsuffixed fallback is read.
 - Research and marketplace always use live eBay and fail closed when the active block
   or allowlist is missing.
 - Apply database migrations in the Supabase SQL Editor **before** deploying code
@@ -246,15 +247,15 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   changes separately if needed and redeploy.
 - **Environment variable rollback:** restore the previous value in Vercel Project
   Settings → Environment Variables and redeploy; values are captured at deploy time.
-  `EBAY_ENVIRONMENT` can be switched back to `sandbox` to stop production eBay actions.
+  `EBAY_API_ENV` can be switched back to `sandbox` to stop production eBay actions.
 - **Database / storage recovery:** Supabase provides backups and Point-in-Time
   Recovery (PITR) depending on plan. Prefer **forward-fix migrations** (additive,
   idempotent) — never rely on destructive down migrations. If a bad migration or
   data loss occurs, restore to a verified backup/PITR point in Supabase (coordinate
   to avoid overwriting new writes) and keep Storage object metadata aligned.
-- **Secret exposure:** revoke/rotate the affected Supabase service-role key, anon
-  key, OpenCode key, or environment-scoped eBay keyset/refresh token immediately in
-  the provider dashboard, update Vercel env vars for each environment, and redeploy.
+- **Secret exposure:** revoke/rotate the affected Supabase secret or publishable key,
+  OpenCode key, or environment-scoped eBay keyset/refresh token immediately in the
+  provider dashboard, update Vercel env vars for each environment, and redeploy.
   If both eBay blocks are configured, rotate the affected block (or both if exposure
   scope is uncertain).
 - **Account erasure failure:** if Storage cleanup fails, the erasure route aborts

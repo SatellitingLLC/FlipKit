@@ -45,7 +45,7 @@ function missingEbayEnvVars(
 }
 
 function ebayEnvironmentMissingMessage(prefix: string, config: EbayServerConfig): string {
-  return `${prefix} ${config.environmentIssue ?? "EBAY_ENVIRONMENT is required and must be sandbox or production."}`;
+  return `${prefix} ${config.environmentIssue ?? "EBAY_API_ENV is required and must be sandbox or production."}`;
 }
 
 export function resolveAiProvider(): AiAnalysisProvider {

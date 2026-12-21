@@ -18,14 +18,12 @@ import { GET as configGET } from "@/app/api/config/route";
 import { GET as healthGET } from "@/app/api/health/route";
 
 const ENV_KEYS = [
-  "SUPABASE_URL",
-  "SUPABASE_ANON_KEY",
+  "NEXT_PUBLIC_SUPABASE_URL",
+  "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
   "AI_PROVIDER",
   "LISTING_PROVIDER",
-  "RESEARCH_PROVIDER",
-  "MARKETPLACE_PROVIDER",
-  "EBAY_ENVIRONMENT",
-  "SUPABASE_SERVICE_ROLE_KEY",
+  "EBAY_API_ENV",
+  "SUPABASE_SECRET_KEY",
 ] as const;
 const saved = new Map<string, string | undefined>();
 
@@ -55,10 +53,10 @@ afterAll(() => {
 
 describe("platform routes", () => {
   it("GET /api/config returns public status without secrets or invalid provider fallthrough", async () => {
-    process.env.SUPABASE_URL = "https://project.supabase.co";
-    process.env.SUPABASE_ANON_KEY = "public-anon-key";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_public_key";
     process.env.AI_PROVIDER = "not-valid";
-    process.env.SUPABASE_SERVICE_ROLE_KEY = "sb_secret_must_never_be_public";
+    process.env.SUPABASE_SECRET_KEY = "sb_secret_must_never_be_public";
     const response = await configGET();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -72,7 +70,7 @@ describe("platform routes", () => {
     });
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("sb_secret_must_never_be_public");
-    expect(serialized).toContain("public-anon-key");
+    expect(serialized).toContain("sb_publishable_public_key");
   });
 
   it("GET /api/health stays a liveness probe without mode/deployment env details", async () => {

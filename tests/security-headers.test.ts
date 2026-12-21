@@ -23,4 +23,14 @@ describe("security headers", () => {
     expect(csp).toContain("connect-src 'self' https://*.supabase.co wss://*.supabase.co");
     expect(csp).not.toContain("unsafe-eval");
   });
+
+  it("keeps the eBay authorization callback response out of shared caches and indexes", async () => {
+    const entries = (await nextConfig.headers?.()) ?? [];
+    const callback = entries.find((entry) => entry.source === "/ebay/callback");
+    const headers = new Map(
+      (callback?.headers ?? []).map((header) => [header.key, header.value]),
+    );
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
+    expect(headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+  });
 });

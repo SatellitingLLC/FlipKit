@@ -30,7 +30,7 @@ function parseEnumValue<T extends string>(
 }
 
 // ---------------------------------------------------------------------------
-// Supabase configuration (public anon/publishable + server-only service role)
+// Supabase configuration (public publishable key + server-only secret key)
 // ---------------------------------------------------------------------------
 
 function decodeBase64Url(value: string): string {
@@ -75,7 +75,7 @@ function isPublicSupabaseKey(key: string): boolean {
 }
 
 function supabaseUrl(): string | undefined {
-  const raw = env("SUPABASE_URL") ?? env("NEXT_PUBLIC_SUPABASE_URL");
+  const raw = env("NEXT_PUBLIC_SUPABASE_URL");
   if (!raw) return undefined;
   try {
     const parsed = new URL(raw);
@@ -87,28 +87,22 @@ function supabaseUrl(): string | undefined {
 }
 
 function getSupabasePublicKeyStatus(): { key: string | null; issue: string | null } {
-  const candidates = [
-    env("SUPABASE_ANON_KEY"),
-    env("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
-    env("SUPABASE_PUBLISHABLE_KEY"),
-    env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"),
-  ].filter((value): value is string => Boolean(value));
-  if (candidates.length === 0) {
+  const key = env("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
+  if (!key) {
     return {
       key: null,
       issue:
-        "Add SUPABASE_URL and SUPABASE_ANON_KEY (or a publishable key) on the server.",
+        "Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY on the server.",
     };
   }
-  const valid = candidates.find((candidate) => isPublicSupabaseKey(candidate));
-  if (!valid) {
+  if (!isPublicSupabaseKey(key)) {
     return {
       key: null,
       issue:
-        "SUPABASE_ANON_KEY must be an anon/publishable key. Service-role or sb_secret_ keys are rejected from public client configuration.",
+        "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY must be a publishable key. Secret keys are rejected from public client configuration.",
     };
   }
-  return { key: valid, issue: null };
+  return { key, issue: null };
 }
 
 export function getSupabaseConfigStatus(): {
@@ -121,7 +115,7 @@ export function getSupabaseConfigStatus(): {
     return {
       config: null,
       error: !url
-        ? "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable Supabase storage and authentication."
+        ? "Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY on the server to enable Supabase storage and authentication."
         : (issue ?? "Supabase public configuration is incomplete."),
     };
   }
@@ -137,22 +131,22 @@ export function getSupabaseServiceRoleConfigStatus(): {
   error: string | null;
 } {
   const url = supabaseUrl();
-  const serviceRoleKey = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !serviceRoleKey) {
+  const secretKey = env("SUPABASE_SECRET_KEY");
+  if (!url || !secretKey) {
     return {
       config: null,
       error:
-        "Account deletion requires SUPABASE_URL and the server-only SUPABASE_SERVICE_ROLE_KEY.",
+        "Account deletion requires NEXT_PUBLIC_SUPABASE_URL and the server-only SUPABASE_SECRET_KEY.",
     };
   }
-  if (!isServiceRoleOrSecretKey(serviceRoleKey)) {
+  if (!isServiceRoleOrSecretKey(secretKey)) {
     return {
       config: null,
       error:
-        "SUPABASE_SERVICE_ROLE_KEY must be a server-only service-role key, not an anon/publishable key.",
+        "SUPABASE_SECRET_KEY must be a server-only secret key, not a publishable key.",
     };
   }
-  return { config: { url, serviceRoleKey }, error: null };
+  return { config: { url, serviceRoleKey: secretKey }, error: null };
 }
 
 export function getSignupEnabled(): boolean {
@@ -181,20 +175,11 @@ export type AiGatewayConfig = {
 };
 
 const AI_ENV_VARS: Record<AiProviderId, string[]> = {
-  opencode: [
-    "OPENCODE_API_KEY",
-    "OPENCODE_BASE_URL",
-    "OPENCODE_MODEL",
-    "OPENCODE_VISION_MODEL",
-    "OPENCODE_TEXT_MODEL",
-    "OPENCODE_SESSION_ID",
-  ],
+  opencode: ["OPENCODE_API_KEY", "OPENCODE_MODEL", "OPENCODE_SESSION_ID"],
   openrouter: [
     "OPENROUTER_API_KEY",
     "OPENROUTER_BASE_URL",
     "OPENROUTER_MODEL",
-    "OPENROUTER_VISION_MODEL",
-    "OPENROUTER_TEXT_MODEL",
     "OPENROUTER_SITE_URL",
     "OPENROUTER_APP_NAME",
   ],
@@ -256,7 +241,7 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
   if (provider === "opencode") {
     const apiKey = env("OPENCODE_API_KEY");
     if (!apiKey) return null;
-    const sharedModel = env("OPENCODE_MODEL");
+    const model = env("OPENCODE_MODEL") ?? "gpt-6-luna";
     const extraHeaders: Record<string, string> = {};
     // Only send a session header when an operator explicitly configures one; never fall
     // back to a shared static identifier across users/requests.
@@ -267,11 +252,9 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
       label: "OpenCode Console",
       keyEnvVar: "OPENCODE_API_KEY",
       apiKey,
-      baseUrl: (
-        env("OPENCODE_BASE_URL") ?? "https://opencode.ai/inference/openai/v1"
-      ).replace(/\/+$/, ""),
-      visionModel: env("OPENCODE_VISION_MODEL") ?? sharedModel ?? "gpt-6-luna",
-      textModel: env("OPENCODE_TEXT_MODEL") ?? sharedModel ?? "gpt-6-luna",
+      baseUrl: "https://opencode.ai/inference/openai/v1",
+      visionModel: model,
+      textModel: model,
       extraHeaders,
       role: "preview",
     };
@@ -279,7 +262,7 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
 
   const apiKey = env("OPENROUTER_API_KEY");
   if (!apiKey) return null;
-  const sharedModel = env("OPENROUTER_MODEL");
+  const model = env("OPENROUTER_MODEL") ?? "openai/gpt-6-luna";
   const extraHeaders: Record<string, string> = {};
   if (env("OPENROUTER_SITE_URL"))
     extraHeaders["HTTP-Referer"] = env("OPENROUTER_SITE_URL")!;
@@ -293,8 +276,8 @@ export function getAiGatewayConfig(provider: AiProviderId): AiGatewayConfig | nu
       /\/+$/,
       "",
     ),
-    visionModel: env("OPENROUTER_VISION_MODEL") ?? sharedModel ?? "openai/gpt-6-luna",
-    textModel: env("OPENROUTER_TEXT_MODEL") ?? sharedModel ?? "openai/gpt-6-luna",
+    visionModel: model,
+    textModel: model,
     extraHeaders,
     role: "production",
   };
@@ -382,7 +365,7 @@ function buildAiProviderStatus(kind: "analysis" | "listing"): ProviderStatus {
 
 export type EbayEnvironment = "production" | "sandbox";
 
-export const EBAY_ENVIRONMENT_SCOPED_KEYS = [
+export const EBAY_API_ENV_SCOPED_KEYS = [
   "CLIENT_ID",
   "CLIENT_SECRET",
   "REFRESH_TOKEN",
@@ -393,7 +376,7 @@ export const EBAY_ENVIRONMENT_SCOPED_KEYS = [
   "MERCHANT_LOCATION_KEY",
 ] as const;
 
-export type EbayEnvironmentScopedKey = (typeof EBAY_ENVIRONMENT_SCOPED_KEYS)[number];
+export type EbayEnvironmentScopedKey = (typeof EBAY_API_ENV_SCOPED_KEYS)[number];
 
 export function ebayEnvVarName(
   environment: EbayEnvironment,
@@ -404,9 +387,9 @@ export function ebayEnvVarName(
 
 function parseEbayEnvironment(): EnvParseResult<EbayEnvironment> {
   return parseEnumValue(
-    env("EBAY_ENVIRONMENT"),
+    env("EBAY_API_ENV"),
     ["sandbox", "production"] as const,
-    "EBAY_ENVIRONMENT",
+    "EBAY_API_ENV",
   );
 }
 
@@ -513,13 +496,13 @@ function getResearchProviderStatus(): ProviderStatus {
       configured: false,
       note:
         ebay.environmentIssue ??
-        "EBAY_ENVIRONMENT is required and must be sandbox or production.",
-      envVars: ["EBAY_ENVIRONMENT"],
+        "EBAY_API_ENV is required and must be sandbox or production.",
+      envVars: ["EBAY_API_ENV"],
     };
   }
   const clientIdVar = ebayEnvVarName(ebay.environment, "CLIENT_ID");
   const clientSecretVar = ebayEnvVarName(ebay.environment, "CLIENT_SECRET");
-  const envVars = ["EBAY_ENVIRONMENT", clientIdVar, clientSecretVar];
+  const envVars = ["EBAY_API_ENV", clientIdVar, clientSecretVar];
   const missing = [clientIdVar, clientSecretVar].filter((name) => !env(name));
   return {
     id: "ebay_browse",
@@ -541,14 +524,14 @@ function getMarketplaceProviderStatus(): ProviderStatus {
       configured: false,
       note:
         ebay.environmentIssue ??
-        "EBAY_ENVIRONMENT is required and must be sandbox or production.",
-      envVars: ["EBAY_ENVIRONMENT"],
+        "EBAY_API_ENV is required and must be sandbox or production.",
+      envVars: ["EBAY_API_ENV"],
     };
   }
   const envName = (key: EbayEnvironmentScopedKey) =>
     ebayEnvVarName(ebay.environment, key);
   const envVars = [
-    "EBAY_ENVIRONMENT",
+    "EBAY_API_ENV",
     envName("CLIENT_ID"),
     envName("CLIENT_SECRET"),
     envName("REFRESH_TOKEN"),
@@ -600,7 +583,7 @@ export function getPublicConfig(): PublicConfig {
       note: supabase
         ? "Data is stored in your Supabase project and protected with row-level security."
         : (supabaseStatus.error ??
-          "Add SUPABASE_URL and SUPABASE_ANON_KEY on the server to enable Supabase storage and authentication."),
+          "Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY on the server to enable Supabase storage and authentication."),
     },
     supabase,
     auth: {
