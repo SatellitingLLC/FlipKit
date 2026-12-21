@@ -47,7 +47,7 @@ export type AnalysisPipelineResult = {
   warnings: string[];
 };
 
-const LOCKED_STATUSES = new Set(["demo_listed", "listed", "sold", "archived"]);
+const LOCKED_STATUSES = new Set(["listed", "sold", "archived"]);
 
 function clampInventoryTitle(value: string, fallback: string): string {
   const trimmed = value.trim();
