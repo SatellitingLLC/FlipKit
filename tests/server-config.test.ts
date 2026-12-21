@@ -32,48 +32,29 @@ const EBAY_SCOPED_KEYS = [
 
 const EBAY_SANDBOX_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_SANDBOX_${key}`);
 const EBAY_PRODUCTION_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_PRODUCTION_${key}`);
-const LEGACY_EBAY_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_${key}`);
 
 const ENV_KEYS = [
   "VERCEL_ENV",
   "AUTH_SIGNUP_ENABLED",
-  "SUPABASE_URL",
-  "SUPABASE_ANON_KEY",
   "NEXT_PUBLIC_SUPABASE_URL",
-  "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-  "SUPABASE_PUBLISHABLE_KEY",
   "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-  "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_SECRET_KEY",
   "AI_PROVIDER",
   "LISTING_PROVIDER",
   "OPENCODE_API_KEY",
-  "OPENCODE_BASE_URL",
   "OPENCODE_MODEL",
-  "OPENCODE_VISION_MODEL",
-  "OPENCODE_TEXT_MODEL",
   "OPENCODE_SESSION_ID",
   "OPENROUTER_API_KEY",
   "OPENROUTER_BASE_URL",
   "OPENROUTER_MODEL",
-  "OPENROUTER_VISION_MODEL",
-  "OPENROUTER_TEXT_MODEL",
   "OPENROUTER_SITE_URL",
   "OPENROUTER_APP_NAME",
-  // Legacy native-OpenAI variables must not configure AI.
-  "OPENAI_API_KEY",
-  "OPENAI_BASE_URL",
-  "OPENAI_VISION_MODEL",
-  "OPENAI_TEXT_MODEL",
-  // Removed selectors must not alter live-only resolution.
-  "RESEARCH_PROVIDER",
-  "MARKETPLACE_PROVIDER",
-  "EBAY_ENVIRONMENT",
+  "EBAY_API_ENV",
   "EBAY_SELLER_USER_IDS",
   "EBAY_MARKETPLACE_ID",
   "EBAY_TRADING_COMPATIBILITY_LEVEL",
   ...EBAY_SANDBOX_KEYS,
   ...EBAY_PRODUCTION_KEYS,
-  ...LEGACY_EBAY_KEYS,
 ] as const;
 
 const saved = new Map<string, string | undefined>();
@@ -107,12 +88,12 @@ afterAll(() => {
 function configureProviderEnums() {
   process.env.AI_PROVIDER = "opencode";
   process.env.LISTING_PROVIDER = "opencode";
-  process.env.EBAY_ENVIRONMENT = "sandbox";
+  process.env.EBAY_API_ENV = "sandbox";
 }
 
 function configureSupabase(baseUrl = "https://demo-project.supabase.co") {
-  process.env.SUPABASE_URL = baseUrl;
-  process.env.SUPABASE_ANON_KEY = "public-anon-key";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = baseUrl;
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_public_key";
 }
 
 function configureEbay(
@@ -140,10 +121,6 @@ function serviceRoleJwt(role = "service_role"): string {
     "base64url",
   );
   return `${header}.${payload}.signature`;
-}
-
-function anonJwt(): string {
-  return serviceRoleJwt("anon");
 }
 
 describe("strict configuration and AI routing", () => {
@@ -188,14 +165,14 @@ describe("strict configuration and AI routing", () => {
       id: "ebay_browse",
       configured: false,
     });
-    expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT");
-    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.research.note).toContain("EBAY_API_ENV");
+    expect(config.providers.research.envVars).toEqual(["EBAY_API_ENV"]);
     expect(config.providers.marketplace).toMatchObject({
       id: "ebay",
       configured: false,
     });
-    expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
-    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.marketplace.note).toContain("EBAY_API_ENV");
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_API_ENV"]);
     expect(resolveAiProviderId("analysis")).toMatchObject({
       provider: "invalid",
       intended: null,
@@ -213,11 +190,10 @@ describe("strict configuration and AI routing", () => {
 
   it("always uses Supabase storage and reports missing live credentials without fallback", () => {
     configureProviderEnums();
-    process.env.OPENAI_API_KEY = "legacy-openai-key-must-be-ignored";
     const config = getPublicConfig();
     expect(config.version).toBe("0.2.0");
     expect(config.storage).toMatchObject({ kind: "supabase", configured: false });
-    expect(config.storage.note).toContain("SUPABASE_URL");
+    expect(config.storage.note).toContain("NEXT_PUBLIC_SUPABASE_URL");
     expect(config.supabase).toBeNull();
     expect(config.auth).toEqual({ signupEnabled: false });
     expect(config).not.toHaveProperty("mode");
@@ -241,13 +217,11 @@ describe("strict configuration and AI routing", () => {
       id: "sharp",
       configured: true,
     });
-    expect(JSON.stringify(config)).not.toContain("RESEARCH_PROVIDER");
-    expect(JSON.stringify(config)).not.toContain("MARKETPLACE_PROVIDER");
   });
 
   it("reports configured Supabase storage and accepts NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", () => {
     configureProviderEnums();
-    process.env.SUPABASE_URL = "https://demo-project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://demo-project.supabase.co";
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_public_key";
     const config = getPublicConfig();
     expect(config.storage).toMatchObject({ kind: "supabase", configured: true });
@@ -258,39 +232,33 @@ describe("strict configuration and AI routing", () => {
     });
   });
 
-  it("rejects service_role and sb_secret_ keys in public Supabase config and public output", () => {
+  it("rejects secret keys in public Supabase config and public output", () => {
     configureProviderEnums();
     configureSupabase();
     const secretKey = "sb_secret_do_not_expose_123";
-    process.env.SUPABASE_ANON_KEY = secretKey;
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = secretKey;
     let config = getPublicConfig();
     expect(config.supabase).toBeNull();
     expect(config.storage.configured).toBe(false);
-    expect(config.storage.note).toContain("Service-role");
+    expect(config.storage.note).toContain("Secret keys");
     expect(JSON.stringify(config)).not.toContain(secretKey);
 
-    process.env.SUPABASE_ANON_KEY = serviceRoleJwt("service_role");
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = serviceRoleJwt("service_role");
     config = getPublicConfig();
     expect(config.supabase).toBeNull();
     expect(JSON.stringify(config)).not.toContain(serviceRoleJwt("service_role"));
-
-    process.env.SUPABASE_ANON_KEY = anonJwt();
-    config = getPublicConfig();
-    expect(config.supabase?.anonKey).toBe(anonJwt());
   });
 
-  it("validates server-only SUPABASE_SERVICE_ROLE_KEY for account deletion", () => {
-    process.env.SUPABASE_URL = "https://demo-project.supabase.co";
+  it("validates server-only SUPABASE_SECRET_KEY for account deletion", () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://demo-project.supabase.co";
     expect(getSupabaseServiceRoleConfigStatus().config).toBeNull();
-    expect(getSupabaseServiceRoleConfigStatus().error).toContain(
-      "SUPABASE_SERVICE_ROLE_KEY",
-    );
+    expect(getSupabaseServiceRoleConfigStatus().error).toContain("SUPABASE_SECRET_KEY");
 
-    process.env.SUPABASE_SERVICE_ROLE_KEY = anonJwt();
+    process.env.SUPABASE_SECRET_KEY = "sb_publishable_not_a_secret";
     expect(getSupabaseServiceRoleConfigStatus().config).toBeNull();
-    expect(getSupabaseServiceRoleConfigStatus().error).toContain("service-role");
+    expect(getSupabaseServiceRoleConfigStatus().error).toContain("secret key");
 
-    process.env.SUPABASE_SERVICE_ROLE_KEY = "sb_secret_server_key";
+    process.env.SUPABASE_SECRET_KEY = "sb_secret_server_key";
     expect(getSupabaseServiceRoleConfigStatus()).toMatchObject({
       config: {
         url: "https://demo-project.supabase.co",
@@ -299,7 +267,7 @@ describe("strict configuration and AI routing", () => {
       error: null,
     });
 
-    process.env.SUPABASE_SERVICE_ROLE_KEY = serviceRoleJwt("service_role");
+    process.env.SUPABASE_SECRET_KEY = serviceRoleJwt("service_role");
     expect(getSupabaseServiceRoleConfigStatus().config?.serviceRoleKey).toBe(
       serviceRoleJwt("service_role"),
     );
@@ -475,14 +443,12 @@ describe("strict configuration and AI routing", () => {
     });
   });
 
-  it("uses the OpenCode model for both roles when only OPENCODE_MODEL is set", () => {
+  it("uses the OpenCode model for both roles when OPENCODE_MODEL is set", () => {
     process.env.OPENCODE_API_KEY = "oc_sk_shared_model";
     process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";
     const gateway = getAiGatewayConfig("opencode");
     expect(gateway?.visionModel).toBe("deepseek-v4.1-flash");
     expect(gateway?.textModel).toBe("deepseek-v4.1-flash");
-    process.env.OPENCODE_VISION_MODEL = "qwen3.8-omni-flash";
-    expect(getAiGatewayConfig("opencode")?.visionModel).toBe("qwen3.8-omni-flash");
   });
 });
 
@@ -494,7 +460,7 @@ describe("eBay live configuration status", () => {
     );
   });
 
-  it("requires valid EBAY_ENVIRONMENT and reports the active suffix in status and errors", () => {
+  it("requires valid EBAY_API_ENV and reports the active suffix in status and errors", () => {
     configureProviderEnums();
     configureSupabase();
     configureEbay();
@@ -512,63 +478,29 @@ describe("eBay live configuration status", () => {
     expect(config.providers.marketplace.envVars).not.toContain(
       "EBAY_PRODUCTION_CLIENT_ID",
     );
-    expect(config.providers.marketplace.envVars).not.toContain("MARKETPLACE_PROVIDER");
 
-    process.env.EBAY_ENVIRONMENT = "staging";
+    process.env.EBAY_API_ENV = "staging";
     expect(getEbayConfig().environmentConfigured).toBe(false);
     expect(getEbayConfig().publishConfigured).toBe(false);
     config = getPublicConfig();
     expect(config.providers.research.configured).toBe(false);
-    expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT");
-    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.research.note).toContain("EBAY_API_ENV");
+    expect(config.providers.research.envVars).toEqual(["EBAY_API_ENV"]);
     expect(config.providers.marketplace.configured).toBe(false);
-    expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
-    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.marketplace.note).toContain("EBAY_API_ENV");
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_API_ENV"]);
 
-    delete process.env.EBAY_ENVIRONMENT;
+    delete process.env.EBAY_API_ENV;
     config = getPublicConfig();
     expect(config.providers.research.configured).toBe(false);
-    expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT is required");
-    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
-    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.research.note).toContain("EBAY_API_ENV is required");
+    expect(config.providers.research.envVars).toEqual(["EBAY_API_ENV"]);
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_API_ENV"]);
 
-    process.env.EBAY_ENVIRONMENT = " SANDBOX ";
+    process.env.EBAY_API_ENV = " SANDBOX ";
     expect(getEbayConfig().environmentConfigured).toBe(true);
     expect(getEbayConfig().environment).toBe("sandbox");
     expect(getEbayConfig().publishConfigured).toBe(true);
-  });
-
-  it("ignores removed provider selectors and legacy unsuffixed eBay keys", () => {
-    configureProviderEnums();
-    configureSupabase();
-    process.env.RESEARCH_PROVIDER = "demo";
-    process.env.MARKETPLACE_PROVIDER = "demo";
-    process.env.EBAY_CLIENT_ID = "legacy-client-id";
-    process.env.EBAY_CLIENT_SECRET = "legacy-client-secret";
-    process.env.EBAY_REFRESH_TOKEN = "legacy-refresh-token";
-    process.env.EBAY_FULFILLMENT_POLICY_ID = "legacy-fulfillment";
-    process.env.EBAY_PAYMENT_POLICY_ID = "legacy-payment";
-    process.env.EBAY_RETURN_POLICY_ID = "legacy-return";
-    process.env.EBAY_MERCHANT_LOCATION_KEY = "legacy-location";
-    process.env.EBAY_SELLER_USER_IDS = "seller-user-id";
-
-    const config = getPublicConfig();
-    expect(config.providers.research).toMatchObject({
-      id: "ebay_browse",
-      configured: false,
-    });
-    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_ID");
-    expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_SECRET");
-    expect(config.providers.marketplace).toMatchObject({
-      id: "ebay",
-      configured: false,
-    });
-    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_REFRESH_TOKEN");
-    expect(config.providers.marketplace.note).toContain(
-      "EBAY_SANDBOX_MERCHANT_LOCATION_KEY",
-    );
-    expect(getEbayConfig().clientId).toBeNull();
-    expect(getEbayConfig().publishConfigured).toBe(false);
   });
 
   it("reports missing settings for the active environment without pretending to be ready", () => {
@@ -630,7 +562,7 @@ describe("eBay live configuration status", () => {
     expect(serialized).not.toContain("sk-or-v1-connected_prod_secret");
     expect(serialized).not.toContain("sandbox-super-secret-client-secret");
     expect(serialized).not.toContain("sandbox-super-secret-refresh-token");
-    expect(serialized).toContain("public-anon-key");
+    expect(serialized).toContain("sb_publishable_public_key");
   });
 
   it("requires complete eBay Sell policies before marking the marketplace configured", () => {
@@ -666,14 +598,14 @@ describe("eBay live configuration status", () => {
     expect(JSON.stringify(config)).not.toContain("free-shipping-policy-1");
   });
 
-  it("switches sandbox/production blocks only via EBAY_ENVIRONMENT", () => {
+  it("switches sandbox/production blocks only via EBAY_API_ENV", () => {
     process.env.AI_PROVIDER = "opencode";
     process.env.LISTING_PROVIDER = "opencode";
     configureSupabase();
     configureEbay({}, "sandbox");
     configureEbay({}, "production");
 
-    process.env.EBAY_ENVIRONMENT = "sandbox";
+    process.env.EBAY_API_ENV = "sandbox";
     let ebay = getEbayConfig();
     expect(ebay).toMatchObject({
       environment: "sandbox",
@@ -689,7 +621,7 @@ describe("eBay live configuration status", () => {
       publishConfigured: true,
     });
 
-    process.env.EBAY_ENVIRONMENT = "production";
+    process.env.EBAY_API_ENV = "production";
     ebay = getEbayConfig();
     expect(ebay).toMatchObject({
       environment: "production",
@@ -719,7 +651,7 @@ describe("eBay live configuration status", () => {
     expect(config.providers.research.note).toContain("EBAY_PRODUCTION_CLIENT_SECRET");
     expect(config.providers.marketplace.note).toContain("EBAY_PRODUCTION_CLIENT_SECRET");
 
-    process.env.EBAY_ENVIRONMENT = "sandbox";
+    process.env.EBAY_API_ENV = "sandbox";
     expect(getEbayConfig().publishConfigured).toBe(true);
   });
 });

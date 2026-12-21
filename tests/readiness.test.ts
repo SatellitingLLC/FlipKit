@@ -9,10 +9,7 @@ import { GET as readyGET } from "@/app/api/ready/route";
 import { checkReadiness } from "@/server/readiness";
 
 const ENV_KEYS = [
-  "SUPABASE_URL",
-  "SUPABASE_ANON_KEY",
-  "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-  "SUPABASE_PUBLISHABLE_KEY",
+  "NEXT_PUBLIC_SUPABASE_URL",
   "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
 ] as const;
 const saved = new Map<string, string | undefined>();
@@ -35,8 +32,8 @@ afterEach(() => {
 
 describe("/api/ready readiness probe", () => {
   it("returns 200 ready when Supabase is configured and reachable, without exposing secrets", async () => {
-    process.env.SUPABASE_URL = "https://project.supabase.co";
-    process.env.SUPABASE_ANON_KEY = "public-anon-key";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_public_key";
     const fetchMock = vi.fn(async () => new Response("ok", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const response = await readyGET();
@@ -47,19 +44,19 @@ describe("/api/ready readiness probe", () => {
       checks: { supabase: { ok: true, configured: true } },
     });
     const serialized = JSON.stringify(body);
-    expect(serialized).not.toContain("public-anon-key");
+    expect(serialized).not.toContain("sb_publishable_public_key");
     expect(serialized).not.toContain("project.supabase.co");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://project.supabase.co/auth/v1/health",
       expect.objectContaining({
-        headers: expect.objectContaining({ apikey: "public-anon-key" }),
+        headers: expect.objectContaining({ apikey: "sb_publishable_public_key" }),
       }),
     );
   });
 
   it("returns 503 degraded when Supabase is not configured or key is rejected", async () => {
-    process.env.SUPABASE_URL = "https://project.supabase.co";
-    process.env.SUPABASE_ANON_KEY = "sb_secret_do_not_expose";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_secret_do_not_expose";
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const response = await readyGET();
@@ -74,8 +71,8 @@ describe("/api/ready readiness probe", () => {
   });
 
   it("returns 503 degraded when the Supabase health check fails or throws", async () => {
-    process.env.SUPABASE_URL = "https://project.supabase.co";
-    process.env.SUPABASE_ANON_KEY = "public-anon-key";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_public_key";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("down", { status: 503 })),

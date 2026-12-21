@@ -9,7 +9,7 @@ export async function createSupabaseServerClient() {
   const config = getSupabaseConfig();
   if (!config) {
     throw new ProviderNotConfiguredError(
-      "Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY on the server.",
+      "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY on the server.",
     );
   }
   const cookieStore = await cookies();

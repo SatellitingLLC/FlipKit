@@ -117,6 +117,12 @@ describe("proxy always-deployed Supabase auth gate", () => {
     await expect(apiResponse.json()).resolves.toMatchObject({
       error: { code: "UNAUTHORIZED" },
     });
+
+    for (const path of ["/ebay/callback?code=abc", "/privacy"]) {
+      const publicPage = new NextRequest(`${ORIGIN}${path}`);
+      const publicResponse = await proxy(publicPage);
+      expect(publicResponse.status).toBe(200);
+    }
   });
 
   it("fails closed for API routes when Supabase configuration is missing while allowing public paths", async () => {
@@ -131,6 +137,12 @@ describe("proxy always-deployed Supabase auth gate", () => {
     const publicRequest = new NextRequest(`${ORIGIN}/login`);
     const publicResponse = await proxy(publicRequest);
     expect(publicResponse.status).toBe(200);
+
+    for (const path of ["/ebay/callback", "/privacy"]) {
+      const callbackRequest = new NextRequest(`${ORIGIN}${path}`);
+      const callbackResponse = await proxy(callbackRequest);
+      expect(callbackResponse.status).toBe(200);
+    }
 
     const pageRequest = new NextRequest(`${ORIGIN}/inventory`);
     const pageResponse = await proxy(pageRequest);

@@ -32,7 +32,6 @@ const EBAY_SCOPED_KEYS = [
 
 const EBAY_SANDBOX_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_SANDBOX_${key}`);
 const EBAY_PRODUCTION_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_PRODUCTION_${key}`);
-const LEGACY_EBAY_KEYS = EBAY_SCOPED_KEYS.map((key) => `EBAY_${key}`);
 
 const ENV_KEYS = [
   "AI_PROVIDER",
@@ -42,13 +41,12 @@ const ENV_KEYS = [
   "VERCEL_ENV",
   "RESEARCH_PROVIDER",
   "MARKETPLACE_PROVIDER",
-  "EBAY_ENVIRONMENT",
+  "EBAY_API_ENV",
   "EBAY_SELLER_USER_IDS",
   "EBAY_MARKETPLACE_ID",
   "EBAY_TRADING_COMPATIBILITY_LEVEL",
   ...EBAY_SANDBOX_KEYS,
   ...EBAY_PRODUCTION_KEYS,
-  ...LEGACY_EBAY_KEYS,
 ] as const;
 
 const saved = new Map<string, string | undefined>();
@@ -62,7 +60,7 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "development");
   process.env.AI_PROVIDER = "auto";
   process.env.LISTING_PROVIDER = "auto";
-  process.env.EBAY_ENVIRONMENT = "sandbox";
+  process.env.EBAY_API_ENV = "sandbox";
 });
 
 afterEach(() => {
@@ -163,16 +161,16 @@ describe("live eBay environment-scoped research and marketplace resolution", () 
     expect(() => resolveMarketplaceAdapter()).toThrow("EBAY_SANDBOX_CLIENT_ID");
   });
 
-  it("rejects missing or invalid EBAY_ENVIRONMENT before live calls", () => {
+  it("rejects missing or invalid EBAY_API_ENV before live calls", () => {
     process.env.EBAY_SANDBOX_CLIENT_ID = "client-id";
     process.env.EBAY_SANDBOX_CLIENT_SECRET = "client-secret";
     process.env.EBAY_SELLER_USER_IDS = "user-a";
-    delete process.env.EBAY_ENVIRONMENT;
-    expect(() => resolveResearchProvider()).toThrow("EBAY_ENVIRONMENT");
-    expect(() => resolveEbayListingConfig()).toThrow("EBAY_ENVIRONMENT");
-    process.env.EBAY_ENVIRONMENT = "staging";
-    expect(() => resolveResearchProvider()).toThrow("EBAY_ENVIRONMENT");
-    expect(() => resolveEbayListingConfig()).toThrow("EBAY_ENVIRONMENT");
+    delete process.env.EBAY_API_ENV;
+    expect(() => resolveResearchProvider()).toThrow("EBAY_API_ENV");
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_API_ENV");
+    process.env.EBAY_API_ENV = "staging";
+    expect(() => resolveResearchProvider()).toThrow("EBAY_API_ENV");
+    expect(() => resolveEbayListingConfig()).toThrow("EBAY_API_ENV");
   });
 });
 
@@ -188,7 +186,7 @@ describe("live eBay listing-management config resolution", () => {
     expect(() => resolveEbayListingConfig()).toThrow("EBAY_SELLER_USER_IDS");
 
     process.env.EBAY_SELLER_USER_IDS = "user-a, user-b";
-    process.env.EBAY_ENVIRONMENT = "sandbox";
+    process.env.EBAY_API_ENV = "sandbox";
     process.env.EBAY_TRADING_COMPATIBILITY_LEVEL = "1400";
 
     const config = resolveEbayListingConfig();
@@ -202,11 +200,8 @@ describe("live eBay listing-management config resolution", () => {
     });
   });
 
-  it("reads production credentials only from EBAY_PRODUCTION_* with no unsuffixed fallback", () => {
-    process.env.EBAY_ENVIRONMENT = "production";
-    process.env.EBAY_CLIENT_ID = "legacy-client";
-    process.env.EBAY_CLIENT_SECRET = "legacy-secret";
-    process.env.EBAY_REFRESH_TOKEN = "legacy-refresh";
+  it("reads production credentials only from EBAY_PRODUCTION_* when EBAY_API_ENV=production", () => {
+    process.env.EBAY_API_ENV = "production";
     process.env.EBAY_SELLER_USER_IDS = "user-a";
     process.env.EBAY_SANDBOX_CLIENT_ID = "sandbox-client";
     process.env.EBAY_SANDBOX_CLIENT_SECRET = "sandbox-secret";
@@ -228,7 +223,7 @@ describe("live eBay listing-management config resolution", () => {
       listingManagementConfigured: true,
     });
 
-    process.env.EBAY_ENVIRONMENT = "sandbox";
+    process.env.EBAY_API_ENV = "sandbox";
     const sandbox = resolveEbayListingConfig();
     expect(sandbox).toMatchObject({
       environment: "sandbox",

@@ -3,7 +3,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolveSafeNextUrl } from "@/lib/auth/redirect";
 import { getSupabaseConfig } from "@/lib/config/server";
 
-const PUBLIC_PATHS = ["/login", "/auth", "/api/config", "/api/health", "/api/ready"];
+const PUBLIC_PATHS = [
+  "/login",
+  "/auth",
+  "/api/config",
+  "/api/health",
+  "/api/ready",
+  "/ebay/callback",
+  "/privacy",
+];
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some(

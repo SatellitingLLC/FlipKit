@@ -10,7 +10,8 @@ routes.
 - Next.js 16 App Router, React 19, TypeScript (strict), Tailwind CSS v4 + Radix UI.
 - Supabase Auth, Postgres (RLS), and private Storage (`item-photos` bucket).
 - Deployed on Vercel (Node 24); the app is always a deployed Supabase application.
-- Supabase env vars (`SUPABASE_URL`, `SUPABASE_ANON_KEY`) are required for auth and
+- Supabase env vars (`NEXT_PUBLIC_SUPABASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`) are required for auth and
   storage. Providers are live-only: AI uses OpenCode Console, while research and
   marketplace always use live eBay APIs and fail closed when credentials are missing.
   Do not add synthetic or fallback provider selections.
@@ -38,25 +39,25 @@ routes.
   OpenCode Console is the documented/configured gateway (`.env.example` and `SETUP.md`
   configure explicit `opencode`); the OpenRouter production code path is retained for
   future use but must stay out of the env guide. Providers are live-only. Legacy
-  `OPENAI_*` env vars and the legacy `openai` provider alias are rejected. Missing
+  `openai` provider alias and native OpenAI env vars are rejected. Missing
   keys report the provider unconfigured and routes fail closed (HTTP 503) with no
   fallback. `auto` routing code remains environment-aware (production OpenRouter,
   non-production/Preview OpenCode via `VERCEL_ENV=preview`).
 - Research is always eBay Browse and marketplace is always live eBay with no
   selectable provider path, failing closed when credentials are missing.
-- `EBAY_ENVIRONMENT` must be explicitly `sandbox` or `production` for live eBay. Read
+- `EBAY_API_ENV` must be explicitly `sandbox` or `production` for live eBay. Read
   scoped eBay settings only from the active prefix `EBAY_SANDBOX_` or
   `EBAY_PRODUCTION_` + `CLIENT_ID`, `CLIENT_SECRET`, `REFRESH_TOKEN`,
   `FULFILLMENT_POLICY_ID`, `FREE_SHIPPING_FULFILLMENT_POLICY_ID`,
   `PAYMENT_POLICY_ID`, `RETURN_POLICY_ID`, `MERCHANT_LOCATION_KEY`. Both blocks may
-  sit in env and only `EBAY_ENVIRONMENT` switches between them; never read legacy
+  sit in env and only `EBAY_API_ENV` switches between them; never read legacy
   unsuffixed eBay keys. Shared keys stay `EBAY_SELLER_USER_IDS`,
   `EBAY_MARKETPLACE_ID`, `EBAY_TRADING_COMPATIBILITY_LEVEL`. Status notes/envVars and
   errors must name the active prefixed variables.
-- Supabase public keys: accept `SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
-  `SUPABASE_PUBLISHABLE_KEY`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; reject
-  `service_role` JWT / `sb_secret_` keys from the public slot. `SUPABASE_SERVICE_ROLE_KEY`
-  is server-only and required only for account erasure.
+- Supabase public config uses `NEXT_PUBLIC_SUPABASE_URL` and
+  `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; reject `service_role` JWT / `sb_secret_` keys
+  from the public slot. `SUPABASE_SECRET_KEY` is server-only and required only for
+  account erasure.
 - `AUTH_SIGNUP_ENABLED` defaults to `false` (public config `auth.signupEnabled`);
   disable public signups in Supabase Auth as well.
 - Migrations use the **SQL Editor path only** (no Supabase CLI claims/config):
@@ -88,8 +89,8 @@ routes.
 - Account export (`GET /api/account/export`) returns only the authenticated user's
   data with short-lived signed photo links. Account erasure (`DELETE /api/account`
   with `{"confirmation":"DELETE"}`) verifies storage removal first, then deletes
-  photo/item/settings rows, then deletes the auth user via the server-only service
-  role. Audit logs use request ID + hashed user ID + result, never secrets/raw IDs.
+  photo/item/settings rows, then deletes the auth user via the server-only Supabase
+  secret key. Audit logs use request ID + hashed user ID + result, never secrets/raw IDs.
 - Bulk deletion paths (`SupabaseInventoryRepository.delete/clear`) remove Storage
   objects before rows; `clear()`/`delete` must not orphan blobs.
 - Settings store only `displayName`, `storeName`, `defaultMarketplace`, `currency`,

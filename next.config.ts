@@ -56,6 +56,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/ebay/callback",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+      {
         source: "/(.*)",
         headers: securityHeaders,
       },

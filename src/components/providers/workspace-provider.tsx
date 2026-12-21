@@ -138,8 +138,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             Project Settings → Environment Variables), then redeploy:
           </p>
           <pre className="mt-4 overflow-x-auto rounded-2xl bg-forest p-4 text-xs leading-relaxed text-paper">
-            {`SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_ANON_KEY=your-anon-or-publishable-key`}
+            {`NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-key`}
           </pre>
           <p className="mt-3 text-xs text-muted">
             See SETUP.md for the full deployment and credential setup instructions.

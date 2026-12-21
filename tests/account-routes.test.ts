@@ -116,10 +116,10 @@ describe("DELETE /api/account", () => {
     expect(mocks.eraseAccountData).not.toHaveBeenCalled();
   });
 
-  it("fails closed without service-role credentials before touching data", async () => {
+  it("fails closed without secret-key credentials before touching data", async () => {
     mocks.createSupabaseAdminClient.mockImplementationOnce(() => {
       throw new ProviderNotConfiguredError(
-        "Account deletion requires SUPABASE_SERVICE_ROLE_KEY.",
+        "Account deletion requires SUPABASE_SECRET_KEY.",
       );
     });
     const response = await accountDELETE(requestWithBody({ confirmation: "DELETE" }));
@@ -127,7 +127,7 @@ describe("DELETE /api/account", () => {
     expect(await response.json()).toEqual({
       error: {
         code: "PROVIDER_NOT_CONFIGURED",
-        message: "Account deletion requires SUPABASE_SERVICE_ROLE_KEY.",
+        message: "Account deletion requires SUPABASE_SECRET_KEY.",
       },
     });
     expect(mocks.eraseAccountData).not.toHaveBeenCalled();

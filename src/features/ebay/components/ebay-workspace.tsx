@@ -626,10 +626,7 @@ function SetupRequired({ message, envVars }: { message: string; envVars: string[
               </Link>{" "}
               shows live integration status. Ensure your eBay refresh token includes Sell
               Inventory and Trading API scopes. Start with{" "}
-              <code className="rounded bg-canvas px-1 py-0.5">
-                EBAY_ENVIRONMENT=sandbox
-              </code>
-              .
+              <code className="rounded bg-canvas px-1 py-0.5">EBAY_API_ENV=sandbox</code>.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
