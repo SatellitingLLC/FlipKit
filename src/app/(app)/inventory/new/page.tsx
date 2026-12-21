@@ -38,7 +38,7 @@ import {
   type CapturePhotoInput,
   type CaptureStage,
 } from "@/features/capture/capture-service";
-import { getCaptureProviderBadge } from "@/components/providers/provider-summary";
+import { getCaptureProviderStatus } from "@/components/providers/provider-summary";
 import {
   enhanceImageBlob,
   prepareImageFile,
@@ -147,10 +147,7 @@ export default function CapturePage() {
     if (submitError) errorRef.current?.focus();
   }, [submitError]);
 
-  const { demo: providersDemo, label: badgeLabel } = getCaptureProviderBadge(
-    config.providers,
-  );
-  const aiDemo = config.providers.ai.demo;
+  const captureProviders = getCaptureProviderStatus(config.providers);
 
   async function addFiles(fileList: FileList | File[]) {
     if (!aliveRef.current) return;
@@ -346,11 +343,11 @@ export default function CapturePage() {
           </p>
         </div>
         <Badge
-          tone={providersDemo ? "amber" : "green"}
+          tone={captureProviders.configured ? "green" : "amber"}
           className="self-start sm:self-auto"
         >
           <Sparkles className="size-3" />
-          {badgeLabel}
+          {captureProviders.label}
         </Badge>
       </div>
 
@@ -580,9 +577,7 @@ export default function CapturePage() {
                 </h2>
               </div>
               <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-                {aiDemo
-                  ? "Demo analysis uses this note to match a sample catalog profile. It does not inspect photo pixels."
-                  : "A short note helps the AI identify the right model, edition, or variation."}
+                A short note helps the AI identify the right model, edition, or variation.
               </p>
               <div className="mt-4">
                 <Label htmlFor={hintId} className="sr-only">

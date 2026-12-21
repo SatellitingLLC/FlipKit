@@ -10,7 +10,6 @@ import {
   Download,
   ExternalLink,
   FileText,
-  History,
   ListChecks,
   Plus,
   RefreshCw,
@@ -42,7 +41,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Field, Input, InputAffix, Select, Textarea } from "@/components/ui/input";
-import { DemoNotice, Notice } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import { conditionGradeMeta } from "@/features/condition/types";
 import {
   MAX_LISTING_TITLE_LENGTH,
@@ -218,11 +217,8 @@ export function ListingTab({
   const previewPrice = parseMoneyToCents(form.price);
   const gradeLabel = conditionGradeMeta[item.conditionGrade].label;
   const marketplace = config.providers.marketplace;
-  const isLiveMarketplace = marketplace.id === "ebay" && !marketplace.demo;
-  const includeLiveChecks = isLiveMarketplace;
   const generating = busy === "listing";
   const publishing = busy === "publishing";
-  const publishMode = isLiveMarketplace ? "live" : "demo";
 
   function update<K extends keyof ListingFormState>(key: K, value: ListingFormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -285,7 +281,6 @@ export function ListingTab({
     }
     const blockReason = getPublishBlockReason(item, {
       hasPhotos,
-      mode: publishMode,
       dirty,
       validation: built,
       form,
@@ -297,15 +292,9 @@ export function ListingTab({
     setPublishIssue(null);
     try {
       const publication = await onPublish(built.listing);
-      if (publication.mode === "demo") {
-        toast.success("Demo publish complete", {
-          description: "Nothing was sent to eBay. This item is marked as Demo listed.",
-        });
-      } else {
-        toast.success("Published to eBay", {
-          description: `Listing ${publication.externalId ?? ""} is live.`,
-        });
-      }
+      toast.success("Published to eBay", {
+        description: `Listing ${publication.externalId ?? ""} is live.`,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Please try again.";
       if (/already in progress/i.test(message)) {
@@ -314,12 +303,6 @@ export function ListingTab({
           title: "Publish already in progress",
           message:
             "A publish attempt is already in progress for this item. Wait for it to finish, then refresh and try again.",
-        });
-      } else if (/demo-only|cannot be published to live eBay/i.test(message)) {
-        setPublishIssue({
-          tone: "warning",
-          title: "Demo draft cannot be published live",
-          message,
         });
       } else if (/already (published|has a recorded publication)/i.test(message)) {
         setPublishIssue({
@@ -330,15 +313,15 @@ export function ListingTab({
       } else {
         setPublishIssue({
           tone: "danger",
-          title: isLiveMarketplace ? "eBay publish failed" : "Demo publish failed",
+          title: "eBay publish failed",
           message,
         });
-        toast.error(isLiveMarketplace ? "eBay publish failed" : "Demo publish failed", {
+        toast.error("eBay publish failed", {
           description: message,
           duration: 8000,
         });
       }
-      if (isLiveMarketplace) void onRefresh?.();
+      void onRefresh?.();
     }
   }
 
@@ -370,7 +353,6 @@ export function ListingTab({
       shippingStrategy: form.shippingStrategy,
       returns: form.returns,
       source: listing?.source,
-      demo: listing?.demo,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
@@ -387,11 +369,7 @@ export function ListingTab({
   if (!listing) {
     return (
       <div className="space-y-5">
-        <ListingReadinessCard
-          item={item}
-          hasPhotos={hasPhotos}
-          includeLive={includeLiveChecks}
-        />
+        <ListingReadinessCard item={item} hasPhotos={hasPhotos} includeLive />
         <Card className="overflow-hidden">
           <div className="paper-grid flex flex-col items-center px-5 py-12 text-center">
             <span className="flex size-14 items-center justify-center rounded-3xl bg-forest text-lime">
@@ -437,15 +415,13 @@ export function ListingTab({
   const candidateItem = candidateItemFromForm(item, form);
   const publishBlockReason = getPublishBlockReason(item, {
     hasPhotos,
-    mode: publishMode,
     dirty,
     validation,
     form,
   });
   const canPublish = publishBlockReason === null && Boolean(candidateItem.listing);
-  const demoLiveBadge = listing.demo
-    ? "Demo draft"
-    : listing.source === "manual"
+  const draftSourceBadge =
+    listing.source === "manual"
       ? "Manual draft"
       : listing.source === "opencode"
         ? "OpenCode draft"
@@ -455,22 +431,15 @@ export function ListingTab({
 
   return (
     <div className="space-y-5">
-      {listing.demo ? (
-        <DemoNotice title="Demo listing draft — review before copying">
-          {listing.disclaimer ??
-            "This draft was written by FlipKit's deterministic demo writer. Review every claim before use."}
-        </DemoNotice>
-      ) : (
-        <Notice tone="info" title="AI-assisted listing draft">
-          {listing.disclaimer ??
-            "Review every claim, measurement, and policy before publishing."}
-        </Notice>
-      )}
+      <Notice tone="info" title="AI-assisted listing draft">
+        {listing.disclaimer ??
+          "Review every claim, measurement, and policy before publishing."}
+      </Notice>
 
       <ListingReadinessCard
         item={item}
         hasPhotos={hasPhotos}
-        includeLive={includeLiveChecks}
+        includeLive
         checks={readinessChecks}
       />
 
@@ -493,7 +462,7 @@ export function ListingTab({
               </CardDescription>
             </div>
             <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
-              <Badge tone={listing.demo ? "amber" : "green"}>{demoLiveBadge}</Badge>
+              <Badge tone="green">{draftSourceBadge}</Badge>
               {dirty ? <Badge tone="orange">Unsaved</Badge> : null}
             </div>
           </CardHeader>
@@ -578,11 +547,7 @@ export function ListingTab({
               label="eBay category ID"
               htmlFor={fieldId("category-id")}
               error={fieldErrors.categoryId}
-              hint={
-                isLiveMarketplace
-                  ? "Required for live eBay publishing. Find it in eBay's category lookup for your exact category."
-                  : "Only needed when you connect live eBay publishing. Demo publish does not use it."
-              }
+              hint="Required for live eBay publishing. Find it in eBay's category lookup for your exact category."
             >
               <Input
                 id={fieldId("category-id")}
@@ -785,51 +750,36 @@ export function ListingTab({
                   {!saving ? <Save className="size-4" /> : null}
                   {dirty ? "Save draft" : "Draft saved"}
                 </Button>
-                {isLiveMarketplace ? (
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="default"
-                        className="w-full"
-                        loading={publishing}
-                        disabled={!canPublish || busy !== null || !marketplace.configured}
-                        data-testid="publish-listing"
-                      >
-                        {!publishing ? <Rocket className="size-4" /> : null}
-                        Publish to eBay
-                      </Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogTitle>Publish this listing live?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This sends the listing to eBay through the Sell API and can create
-                        real fees for your account. Double-check the title, condition,
-                        price, category ID, and return policy first. You can end the
-                        listing later in eBay Seller Hub.
-                      </AlertDialogDescription>
-                      <AlertDialogFooter>
-                        <AlertDialogCancelButton>Not yet</AlertDialogCancelButton>
-                        <AlertDialogActionButton onClick={() => void handlePublish()}>
-                          Publish live
-                        </AlertDialogActionButton>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="default"
-                    className="w-full"
-                    onClick={() => void handlePublish()}
-                    loading={publishing}
-                    disabled={!canPublish || busy !== null || !marketplace.configured}
-                    data-testid="publish-listing"
-                  >
-                    {!publishing ? <Sparkles className="size-4" /> : null}
-                    Run demo publish
-                  </Button>
-                )}
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="default"
+                      className="w-full"
+                      loading={publishing}
+                      disabled={!canPublish || busy !== null || !marketplace.configured}
+                      data-testid="publish-listing"
+                    >
+                      {!publishing ? <Rocket className="size-4" /> : null}
+                      Publish to eBay
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogTitle>Publish this listing live?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This sends the listing to eBay through the Sell API and can create
+                      real fees for your account. Double-check the title, condition,
+                      price, category ID, and return policy first. You can end the listing
+                      later in eBay Seller Hub.
+                    </AlertDialogDescription>
+                    <AlertDialogFooter>
+                      <AlertDialogCancelButton>Not yet</AlertDialogCancelButton>
+                      <AlertDialogActionButton onClick={() => void handlePublish()}>
+                        Publish live
+                      </AlertDialogActionButton>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             </div>
           </CardContent>
@@ -922,33 +872,16 @@ export function ListingTab({
             <CardHeader>
               <div className="flex items-center justify-between gap-3">
                 <CardTitle className="flex items-center gap-2">
-                  {isLiveMarketplace ? (
-                    <Rocket className="size-4 text-forest" />
-                  ) : (
-                    <Sparkles className="size-4 text-forest" />
-                  )}
-                  {isLiveMarketplace ? "Publish to eBay" : "Demo marketplace"}
+                  <Rocket className="size-4 text-forest" />
+                  Publish to eBay
                 </CardTitle>
-                <Badge
-                  tone={
-                    isLiveMarketplace
-                      ? marketplace.configured
-                        ? "green"
-                        : "amber"
-                      : "amber"
-                  }
-                >
-                  {isLiveMarketplace
-                    ? marketplace.configured
-                      ? "Live adapter"
-                      : "Not configured"
-                    : "Demo only"}
+                <Badge tone={marketplace.configured ? "green" : "amber"}>
+                  {marketplace.configured ? "Live adapter" : "Not configured"}
                 </Badge>
               </div>
               <CardDescription>
-                {isLiveMarketplace
-                  ? "Sends this listing to eBay through the Sell Inventory API using your saved draft, category ID, and uploaded photos."
-                  : "Demo publishing simulates the complete flow for preview testing. Nothing is sent to eBay."}
+                Sends this listing to eBay through the Sell Inventory API using your saved
+                draft, category ID, and uploaded photos.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -973,27 +906,7 @@ export function ListingTab({
                 </Notice>
               ) : null}
               {publication ? (
-                getPublicationStatus(publication) === "demo_only" ? (
-                  <Notice
-                    tone="demo"
-                    title="Demo only — not listed on eBay"
-                    action={<Badge tone="amber">Demo listed</Badge>}
-                  >
-                    <p>{publication.message}</p>
-                    <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                      <span className="font-bold">Ref: {publication.externalId}</span>
-                      <span className="inline-flex items-center gap-1">
-                        <History className="size-3" aria-hidden="true" />{" "}
-                        {formatDate(publication.publishedAt, {
-                          month: "short",
-                          day: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </p>
-                  </Notice>
-                ) : getPublicationStatus(publication) === "published" ? (
+                getPublicationStatus(publication) === "published" ? (
                   <Notice
                     tone="success"
                     title="Published to eBay"
@@ -1062,21 +975,7 @@ export function ListingTab({
                 )
               ) : null}
 
-              {!isLiveMarketplace ? (
-                <div className="rounded-2xl border border-dashed border-line-strong bg-canvas/50 p-4 text-xs leading-relaxed text-muted">
-                  <p className="font-bold text-ink">
-                    What happens when you run demo publish?
-                  </p>
-                  <ul className="mt-2 space-y-1.5">
-                    <li>
-                      • The item status changes to{" "}
-                      <strong className="font-semibold text-ink">Demo listed</strong>.
-                    </li>
-                    <li>• A demo reference ID is stored with the item.</li>
-                    <li>• Nothing is transmitted to eBay, and no fees are charged.</li>
-                  </ul>
-                </div>
-              ) : !marketplace.configured ? (
+              {!marketplace.configured ? (
                 <Notice
                   tone="warning"
                   role="status"
@@ -1100,7 +999,7 @@ export function ListingTab({
                 </p>
               )}
 
-              {isLiveMarketplace && marketplace.configured ? (
+              {marketplace.configured ? (
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <Button

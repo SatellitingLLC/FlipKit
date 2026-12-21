@@ -8,14 +8,11 @@ import {
   House,
   PackageOpen,
   Settings2,
-  Sparkles,
   Store,
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Logo, LogoMark } from "@/components/brand/logo";
-import { hasDemoProviders } from "@/components/providers/provider-summary";
-import { useFlipKit } from "@/components/providers/workspace-provider";
 import { cn } from "@/lib/utils";
 
 type NavItem = {
@@ -40,8 +37,6 @@ function isActivePath(pathname: string, href: NavItem["href"]): boolean {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
-  const { config } = useFlipKit();
-  const demoProvider = hasDemoProviders(config.providers);
 
   return (
     <div className="min-h-dvh">
@@ -129,12 +124,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p className="mt-2 text-[11px] leading-relaxed text-paper/80">
               Synced through Supabase with private per-user data.
             </p>
-            {demoProvider ? (
-              <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold tracking-wide text-lime uppercase">
-                <Sparkles className="size-3" />
-                Some demo providers
-              </span>
-            ) : null}
           </div>
           <Link
             href="/settings"

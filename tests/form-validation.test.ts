@@ -224,7 +224,6 @@ describe("listing validation and publish gating", () => {
       expect(
         getPublishBlockReason(item({ status }), {
           hasPhotos: true,
-          mode: "live",
           dirty: false,
           validation,
           form,
@@ -245,7 +244,7 @@ describe("listing validation and publish gating", () => {
             error: null,
           },
         }),
-        { hasPhotos: true, mode: "live", dirty: false, validation, form },
+        { hasPhotos: true, dirty: false, validation, form },
       ),
     ).toContain("already has a recorded publication");
     expect(
@@ -262,7 +261,7 @@ describe("listing validation and publish gating", () => {
             error: null,
           },
         }),
-        { hasPhotos: true, mode: "live", dirty: false, validation, form },
+        { hasPhotos: true, dirty: false, validation, form },
       ),
     ).toContain("already in progress");
   });
@@ -283,14 +282,13 @@ describe("listing validation and publish gating", () => {
             error: null,
           },
         }),
-        { hasPhotos: true, mode: "live", dirty: false, validation, form },
+        { hasPhotos: true, dirty: false, validation, form },
       );
       expect(reason).toBeNull();
     }
     expect(
       getPublishBlockReason(item(), {
         hasPhotos: true,
-        mode: "live",
         dirty: true,
         validation,
         form,
@@ -300,7 +298,6 @@ describe("listing validation and publish gating", () => {
     expect(
       getPublishBlockReason(item(), {
         hasPhotos: true,
-        mode: "live",
         dirty: false,
         validation: invalid,
         form: { ...form, title: "" },
@@ -308,16 +305,24 @@ describe("listing validation and publish gating", () => {
     ).toBeTruthy();
   });
 
-  it("blocks live publish of demo drafts before calling the API", () => {
-    const demoBase = listing({ demo: true, source: "demo" });
-    const demoForm = listingFormFromListing(demoBase);
-    const reason = getPublishBlockReason(item({ listing: demoBase }), {
-      hasPhotos: true,
-      mode: "live",
-      dirty: false,
-      validation: validateListingForm(demoBase, demoForm),
-      form: demoForm,
-    });
-    expect(reason).toContain("demo draft");
+  it("requires live readiness checks including category ID and hosted photos", () => {
+    const validation = validateListingForm(base, form);
+    const noCategory = listingFormFromListing(listing({ categoryId: "" }));
+    expect(
+      getPublishBlockReason(item(), {
+        hasPhotos: true,
+        dirty: false,
+        validation: validateListingForm(listing(), noCategory),
+        form: noCategory,
+      }),
+    ).toContain("readiness checks");
+    expect(
+      getPublishBlockReason(item(), {
+        hasPhotos: false,
+        dirty: false,
+        validation,
+        form,
+      }),
+    ).toContain("readiness checks");
   });
 });

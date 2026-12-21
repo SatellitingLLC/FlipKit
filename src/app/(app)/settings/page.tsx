@@ -22,6 +22,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { getProviderStatusLabel } from "@/components/providers/provider-summary";
 import { useRuntime } from "@/components/providers/runtime-provider";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import {
@@ -47,7 +48,6 @@ import { Field, Input } from "@/components/ui/input";
 import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
-import { clearDemoEbayStateForUser } from "@/features/settings/clear-demo-state";
 import { useSettings } from "@/features/settings/hooks";
 import { formatRelativeDate } from "@/lib/format";
 import type { ProviderStatus } from "@/lib/config/types";
@@ -81,9 +81,9 @@ const PROVIDER_META: Array<{
 ];
 
 function providerBadge(provider: ProviderStatus): { label: string; tone: BadgeTone } {
-  if (provider.demo) return { label: "Demo", tone: "amber" };
-  if (provider.configured) return { label: "Configured", tone: "green" };
-  return { label: "Not configured", tone: "slate" };
+  return provider.configured
+    ? { label: getProviderStatusLabel(provider), tone: "green" }
+    : { label: getProviderStatusLabel(provider), tone: "slate" };
 }
 
 export default function SettingsPage() {
@@ -170,7 +170,6 @@ export default function SettingsPage() {
     if (!runtime.supabase) return;
     setSigningOut(true);
     try {
-      clearDemoEbayStateForUser(userId);
       await runtime.supabase.auth.signOut();
       router.replace("/login");
     } catch (error) {
@@ -221,7 +220,6 @@ export default function SettingsPage() {
       if (!response.ok) {
         throw new Error(await readApiError(response, "Could not delete your account."));
       }
-      clearDemoEbayStateForUser(userId);
       try {
         await runtime.supabase?.auth.signOut();
       } catch {
@@ -567,8 +565,7 @@ export default function SettingsPage() {
             <strong className="font-bold text-ink">Third-party processing:</strong> AI
             analysis sends item photos and notes to your configured AI provider.
             Publishing sends listing details and photos to eBay. Photo enhancement runs on
-            FlipKit&apos;s server, and explicit demo providers keep previews clearly
-            labeled.
+            FlipKit&apos;s server.
           </Notice>
         </CardContent>
       </Card>
@@ -587,7 +584,7 @@ export default function SettingsPage() {
 
       <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] text-muted">
         <BadgeCheck className="size-4 text-success" />
-        Demo outputs are labeled on every screen.
+        Provider status reflects live server configuration.
         <span className="text-line-strong">•</span>
         <Check className="size-3.5 text-success" /> Secrets stay on the server and never
         reach the browser.

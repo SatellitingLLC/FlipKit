@@ -27,14 +27,12 @@ describe("settings privacy UI contract", () => {
     expect(settings).toContain('data-testid="delete-account-confirm"');
   });
 
-  it("clears demo eBay state on sign-out and erasure", () => {
-    expect(settings).toContain("clearDemoEbayStateForUser(userId)");
+  it("removes demo eBay cleanup wiring", () => {
+    expect(settings).not.toContain("clearDemoEbayStateForUser");
+    expect(settings).not.toContain("clear-demo-state");
     expect(
-      fs.readFileSync(
-        path.join(root, "src/features/settings/clear-demo-state.ts"),
-        "utf8",
-      ),
-    ).toContain("clearDemoEbayStateForUser");
+      fs.existsSync(path.join(root, "src/features/settings/clear-demo-state.ts")),
+    ).toBe(false);
   });
 
   it("discloses third-party AI and eBay processing", () => {

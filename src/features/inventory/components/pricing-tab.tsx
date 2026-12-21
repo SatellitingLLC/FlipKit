@@ -24,14 +24,13 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Field, InputAffix } from "@/components/ui/input";
-import { DemoNotice, Notice } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import { formatDate, formatMoney, formatPercent } from "@/lib/format";
 import { validatePricingInputs } from "./form-validation";
 import {
   DEFAULT_FIXED_FEE_CENTS,
   DEFAULT_MARKETPLACE_FEE_RATE,
   quoteAtPrice,
-  researchSourceLabel,
 } from "@/features/research/pricing";
 import { cn } from "@/lib/utils";
 import type { InventoryItem } from "../types";
@@ -165,15 +164,9 @@ export function PricingTab({
 
   return (
     <div className="space-y-5">
-      {research.demo ? (
-        <DemoNotice title="Demo comps — synthetic sold listings">
-          {research.disclaimer}
-        </DemoNotice>
-      ) : (
-        <Notice tone="info" title="eBay active listings — asking prices, not sold comps">
-          {research.disclaimer}
-        </Notice>
-      )}
+      <Notice tone="info" title="eBay active listings — asking prices, not sold comps">
+        {research.disclaimer}
+      </Notice>
 
       {/* Recommendation hero */}
       <Card className="overflow-hidden border-forest/20">
@@ -184,9 +177,7 @@ export function PricingTab({
                 <span className="rounded-full border border-white/12 bg-white/[0.08] px-2.5 py-1 text-[10px] font-extrabold tracking-[0.14em] text-lime uppercase">
                   Recommended price
                 </span>
-                <Badge tone={research.demo ? "amber" : "blue"}>
-                  {researchSourceLabel(research.source)}
-                </Badge>
+                <Badge tone="blue">eBay active listings</Badge>
               </div>
               <p
                 className="mt-4 font-display text-[48px] leading-[0.9] font-semibold tracking-tight sm:text-[56px]"
@@ -522,14 +513,10 @@ export function PricingTab({
                   Comparable {research.compType === "sold" ? "sales" : "listings"}
                 </CardTitle>
                 <CardDescription className="mt-1">
-                  {research.demo
-                    ? "Every row below is synthetic demo data."
-                    : "Live asking prices from eBay Browse."}
+                  Live asking prices from eBay Browse.
                 </CardDescription>
               </div>
-              <Badge tone={research.demo ? "amber" : "blue"}>
-                {research.demo ? "Demo" : "eBay live"}
-              </Badge>
+              <Badge tone="blue">eBay live</Badge>
             </CardHeader>
             <CardContent className="pt-0">
               <ul className="divide-y divide-line/70">
@@ -554,12 +541,6 @@ export function PricingTab({
                               ? "Sold"
                               : "Active listing"}
                         </span>
-                        {research.demo ? (
-                          <>
-                            <span className="text-line-strong">•</span>
-                            <span className="font-semibold text-warning">Demo comp</span>
-                          </>
-                        ) : null}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
