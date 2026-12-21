@@ -184,9 +184,9 @@ export function EbayWorkspace() {
             Every active listing on your eBay seller account — including items you listed
             directly on eBay, not just listings created with FlipKit. Generate an AI
             refresh draft with FlipKit&apos;s formula, review the changes, then apply,
-            edit manually, or end the listing. In live mode, applying edits or ending a
-            listing sends those changes to eBay; publishing from an item sends the listing
-            draft and uploaded photos to eBay.
+            edit manually, or end the listing. Applying edits or ending a listing sends
+            those changes to eBay; publishing from an item sends the listing draft and
+            uploaded photos to eBay.
           </p>
         </div>
         <div ref={actionsRef} className="flex shrink-0 flex-wrap gap-2">

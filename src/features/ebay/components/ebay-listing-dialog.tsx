@@ -1089,8 +1089,7 @@ export function EbayListingDialog({
                 </div>
                 <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-soft">
                   <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-                  Live mode sends applied listing changes and end-listing requests to
-                  eBay.
+                  Applied listing changes and end-listing requests are sent to eBay.
                 </p>
               </div>
             </>
