@@ -35,7 +35,7 @@ legacy unsuffixed key fallback; research and marketplace are always live eBay AP
      `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`,
      `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
      Service-role JWTs and `sb_secret_` values are rejected from this public slot.
-3. Apply all three migrations **in order in the Supabase SQL Editor** — this project
+3. Apply all four migrations **in order in the Supabase SQL Editor** — this project
    uses the SQL Editor setup path only (no CLI config/link/push):
    - Open **SQL Editor → New query**, paste and run
      [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql).
@@ -43,7 +43,10 @@ legacy unsuffixed key fallback; research and marketplace are always live eBay AP
      next (idempotent; tightens photo RLS, reasserts private bucket settings, enforces
      SKU/title constraints, adds rate-limit table/RPC).
    - Run [`supabase/migrations/0003_drop_photo_metadata.sql`](supabase/migrations/0003_drop_photo_metadata.sql)
-     last (drops the obsolete derived photo columns; safe to re-run).
+     next (drops the obsolete derived photo columns; safe to re-run).
+   - Run [`supabase/migrations/0004_normalize_legacy_live_only.sql`](supabase/migrations/0004_normalize_legacy_live_only.sql)
+     last (idempotent; rewrites legacy `demo_listed` statuses to `ready`, clears
+     demo-tagged JSONB docs, and recreates the items status check with live-only statuses).
 4. In **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-vercel-production-domain>`
    - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback`
@@ -202,9 +205,11 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   or allowlist is missing.
 - Apply database migrations in the Supabase SQL Editor **before** deploying code
   that depends on them, in order: `0001_initial_schema.sql`, then
-  `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`. Migrations are
-  idempotent; `0003` drops the obsolete derived photo columns; there are no down
-  migrations.
+  `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`, then
+  `0004_normalize_legacy_live_only.sql`. Migrations are idempotent; `0003` drops
+  the obsolete derived photo columns; `0004` normalizes legacy demo statuses/JSONB
+  docs and tightens the items status check to live-only statuses; there are no
+  down migrations.
 - Environment variable changes in Vercel do not apply to an existing deployment:
   save the changes, then redeploy (or push a new commit).
 - Configure Supabase **Authentication → URL Configuration** with the production Site

@@ -506,9 +506,6 @@ export function getEbayConfig(): EbayConfig {
 
 function getResearchProviderStatus(): ProviderStatus {
   const ebay = getEbayConfig();
-  const clientIdVar = ebayEnvVarName(ebay.environment, "CLIENT_ID");
-  const clientSecretVar = ebayEnvVarName(ebay.environment, "CLIENT_SECRET");
-  const envVars = ["EBAY_ENVIRONMENT", clientIdVar, clientSecretVar];
   if (!ebay.environmentConfigured) {
     return {
       id: "ebay_browse",
@@ -517,9 +514,12 @@ function getResearchProviderStatus(): ProviderStatus {
       note:
         ebay.environmentIssue ??
         "EBAY_ENVIRONMENT is required and must be sandbox or production.",
-      envVars,
+      envVars: ["EBAY_ENVIRONMENT"],
     };
   }
+  const clientIdVar = ebayEnvVarName(ebay.environment, "CLIENT_ID");
+  const clientSecretVar = ebayEnvVarName(ebay.environment, "CLIENT_SECRET");
+  const envVars = ["EBAY_ENVIRONMENT", clientIdVar, clientSecretVar];
   const missing = [clientIdVar, clientSecretVar].filter((name) => !env(name));
   return {
     id: "ebay_browse",
@@ -534,6 +534,17 @@ function getResearchProviderStatus(): ProviderStatus {
 
 function getMarketplaceProviderStatus(): ProviderStatus {
   const ebay = getEbayConfig();
+  if (!ebay.environmentConfigured) {
+    return {
+      id: "ebay",
+      label: "eBay Sell + Trading APIs",
+      configured: false,
+      note:
+        ebay.environmentIssue ??
+        "EBAY_ENVIRONMENT is required and must be sandbox or production.",
+      envVars: ["EBAY_ENVIRONMENT"],
+    };
+  }
   const envName = (key: EbayEnvironmentScopedKey) =>
     ebayEnvVarName(ebay.environment, key);
   const envVars = [
@@ -550,17 +561,6 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     "EBAY_TRADING_COMPATIBILITY_LEVEL",
     "EBAY_SELLER_USER_IDS",
   ];
-  if (!ebay.environmentConfigured) {
-    return {
-      id: "ebay",
-      label: "eBay Sell + Trading APIs",
-      configured: false,
-      note:
-        ebay.environmentIssue ??
-        "EBAY_ENVIRONMENT is required and must be sandbox or production.",
-      envVars,
-    };
-  }
   const missing = [
     envName("CLIENT_ID"),
     envName("CLIENT_SECRET"),

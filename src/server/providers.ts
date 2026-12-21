@@ -31,9 +31,7 @@ function aiNotConfiguredMessage(
 ): string {
   const envKey = provider === "opencode" ? "OPENCODE_API_KEY" : "OPENROUTER_API_KEY";
   const route =
-    provider === "opencode"
-      ? "OpenCode Console (non-production/preview route)"
-      : "OpenRouter (production route)";
+    provider === "opencode" ? "OpenCode Console" : "OpenRouter (production route)";
   return `${route} is not configured for ${kind === "analysis" ? "AI photo analysis" : "listing generation"}. Add ${envKey} on the server.`;
 }
 

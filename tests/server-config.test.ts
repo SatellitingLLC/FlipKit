@@ -189,11 +189,13 @@ describe("strict configuration and AI routing", () => {
       configured: false,
     });
     expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
     expect(config.providers.marketplace).toMatchObject({
       id: "ebay",
       configured: false,
     });
     expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
     expect(resolveAiProviderId("analysis")).toMatchObject({
       provider: "invalid",
       intended: null,
@@ -518,13 +520,17 @@ describe("eBay live configuration status", () => {
     config = getPublicConfig();
     expect(config.providers.research.configured).toBe(false);
     expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
     expect(config.providers.marketplace.configured).toBe(false);
     expect(config.providers.marketplace.note).toContain("EBAY_ENVIRONMENT");
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
 
     delete process.env.EBAY_ENVIRONMENT;
     config = getPublicConfig();
     expect(config.providers.research.configured).toBe(false);
     expect(config.providers.research.note).toContain("EBAY_ENVIRONMENT is required");
+    expect(config.providers.research.envVars).toEqual(["EBAY_ENVIRONMENT"]);
+    expect(config.providers.marketplace.envVars).toEqual(["EBAY_ENVIRONMENT"]);
 
     process.env.EBAY_ENVIRONMENT = " SANDBOX ";
     expect(getEbayConfig().environmentConfigured).toBe(true);
