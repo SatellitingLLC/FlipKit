@@ -982,7 +982,7 @@ export function ListingTab({
                   title="eBay publishing is not configured"
                 >
                   Add the required eBay Sell credentials, business policies, and merchant
-                  location key on the server, then restart FlipKit. See{" "}
+                  location key on the server, then redeploy. See{" "}
                   <Link
                     href="/settings"
                     className="font-bold underline underline-offset-4"
