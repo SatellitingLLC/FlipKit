@@ -45,8 +45,10 @@ legacy unsuffixed key fallback; research and marketplace are always live eBay AP
    - Run [`supabase/migrations/0003_drop_photo_metadata.sql`](supabase/migrations/0003_drop_photo_metadata.sql)
      next (drops the obsolete derived photo columns; safe to re-run).
    - Run [`supabase/migrations/0004_normalize_legacy_live_only.sql`](supabase/migrations/0004_normalize_legacy_live_only.sql)
-     last (idempotent; rewrites legacy `demo_listed` statuses to `ready`, clears
-     demo-tagged JSONB docs, and recreates the items status check with live-only statuses).
+     last (idempotent; rewrites legacy `demo_listed` statuses to `ready`, resets
+     demo-seeded weight/dimensions/fragility/shipping and demo-derived listing/target
+     prices, clears demo-tagged JSONB docs, and recreates the items status check with
+     live-only statuses).
 4. In **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-vercel-production-domain>`
    - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback`
@@ -207,9 +209,10 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   that depends on them, in order: `0001_initial_schema.sql`, then
   `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`, then
   `0004_normalize_legacy_live_only.sql`. Migrations are idempotent; `0003` drops
-  the obsolete derived photo columns; `0004` normalizes legacy demo statuses/JSONB
-  docs and tightens the items status check to live-only statuses; there are no
-  down migrations.
+  the obsolete derived photo columns; `0004` normalizes legacy demo statuses,
+  resets demo-seeded measurement/shipping and demo-derived price columns, clears
+  demo-tagged JSONB docs, and tightens the items status check to live-only statuses;
+  there are no down migrations.
 - Environment variable changes in Vercel do not apply to an existing deployment:
   save the changes, then redeploy (or push a new commit).
 - Configure Supabase **Authentication → URL Configuration** with the production Site

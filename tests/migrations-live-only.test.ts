@@ -29,6 +29,33 @@ describe("live-only migration sequence", () => {
       /update public\.items\s+set status = 'ready'\s+where status = 'demo_listed';/,
     );
 
+    const aiResetSql =
+      /update public\.items\s+set weight_oz = null,\s+dimensions = null,\s+fragile = false,\s+shipping = null\s+where jsonb_typeof\(ai_analysis\) = 'object'\s+and \(\s*lower\(coalesce\(ai_analysis ->> 'source', ''\)\) = 'demo'\s+or lower\(coalesce\(ai_analysis ->> 'demo', ''\)\) = 'true'\s*\);/;
+    expect(normalizeMigration).toMatch(aiResetSql);
+    expect(normalizeMigration).toMatch(
+      /update public\.items\s+set listing_price_cents = null,\s+target_price_cents = null\s+where \(/,
+    );
+    expect(normalizeMigration).toMatch(
+      /lower\(coalesce\(research ->> 'source', ''\)\) = 'demo'\s+or lower\(coalesce\(research ->> 'demo', ''\)\) = 'true'/,
+    );
+    expect(normalizeMigration).toMatch(
+      /lower\(coalesce\(pricing ->> 'source', ''\)\) = 'demo'\s+or lower\(coalesce\(pricing ->> 'researchSource', ''\)\) = 'demo'\s+or lower\(coalesce\(pricing ->> 'demo', ''\)\) = 'true'/,
+    );
+
+    const aiResetIndex = normalizeMigration.search(aiResetSql);
+    const priceResetIndex = normalizeMigration.indexOf("set listing_price_cents = null");
+    expect(aiResetIndex).toBeGreaterThan(-1);
+    expect(priceResetIndex).toBeGreaterThan(aiResetIndex);
+    expect(normalizeMigration.indexOf("set ai_analysis = null")).toBeGreaterThan(
+      priceResetIndex,
+    );
+    expect(normalizeMigration.indexOf("set research = null")).toBeGreaterThan(
+      priceResetIndex,
+    );
+    expect(normalizeMigration.indexOf("set pricing = null")).toBeGreaterThan(
+      priceResetIndex,
+    );
+
     for (const column of ["ai_analysis", "research", "listing"]) {
       expect(normalizeMigration).toMatch(
         new RegExp(
@@ -39,9 +66,8 @@ describe("live-only migration sequence", () => {
       expect(normalizeMigration).toContain(`coalesce(${column} ->> 'demo', '')`);
     }
     expect(normalizeMigration).toMatch(
-      /update public\.items\s+set pricing = null\s+where jsonb_typeof\(pricing\) = 'object'/,
+      /update public\.items\s+set pricing = null\s+where jsonb_typeof\(pricing\) = 'object'\s+and \(\s*lower\(coalesce\(pricing ->> 'source', ''\)\) = 'demo'\s+or lower\(coalesce\(pricing ->> 'researchSource', ''\)\) = 'demo'\s+or lower\(coalesce\(pricing ->> 'demo', ''\)\) = 'true'\s*\);/,
     );
-    expect(normalizeMigration).toContain("pricing ->> 'researchSource'");
     expect(normalizeMigration).toMatch(
       /update public\.items\s+set publication = null\s+where jsonb_typeof\(publication\) = 'object'/,
     );

@@ -7,7 +7,40 @@ update public.items
 set status = 'ready'
 where status = 'demo_listed';
 
--- 2) Clear demo-tagged JSONB documents so inventoryItemSchema can parse rows.
+-- 2) Reset demo-derived top-level columns before clearing demo-tagged JSONB.
+-- Old demo analysis seeded weight/dimensions/fragility and shipping from the demo catalog.
+update public.items
+set weight_oz = null,
+    dimensions = null,
+    fragile = false,
+    shipping = null
+where jsonb_typeof(ai_analysis) = 'object'
+  and (
+    lower(coalesce(ai_analysis ->> 'source', '')) = 'demo'
+    or lower(coalesce(ai_analysis ->> 'demo', '')) = 'true'
+  );
+
+-- Old demo research/pricing seeded target and listing prices from synthetic comps.
+update public.items
+set listing_price_cents = null,
+    target_price_cents = null
+where (
+    jsonb_typeof(research) = 'object'
+    and (
+      lower(coalesce(research ->> 'source', '')) = 'demo'
+      or lower(coalesce(research ->> 'demo', '')) = 'true'
+    )
+  )
+  or (
+    jsonb_typeof(pricing) = 'object'
+    and (
+      lower(coalesce(pricing ->> 'source', '')) = 'demo'
+      or lower(coalesce(pricing ->> 'researchSource', '')) = 'demo'
+      or lower(coalesce(pricing ->> 'demo', '')) = 'true'
+    )
+  );
+
+-- 3) Clear demo-tagged JSONB documents so inventoryItemSchema can parse rows.
 update public.items
 set ai_analysis = null
 where jsonb_typeof(ai_analysis) = 'object'
@@ -35,7 +68,11 @@ where jsonb_typeof(listing) = 'object'
 update public.items
 set pricing = null
 where jsonb_typeof(pricing) = 'object'
-  and lower(coalesce(pricing ->> 'researchSource', '')) = 'demo';
+  and (
+    lower(coalesce(pricing ->> 'source', '')) = 'demo'
+    or lower(coalesce(pricing ->> 'researchSource', '')) = 'demo'
+    or lower(coalesce(pricing ->> 'demo', '')) = 'true'
+  );
 
 update public.items
 set publication = null
@@ -45,7 +82,7 @@ where jsonb_typeof(publication) = 'object'
     or lower(coalesce(publication ->> 'status', '')) = 'demo_only'
   );
 
--- 3) Recreate the inventory status check constraint with live-only statuses.
+-- 4) Recreate the inventory status check constraint with live-only statuses.
 alter table public.items
   drop constraint if exists items_status_check;
 

@@ -64,9 +64,11 @@ routes.
   `supabase/migrations/0002_audit_hardening.sql`, then
   `supabase/migrations/0003_drop_photo_metadata.sql`, then
   `supabase/migrations/0004_normalize_legacy_live_only.sql` in the SQL Editor.
-  `0004` idempotently normalizes legacy `demo_listed` items and demo-tagged JSONB
-  docs before tightening the items status check to live-only statuses. Migrations are
-  idempotent; `0003` drops the obsolete derived photo columns; no down migrations.
+  `0004` idempotently normalizes legacy `demo_listed` items, resets demo-seeded
+  weight/dimensions/fragility/shipping and demo-derived listing/target prices before
+  clearing demo-tagged JSONB docs, then tightens the items status check to live-only
+  statuses. Migrations are idempotent; `0003` drops the obsolete derived photo
+  columns; no down migrations.
 
 ## Auth, privacy, and security invariants
 
