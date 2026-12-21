@@ -43,7 +43,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, Input, InputAffix, Textarea } from "@/components/ui/input";
-import { DemoNotice, Notice } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate, formatMoney, parseMoneyToCents } from "@/lib/format";
 import { buildManualEbayEditDraft, patchFromDraft } from "../edit-draft";
@@ -104,7 +104,6 @@ export function EbayListingDialog({
   onChanged: () => void;
   onEnded: (listingId: string) => void;
 }) {
-  const isDemo = gateway.mode === "demo";
   const [detail, setDetail] = useState<EbayListingDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -234,19 +233,14 @@ export function EbayListingDialog({
       setDraft(null);
       setForm(formFromDetail(updated));
       onChanged();
-      toast.success(isDemo ? "Demo listing updated" : "eBay listing updated", {
-        description: isDemo
-          ? "Simulated in demo mode — nothing was sent to eBay."
-          : `Applied ${Object.keys(patch).length} change${Object.keys(patch).length === 1 ? "" : "s"} to your live eBay listing.`,
+      toast.success("eBay listing updated", {
+        description: `Applied ${Object.keys(patch).length} change${Object.keys(patch).length === 1 ? "" : "s"} to your live eBay listing.`,
       });
     } catch (error) {
-      toast.error(
-        isDemo ? "Could not update demo listing" : "eBay rejected the revision",
-        {
-          description: error instanceof Error ? error.message : "Please try again.",
-          duration: 8000,
-        },
-      );
+      toast.error("eBay rejected the revision", {
+        description: error instanceof Error ? error.message : "Please try again.",
+        duration: 8000,
+      });
     } finally {
       setApplying(false);
     }
@@ -257,19 +251,16 @@ export function EbayListingDialog({
     setEnding(true);
     try {
       const result = await gateway.end(detail.id);
-      toast.success(isDemo ? "Demo listing ended" : "eBay listing ended", {
+      toast.success("eBay listing ended", {
         description: result.message,
       });
       onEnded(detail.id);
       onClose();
     } catch (error) {
-      toast.error(
-        isDemo ? "Could not end demo listing" : "eBay could not end the listing",
-        {
-          description: error instanceof Error ? error.message : "Please try again.",
-          duration: 8000,
-        },
-      );
+      toast.error("eBay could not end the listing", {
+        description: error instanceof Error ? error.message : "Please try again.",
+        duration: 8000,
+      });
     } finally {
       setEnding(false);
     }
@@ -372,11 +363,7 @@ export function EbayListingDialog({
                   {detail.hasVariations ? (
                     <Badge tone="amber">Variation listing</Badge>
                   ) : null}
-                  {isDemo ? (
-                    <Badge tone="amber">Demo</Badge>
-                  ) : (
-                    <Badge tone="green">Live on eBay</Badge>
-                  )}
+                  <Badge tone="green">Live on eBay</Badge>
                 </div>
                 <DialogTitle data-testid="ebay-detail-title">{detail.title}</DialogTitle>
                 <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -416,29 +403,17 @@ export function EbayListingDialog({
                 {draftLoading
                   ? "Generating AI refresh draft…"
                   : applying
-                    ? isDemo
-                      ? "Applying demo changes…"
-                      : "Applying changes to eBay…"
+                    ? "Applying changes to eBay…"
                     : ending
-                      ? isDemo
-                        ? "Ending demo listing…"
-                        : "Ending listing on eBay…"
+                      ? "Ending listing on eBay…"
                       : ""}
               </p>
 
               <div className="space-y-4">
-                {isDemo ? (
-                  <DemoNotice compact title="Demo listing — not connected to eBay">
-                    {detail.listingUrl
-                      ? "This sample listing is shown from FlipKit's demo marketplace."
-                      : "Screenshots and listing IDs are synthetic. AI refresh, edits, and ending this listing are simulated in demo mode and persist in this browser for this signed-in demo user."}
-                  </DemoNotice>
-                ) : (
-                  <Notice tone="info" compact title="Live eBay listing">
-                    Changes you apply are sent to eBay using the connected seller account
-                    and become visible to buyers immediately.
-                  </Notice>
-                )}
+                <Notice tone="info" compact title="Live eBay listing">
+                  Changes you apply are sent to eBay using the connected seller account
+                  and become visible to buyers immediately.
+                </Notice>
 
                 {/* AI refresh entry or current read-only view */}
                 {!draft ? (
@@ -454,7 +429,6 @@ export function EbayListingDialog({
                               <h3 className="font-display text-[22px] leading-none font-semibold">
                                 AI Listing Refresh
                               </h3>
-                              {isDemo ? <Badge tone="amber">Demo writer</Badge> : null}
                             </div>
                             <p className="mt-2 max-w-lg text-[13px] leading-relaxed text-paper/70">
                               Draft a stronger version of this listing with FlipKit&apos;s
@@ -601,11 +575,7 @@ export function EbayListingDialog({
                   </>
                 ) : (
                   <>
-                    {draft.demo ? (
-                      <DemoNotice title="Demo refresh draft — review before applying">
-                        {draft.disclaimer}
-                      </DemoNotice>
-                    ) : isManualDraft ? (
+                    {isManualDraft ? (
                       <Notice tone="info" title="Manual edit">
                         {draft.disclaimer}
                       </Notice>
@@ -701,20 +671,10 @@ export function EbayListingDialog({
                               <CircleDollarSign className="size-4 text-forest" /> FlipKit
                               price formula
                             </span>
-                            <Badge
-                              tone={
-                                draft.pricing.researchSource === "demo" ? "amber" : "blue"
-                              }
-                            >
-                              {draft.pricing.researchSource === "demo"
-                                ? "Demo comps"
-                                : "eBay active listings"}
-                            </Badge>
+                            <Badge tone="blue">eBay active listings</Badge>
                           </CardTitle>
                           <CardDescription>
-                            {draft.pricing.researchSource === "demo"
-                              ? "Synthetic sold comps from FlipKit's demo catalog — not live market data."
-                              : "Live eBay asking prices (active listings, not sold comps)."}
+                            Live eBay asking prices (active listings, not sold comps).
                           </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3">
@@ -796,16 +756,8 @@ export function EbayListingDialog({
                             <Pencil className="size-4 text-forest" /> Review &amp; edit
                             draft
                           </span>
-                          <Badge
-                            tone={
-                              draft.demo ? "amber" : isManualDraft ? "neutral" : "green"
-                            }
-                          >
-                            {draft.demo
-                              ? "Demo draft"
-                              : isManualDraft
-                                ? "Manual draft"
-                                : draft.modelLabel}
+                          <Badge tone={isManualDraft ? "neutral" : "green"}>
+                            {isManualDraft ? "Manual draft" : draft.modelLabel}
                           </Badge>
                         </CardTitle>
                         <CardDescription>
@@ -1030,68 +982,48 @@ export function EbayListingDialog({
                             ) : null}
                           </div>
 
-                          {isDemo ? (
-                            <Button
-                              type="button"
-                              variant="accent"
-                              loading={applying}
-                              disabled={
-                                !hasChanges ||
-                                priceInvalid ||
-                                titleInvalid ||
-                                descriptionInvalid ||
-                                applying
-                              }
-                              onClick={() => void handleApply()}
-                              data-testid="apply-draft"
-                            >
-                              {!applying ? <CheckIcon /> : null}
-                              Apply demo changes
-                            </Button>
-                          ) : (
-                            <AlertDialog>
-                              <AlertDialogTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="accent"
-                                  loading={applying}
-                                  disabled={
-                                    !hasChanges ||
-                                    priceInvalid ||
-                                    titleInvalid ||
-                                    descriptionInvalid ||
-                                    applying
-                                  }
-                                  data-testid="apply-draft"
+                          <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="accent"
+                                loading={applying}
+                                disabled={
+                                  !hasChanges ||
+                                  priceInvalid ||
+                                  titleInvalid ||
+                                  descriptionInvalid ||
+                                  applying
+                                }
+                                data-testid="apply-draft"
+                              >
+                                {!applying ? <CheckIcon /> : null}
+                                Apply changes to eBay
+                              </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogTitle>
+                                Apply changes to your live eBay listing?
+                              </AlertDialogTitle>
+                              <AlertDialogDescription>
+                                This revises listing {detail.id} on eBay right now. Your
+                                draft title, description, condition details, item
+                                specifics, and price are sent to eBay, and those changes
+                                become visible to buyers immediately. Review the draft
+                                fields one more time before continuing.
+                              </AlertDialogDescription>
+                              <AlertDialogFooter>
+                                <AlertDialogCancelButton>
+                                  Keep reviewing
+                                </AlertDialogCancelButton>
+                                <AlertDialogActionButton
+                                  onClick={() => void handleApply()}
                                 >
-                                  {!applying ? <CheckIcon /> : null}
-                                  Apply changes to eBay
-                                </Button>
-                              </AlertDialogTrigger>
-                              <AlertDialogContent>
-                                <AlertDialogTitle>
-                                  Apply changes to your live eBay listing?
-                                </AlertDialogTitle>
-                                <AlertDialogDescription>
-                                  This revises listing {detail.id} on eBay right now. Your
-                                  draft title, description, condition details, item
-                                  specifics, and price are sent to eBay, and those changes
-                                  become visible to buyers immediately. Review the draft
-                                  fields one more time before continuing.
-                                </AlertDialogDescription>
-                                <AlertDialogFooter>
-                                  <AlertDialogCancelButton>
-                                    Keep reviewing
-                                  </AlertDialogCancelButton>
-                                  <AlertDialogActionButton
-                                    onClick={() => void handleApply()}
-                                  >
-                                    Apply to eBay
-                                  </AlertDialogActionButton>
-                                </AlertDialogFooter>
-                              </AlertDialogContent>
-                            </AlertDialog>
-                          )}
+                                  Apply to eBay
+                                </AlertDialogActionButton>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
                         </div>
                         {!hasChanges &&
                         !priceInvalid &&
@@ -1116,13 +1048,10 @@ export function EbayListingDialog({
                   <div className="flex items-start gap-2.5">
                     <OctagonX className="mt-0.5 size-4 shrink-0 text-danger" />
                     <div>
-                      <p className="text-[13px] font-bold text-ink">
-                        {isDemo ? "End demo listing" : "End listing early"}
-                      </p>
+                      <p className="text-[13px] font-bold text-ink">End listing early</p>
                       <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                        {isDemo
-                          ? "Removes this simulated listing from your demo seller account."
-                          : "Ends the active listing on eBay before its scheduled end time. Buyers can no longer purchase it."}
+                        Ends the active listing on eBay before its scheduled end time.
+                        Buyers can no longer purchase it.
                       </p>
                     </div>
                   </div>
@@ -1140,13 +1069,11 @@ export function EbayListingDialog({
                       </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
-                      <AlertDialogTitle>
-                        {isDemo ? "End this demo listing?" : "End this listing on eBay?"}
-                      </AlertDialogTitle>
+                      <AlertDialogTitle>End this listing on eBay?</AlertDialogTitle>
                       <AlertDialogDescription>
-                        {isDemo
-                          ? `This removes “${detail.title}” from the demo seller account. It is only a demo simulation and can be restored with Reset demo data in the eBay workspace.`
-                          : `This ends eBay listing ${detail.id} (“${detail.title}”) immediately. It cannot be undone — you would need to relist or create a new listing. The change is sent to eBay now.`}
+                        This ends eBay listing {detail.id} (“{detail.title}”) immediately.
+                        It cannot be undone — you would need to relist or create a new
+                        listing. The change is sent to eBay now.
                       </AlertDialogDescription>
                       <AlertDialogFooter>
                         <AlertDialogCancelButton>Keep listing</AlertDialogCancelButton>
@@ -1154,25 +1081,17 @@ export function EbayListingDialog({
                           destructive
                           onClick={() => void handleEnd()}
                         >
-                          {isDemo ? "End demo listing" : "End listing on eBay"}
+                          End listing on eBay
                         </AlertDialogActionButton>
                       </AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
                 </div>
-                {isDemo ? (
-                  <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-soft">
-                    <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-                    Demo refresh drafts, revisions, and endings never contact eBay. Live
-                    mode uses the server&apos;s eBay Sell + Trading API credentials.
-                  </p>
-                ) : (
-                  <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-soft">
-                    <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-                    Live mode sends applied listing changes and end-listing requests to
-                    eBay.
-                  </p>
-                )}
+                <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-soft">
+                  <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+                  Live mode sends applied listing changes and end-listing requests to
+                  eBay.
+                </p>
               </div>
             </>
           )}

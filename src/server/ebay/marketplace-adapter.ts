@@ -96,12 +96,6 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
         503,
       );
     }
-    if (listing.demo || listing.source === "demo") {
-      throw new AppError(
-        "This listing draft is demo-only and cannot be published to live eBay. Create a live listing draft or convert the draft to manual/live content before publishing.",
-        { code: "EBAY_DEMO_DRAFT_LIVE_PUBLISH", status: 400 },
-      );
-    }
     if (!/^\d+$/.test(listing.categoryId)) {
       throw new AppError(
         "A numeric eBay category ID is required before live publishing.",
@@ -189,8 +183,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       publishedOffers.find((candidate) => candidate.listing?.listingId) ??
       publishedOffers[0];
     const offer = publishedOffer ?? offers[0];
-    const recordedLivePublication =
-      item.publication?.mode === "live" && item.publication.status === "published";
+    const recordedLivePublication = item.publication?.status === "published";
     if (recordedLivePublication) {
       const listingId =
         publishedOffer?.listing?.listingId ?? item.publication?.externalId ?? null;
@@ -218,7 +211,6 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       const hosts = ebayHosts(config.environment);
       return {
         marketplace: "ebay",
-        mode: "live",
         status: "published",
         externalId: listingId,
         listingUrl: `${hosts.web}/itm/${listingId}`,
@@ -354,7 +346,6 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     const hosts = ebayHosts(config.environment);
     return {
       marketplace: "ebay",
-      mode: "live",
       status: "published",
       externalId: published.listingId,
       listingUrl: `${hosts.web}/itm/${published.listingId}`,

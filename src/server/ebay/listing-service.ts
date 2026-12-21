@@ -628,7 +628,6 @@ export async function endEbayListing(
   return {
     listingId,
     endedAt: new Date().toISOString(),
-    demo: false,
     message: `Ended eBay listing ${listingId}. You can relist or create a new listing from FlipKit anytime.`,
   };
 }

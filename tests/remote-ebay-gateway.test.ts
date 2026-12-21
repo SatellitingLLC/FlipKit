@@ -99,8 +99,6 @@ const listingDetail: EbayListingDetail = {
 const listingsResult: EbayListingsResult = {
   listings: [listingSummary],
   total: 1,
-  source: "ebay",
-  demo: false,
   fetchedAt: NOW,
   note: "All active listings on your eBay seller account.",
 };
@@ -108,16 +106,14 @@ const listingsResult: EbayListingsResult = {
 const endResult: EbayEndResult = {
   listingId: LISTING_ID,
   endedAt: NOW,
-  demo: false,
   message: `Ended eBay listing ${LISTING_ID}.`,
 };
 
 const aiEditDraft: EbayListingAiEditDraft = {
   listingId: LISTING_ID,
   generatedAt: NOW,
-  source: "demo",
-  demo: true,
-  modelLabel: "Demo listing refresh",
+  source: "opencode",
+  modelLabel: "OpenCode Console listing refresh",
   current: {
     title: listingDetail.title,
     priceCents: listingDetail.priceCents,
@@ -148,14 +144,14 @@ const aiEditDraft: EbayListingAiEditDraft = {
     quickSaleCents: 17500,
     highCents: 22500,
     suggestedPriceCents: 19999,
-    researchSource: "demo",
+    researchSource: "ebay_browse",
     compCount: 3,
     conditionMultiplier: 1,
-    rationale: ["Demo comps"],
+    rationale: ["Live comps"],
   },
   summary: "Refreshed title and price.",
   warnings: [],
-  disclaimer: "Demo draft — review before applying.",
+  disclaimer: "Review before applying.",
 };
 
 describe("RemoteEbayGateway API envelope contracts", () => {

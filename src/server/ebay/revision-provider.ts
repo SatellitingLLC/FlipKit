@@ -61,10 +61,7 @@ const JSON_SCHEMA = {
  * AI listing-refresh provider for existing eBay listings. Uses the same gateway routing as
  * FlipKit's listing writer (OpenCode Console for non-production/preview builds, OpenRouter in production).
  */
-export class GatewayListingRevisionProvider implements Omit<
-  ListingRevisionProvider,
-  "demo"
-> {
+export class GatewayListingRevisionProvider implements ListingRevisionProvider {
   readonly id: string;
   readonly label: string;
 

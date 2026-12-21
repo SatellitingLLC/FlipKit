@@ -98,8 +98,7 @@ export type MarketplacePublishClaim = {
 
 export type MarketplacePublication = {
   marketplace: "ebay";
-  mode: "demo" | "live";
-  status: "demo_only" | "published" | "failed" | "ended" | "publishing";
+  status: "published" | "failed" | "ended" | "publishing";
   externalId: string | null;
   listingUrl: string | null;
   publishedAt: string;

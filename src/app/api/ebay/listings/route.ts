@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { toListingSummary } from "@/features/ebay/demo-gateway";
+import { toListingSummary } from "@/features/ebay/listing-summary";
 import { jsonError, jsonOk } from "@/server/http";
 import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import { listAllActiveListings } from "@/server/ebay/listing-service";
@@ -17,8 +17,6 @@ export async function GET() {
     return jsonOk({
       listings: listings.map(toListingSummary),
       total,
-      source: "ebay",
-      demo: false,
       fetchedAt: new Date().toISOString(),
       note: "All active listings on your eBay seller account, including listings created directly on eBay. FlipKit-created listings carry an FK- SKU.",
     });

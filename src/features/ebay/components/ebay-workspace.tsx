@@ -24,7 +24,7 @@ import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
-import { DemoNotice, Notice } from "@/components/ui/notice";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -97,9 +97,7 @@ export function EbayWorkspace() {
   }, [ebay]);
 
   const setupRequired =
-    ebay.mode === "live" &&
-    error !== null &&
-    (error.code === "PROVIDER_NOT_CONFIGURED" || error.status === 503);
+    error !== null && (error.code === "PROVIDER_NOT_CONFIGURED" || error.status === 503);
 
   async function refresh(silent = false) {
     const ok = await load({ silent });
@@ -130,12 +128,6 @@ export function EbayWorkspace() {
     else restore();
   }
 
-  function handleResetDemo() {
-    ebay.reset?.();
-    toast.success("Demo data reset");
-    void refresh(true);
-  }
-
   const listings = useMemo(() => data?.listings ?? [], [data?.listings]);
   const externalCount = listings.filter((item) => item.origin === "external").length;
   const flipkitCount = listings.filter((item) => item.origin === "flipkit").length;
@@ -153,12 +145,6 @@ export function EbayWorkspace() {
     });
     return [...result].sort((a, b) => compareListings(a, b, sort));
   }, [listings, query, originFilter, sort]);
-
-  const isDemo = ebay.mode === "demo";
-  const demoNoticeText =
-    config.providers.marketplace.id === "demo"
-      ? "Demo seller account — includes external listings that were not created in FlipKit. AI refresh drafts, edits, and endings are simulated in demo mode; nothing is sent to eBay."
-      : data?.note;
 
   return (
     <div
@@ -178,7 +164,7 @@ export function EbayWorkspace() {
               ? "Could not refresh eBay listings. Showing the last loaded listings."
               : "Could not load eBay listings."
             : data
-              ? `Loaded ${listings.length} eBay listing${listings.length === 1 ? "" : "s"}${isDemo ? " in demo mode" : " from eBay"}.`
+              ? `Loaded ${listings.length} eBay listing${listings.length === 1 ? "" : "s"} from eBay.`
               : ""}
       </p>
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
@@ -190,8 +176,8 @@ export function EbayWorkspace() {
             <h1 className="font-display text-[32px] leading-none font-semibold text-ink sm:text-[40px]">
               eBay listings
             </h1>
-            <Badge tone={isDemo ? "amber" : "green"} data-testid="ebay-source-badge">
-              {isDemo ? "Demo account" : "Live eBay"}
+            <Badge tone="green" data-testid="ebay-source-badge">
+              Live eBay
             </Badge>
           </div>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
@@ -204,16 +190,6 @@ export function EbayWorkspace() {
           </p>
         </div>
         <div ref={actionsRef} className="flex shrink-0 flex-wrap gap-2">
-          {isDemo && ebay.reset ? (
-            <Button
-              variant="secondary"
-              onClick={handleResetDemo}
-              disabled={loading}
-              data-testid="ebay-reset-demo"
-            >
-              Reset demo data
-            </Button>
-          ) : null}
           <Button
             variant="secondary"
             onClick={() => void refresh()}
@@ -257,12 +233,6 @@ export function EbayWorkspace() {
             <EbaySkeleton />
           ) : (
             <>
-              {isDemo && demoNoticeText ? (
-                <DemoNotice className="mt-5" title="Demo eBay seller account">
-                  {demoNoticeText}
-                </DemoNotice>
-              ) : null}
-
               {error && data && !setupRequired ? (
                 <div className="mt-4">
                   <Notice
@@ -393,26 +363,14 @@ export function EbayWorkspace() {
                     No active eBay listings
                   </h2>
                   <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
-                    {isDemo
-                      ? "Every demo listing has been ended. Use Reset demo data to restore the demo account."
-                      : "You don't have any active listings on this eBay account yet. Capture an item in FlipKit to create your first listing."}
+                    You don&apos;t have any active listings on this eBay account yet.
+                    Capture an item in FlipKit to create your first listing.
                   </p>
-                  {isDemo && ebay.reset ? (
-                    <Button
-                      variant="accent"
-                      className="mt-5"
-                      onClick={handleResetDemo}
-                      data-testid="ebay-reset-demo-empty"
-                    >
-                      Reset demo data
-                    </Button>
-                  ) : (
-                    <Button asChild variant="accent" className="mt-5">
-                      <Link href="/inventory/new">
-                        <Plus className="size-4" /> Create a listing in FlipKit
-                      </Link>
-                    </Button>
-                  )}
+                  <Button asChild variant="accent" className="mt-5">
+                    <Link href="/inventory/new">
+                      <Plus className="size-4" /> Create a listing in FlipKit
+                    </Link>
+                  </Button>
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="mt-6 flex flex-col items-center rounded-4xl border border-dashed border-line-strong bg-paper/60 px-5 py-12 text-center">
@@ -443,7 +401,6 @@ export function EbayWorkspace() {
                     <EbayListingCard
                       key={listing.id}
                       listing={listing}
-                      demo={isDemo}
                       onOpen={(trigger) => handleOpenListing(listing.id, trigger)}
                     />
                   ))}
@@ -479,12 +436,6 @@ export function EbayWorkspace() {
                     removes it from this active list; relisting or creating a replacement
                     starts from FlipKit.
                   </p>
-                  {isDemo ? (
-                    <p className="mt-2 text-[11px] text-muted-soft">
-                      Demo account · changes persist in this browser for this signed-in
-                      demo user only.
-                    </p>
-                  ) : null}
                 </div>
               </div>
             </>
@@ -494,7 +445,7 @@ export function EbayWorkspace() {
 
       {selectedId ? (
         <EbayListingDialog
-          key={`${ebay.mode}-${selectedId}`}
+          key={selectedId}
           gateway={ebay}
           listingId={selectedId}
           onClose={handleCloseDialog}
@@ -530,11 +481,9 @@ function compareListings(
 
 export function EbayListingCard({
   listing,
-  demo,
   onOpen,
 }: {
   listing: EbayListingSummary;
-  demo: boolean;
   onOpen: (trigger: HTMLElement) => void;
 }) {
   const originTone: BadgeTone = listing.origin === "flipkit" ? "green" : "blue";
@@ -547,7 +496,7 @@ export function EbayListingCard({
   const originLabel =
     listing.origin === "flipkit" ? "Created with FlipKit" : "Imported from eBay";
   const statusLabel = listing.status === "active" ? "Active" : "Ended";
-  const cardLabel = `Open eBay listing: ${listing.title}, ${formatMoney(listing.priceCents)}, ${statusLabel}, ${formatLabel}, ${originLabel}, ${demo ? "Demo listing" : "Live eBay listing"}`;
+  const cardLabel = `Open eBay listing: ${listing.title}, ${formatMoney(listing.priceCents)}, ${statusLabel}, ${formatLabel}, ${originLabel}, Live eBay listing`;
   return (
     <article
       className="group relative flex flex-col overflow-hidden rounded-3xl border border-line/85 bg-paper text-left shadow-soft transition-[transform,box-shadow,border-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift"
@@ -573,11 +522,6 @@ export function EbayListingCard({
           <Badge tone={originTone} className="shadow-sm">
             {originLabel}
           </Badge>
-          {demo ? (
-            <Badge tone="amber" className="shadow-sm">
-              Demo
-            </Badge>
-          ) : null}
         </div>
         {listing.format === "auction" ? (
           <span className="absolute right-2.5 bottom-2.5 rounded-full bg-paper/95 px-2.5 py-1 text-[10px] font-bold text-ink shadow-sm">

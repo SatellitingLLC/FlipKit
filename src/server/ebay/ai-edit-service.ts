@@ -75,7 +75,7 @@ function pricingSkipWarning(research: MarketResearch): string | null {
 
 export async function generateEbayListingEditDraft(args: {
   listing: EbayListingDetail;
-  revision: Omit<ListingRevisionProvider, "demo">;
+  revision: ListingRevisionProvider;
   research: MarketResearchProvider | null;
   now?: Date;
 }): Promise<EbayListingAiEditDraft> {
@@ -136,7 +136,6 @@ export async function generateEbayListingEditDraft(args: {
     research,
     pricing,
     source,
-    demo: false,
     modelLabel: revision.label,
     generatedAt: now,
     warnings,

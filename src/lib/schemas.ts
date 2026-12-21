@@ -172,8 +172,7 @@ export const marketplacePublishClaimSchema = z.object({
 
 export const marketplacePublicationSchema = z.object({
   marketplace: z.literal("ebay"),
-  mode: z.enum(["demo", "live"]),
-  status: z.enum(["demo_only", "published", "failed", "ended", "publishing"]),
+  status: z.enum(["published", "failed", "ended", "publishing"]),
   externalId: z.string().nullable(),
   listingUrl: z.string().nullable(),
   publishedAt: isoDateString,
@@ -351,7 +350,7 @@ export const ebayListingSummarySchema = z.object({
   timeLeft: z.string().nullable(),
   sku: z.string().nullable(),
   origin: z.enum(["flipkit", "external"]),
-  management: z.enum(["inventory_api", "trading_api", "demo"]),
+  management: z.enum(["inventory_api", "trading_api"]),
   status: z.enum(["active", "ended"]),
   categoryId: z.string().nullable(),
   categoryName: z.string().nullable(),
@@ -372,8 +371,6 @@ export const ebayListingDetailSchema = ebayListingSummarySchema.extend({
 export const ebayListingsResultSchema = z.object({
   listings: z.array(ebayListingSummarySchema),
   total: z.number().int().nonnegative(),
-  source: z.enum(["demo", "ebay"]),
-  demo: z.boolean(),
   fetchedAt: isoDateString,
   note: z.string(),
 });
@@ -418,7 +415,6 @@ export const ebayReviseRequestSchema = z.object({
 export const ebayEndResultSchema = z.object({
   listingId: z.string(),
   endedAt: isoDateString,
-  demo: z.boolean(),
   message: z.string(),
 });
 
@@ -443,7 +439,7 @@ export const ebayDraftPricingSchema = z.object({
   quickSaleCents: z.number().int().nonnegative(),
   highCents: z.number().int().nonnegative(),
   suggestedPriceCents: z.number().int().nonnegative(),
-  researchSource: z.enum(["demo", "ebay_browse"]),
+  researchSource: z.literal("ebay_browse"),
   compCount: z.number().int().nonnegative(),
   conditionMultiplier: z.number(),
   rationale: z.array(z.string()),
@@ -452,8 +448,7 @@ export const ebayDraftPricingSchema = z.object({
 export const ebayAiEditDraftSchema = z.object({
   listingId: z.string(),
   generatedAt: isoDateString,
-  source: z.enum(["demo", "opencode", "openrouter", "openai", "manual"]),
-  demo: z.boolean(),
+  source: z.enum(["opencode", "openrouter", "openai", "manual"]),
   modelLabel: z.string(),
   current: z.object({
     title: z.string(),

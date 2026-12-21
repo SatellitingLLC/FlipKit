@@ -74,11 +74,9 @@ const proposal: ListingRevisionProposal = {
   summary: "Clarified condition and added structured details.",
 };
 
-type LiveRevisionProvider = Omit<ListingRevisionProvider, "demo">;
-
 function fakeRevisionProvider(
-  overrides: Partial<LiveRevisionProvider> = {},
-): LiveRevisionProvider {
+  overrides: Partial<ListingRevisionProvider> = {},
+): ListingRevisionProvider {
   return {
     id: "opencode",
     label: "OpenCode Console listing refresh",
@@ -111,11 +109,11 @@ describe("AI listing refresh service", () => {
     expect(draft).toMatchObject({
       listingId: lamp.id,
       source: "opencode",
-      demo: false,
       modelLabel: "OpenCode Console listing refresh",
       generatedAt: NOW.toISOString(),
       warnings: [],
     });
+    expect(draft).not.toHaveProperty("demo");
     expect(draft.disclaimer).toContain("applying revises your live eBay listing");
     expect(draft.summary).toBe("Clarified condition and added structured details.");
     expect(draft.pricing).toMatchObject({
@@ -337,9 +335,9 @@ describe("AI listing refresh service", () => {
     });
     expect(draft).toMatchObject({
       source: "opencode",
-      demo: false,
       modelLabel: "OpenCode Console listing refresh",
     });
+    expect(draft).not.toHaveProperty("demo");
     expect(draft.disclaimer).toContain("applying revises your live eBay listing");
     expect(draft.pricing?.researchSource).toBe("ebay_browse");
     expect(ebayAiEditDraftSchema.safeParse(draft).success).toBe(true);

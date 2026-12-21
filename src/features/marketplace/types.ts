@@ -8,9 +8,9 @@ export type MarketplacePublishRequest = {
 };
 
 export interface MarketplaceAdapter {
-  readonly id: "demo" | "ebay";
+  readonly id: "ebay";
   readonly label: string;
-  readonly mode: "demo" | "live";
+  readonly mode: "live";
   readonly configured: boolean;
   publish(request: MarketplacePublishRequest): Promise<MarketplacePublication>;
 }
