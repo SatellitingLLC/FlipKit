@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Camera, PackageOpen, Plus, Search, SearchX } from "lucide-react";
+import { Camera, Loader2, PackageOpen, Plus, Search, SearchX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ import { effectivePriceCents } from "@/features/inventory/components/item-card";
 import { pluralize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-type SortKey = "newest" | "price-desc" | "price-asc" | "profit-desc";
+export type SortKey = "newest" | "price-desc" | "price-asc" | "profit-desc";
 
 export default function InventoryPage() {
   const { items, loading, error, refresh, refreshing } = useInventoryItems();
@@ -36,6 +36,8 @@ export default function InventoryPage() {
     return map;
   }, [items]);
 
+  const analyzingCount = counts.get("analyzing") ?? 0;
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     let result = items.filter((item) => {
@@ -46,7 +48,7 @@ export default function InventoryPage() {
         .toLowerCase()
         .includes(q);
     });
-    result = [...result].sort((a, b) => compareItems(a, b, sort));
+    result = [...result].sort((a, b) => compareInventoryItems(a, b, sort));
     return result;
   }, [items, query, statusFilter, sort]);
 
@@ -98,6 +100,20 @@ export default function InventoryPage() {
           </Link>
         </Button>
       </div>
+
+      {analyzingCount > 0 ? (
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-info"
+        >
+          <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          AI is processing {analyzingCount === 1
+            ? "1 item"
+            : `${analyzingCount} items`}{" "}
+          in the background — this list updates automatically.
+        </p>
+      ) : null}
 
       {error ? (
         <div className="mt-5">
@@ -255,7 +271,7 @@ export default function InventoryPage() {
         <>
           <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
             {filtered.map((item) => (
-              <ItemCard key={item.id} item={item} />
+              <ItemCard key={`${item.id}:${item.status}`} item={item} />
             ))}
           </div>
           <p className="mt-6 text-center text-xs font-medium text-muted lg:hidden">
@@ -279,7 +295,14 @@ export default function InventoryPage() {
   );
 }
 
-function compareItems(a: InventoryItem, b: InventoryItem, sort: SortKey): number {
+export function compareInventoryItems(
+  a: InventoryItem,
+  b: InventoryItem,
+  sort: SortKey,
+): number {
+  const aAnalyzing = a.status === "analyzing";
+  const bAnalyzing = b.status === "analyzing";
+  if (aAnalyzing !== bAnalyzing) return aAnalyzing ? -1 : 1;
   if (sort === "newest") return b.updatedAt.localeCompare(a.updatedAt);
   const priceA = effectivePriceCents(a) ?? -1;
   const priceB = effectivePriceCents(b) ?? -1;

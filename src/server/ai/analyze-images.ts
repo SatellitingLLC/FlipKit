@@ -43,9 +43,13 @@ function selectPhotos(photos: PhotoRecord[], photoIds: readonly string[]): Photo
     }
     return selected.slice(0, MAX_ANALYSIS_PHOTOS);
   }
-  return groupPhotoSlots(photos)
-    .slice(0, MAX_ANALYSIS_PHOTOS)
-    .map((slot) => slot.display);
+  // Seller photos take priority; stock photos are only a fallback when the item
+  // has no seller originals at all.
+  const slots = groupPhotoSlots(photos);
+  const sellerSlots = slots.filter((slot) => slot.original.role === "original");
+  const fallbackSlots = slots.filter((slot) => slot.original.role === "stock");
+  const candidates = sellerSlots.length > 0 ? sellerSlots : fallbackSlots;
+  return candidates.slice(0, MAX_ANALYSIS_PHOTOS).map((slot) => slot.display);
 }
 
 async function encodeThumbnail(

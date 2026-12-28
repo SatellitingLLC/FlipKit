@@ -60,16 +60,27 @@ routes.
   account erasure.
 - `AUTH_SIGNUP_ENABLED` defaults to `false` (public config `auth.signupEnabled`);
   disable public signups in Supabase Auth as well.
+- Capture flows: `captureFlow` is `stock_photos` (always new-in-box, optional stock product photos first, seller photos appended) or `photo_only` (seller photos only; condition Auto/New/Used). Server capture accepts up to 12 seller photos while the Photos tab caps items at 10; stock photos are capped at `min(8, 10 - seller_count)` so total public photos stay within 10, with stock displayed first. Processing runs async via `/api/capture/process`: the route enforces the `capture_process` rate limit and atomically claims queued or stale (10-minute) items via `claimCaptureProcessing`; the background worker persists `processingWarnings`/`processingError`, enforces per-step quotas (`analysis`, `research`, `listing`, `imageEnhance`; stock photo fetching shares the `research` bucket), returns failed items to `draft` with a safe error, and pending items are locked from editing with Retry/Delete recovery. Manual status edits exclude `analyzing`; re-analysis selects seller photos first (stock only as fallback when no seller originals). Stock photo search uses live eBay Browse; image downloads are HTTPS-only from allowlisted eBay hosts (`*.ebayimg.com`), never follow redirects, stream at most 10 MiB, validate JPEG/PNG/WebP content type and decoded format, bound attempts (12–30) with a 60s deadline, and convert to ≤1600px JPEG.
+- Public share routes under `/api/public/share/<token>/<platform>` and `.../photos/<photoId>` are unauthenticated only for the per-item UUID token and only for finished items (`ready`, `listed`, `sold`); `/api/public` is allowlisted in `src/proxy.ts`. JSON comes from the security-definer `get_public_item_share` RPC with public fields only and gallery-selected photos (seller originals reserved up to 10, stock fills remaining slots capped at 8, stock-first order, max 10, no storage paths or parent IDs in JSON). Photo bytes resolve only through `get_public_share_photo_path` for selected gallery display IDs, then download via the server-only public publishable-key client under the `item_photos_public_share_select` storage policy; JSON/photo responses set `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow` on success and error. Never use the service-role/secret key for public share reads.
 - Migrations use the **SQL Editor path only** (no Supabase CLI claims/config):
   apply `supabase/migrations/0001_initial_schema.sql`, then
   `supabase/migrations/0002_audit_hardening.sql`, then
   `supabase/migrations/0003_drop_photo_metadata.sql`, then
-  `supabase/migrations/0004_normalize_legacy_live_only.sql` in the SQL Editor.
+  `supabase/migrations/0004_normalize_legacy_live_only.sql`, then
+  `supabase/migrations/0005_capture_flows_public_sharing.sql` in the SQL Editor.
   `0004` idempotently normalizes legacy `demo_listed` items, resets demo-seeded
   weight/dimensions/fragility/shipping and demo-derived listing/target prices before
   clearing demo-tagged JSONB docs, then tightens the items status check to live-only
-  statuses. Migrations are idempotent; `0003` drops the obsolete derived photo
-  columns; no down migrations.
+  statuses. `0005` adds async capture-flow fields (`capture_flow`,
+  `condition_preference`, `stock_photos_enabled`, `auto_enhance`, `capture_hint`,
+  `processing_stage`, `processing_error`, `processing_warnings`), aligned constraints
+  (warnings array; hint ≤240, stage ≤40, error ≤1000; flow/preference enums), the
+  `stock` photo role, unique public share tokens, and selected-gallery public-share
+  SQL: internal `public_share_gallery_photos` helper, sanitized
+  `get_public_item_share` JSON RPC (finished statuses `ready`/`listed`/`sold`, no
+  storage paths), `get_public_share_photo_path`, and the
+  `item_photos_public_share_select` storage policy. Migrations are idempotent;
+  `0003` drops the obsolete derived photo columns; no down migrations.
 
 ## Auth, privacy, and security invariants
 
@@ -96,14 +107,18 @@ routes.
 - Settings store only `displayName`, `storeName`, `defaultMarketplace`, `currency`,
   `updatedAt`; repository validates with Zod and rejects unknown/out-of-range patches.
 - Photos persist an opaque ID-based filename, never user-supplied original filenames.
-- Paid/external-call routes (`/api/ai/analyze`, `/api/listings/generate`,
-  `/api/research`, `/api/images/enhance`) enforce per-user limits via the
-  `consume_api_rate_limit` RPC and return 429 + `Retry-After`; fail closed if unavailable.
+- Paid/external-call routes (`/api/ai/analyze`, `/api/capture/process`,
+  `/api/listings/generate`, `/api/research`, `/api/images/enhance`) enforce per-user
+  limits via the `consume_api_rate_limit` RPC and return 429 + `Retry-After`; fail
+  closed if unavailable. The async capture worker additionally enforces per-step
+  limits before AI analysis, research, listing generation, Sharp enhancement, and
+  stock photo search (stock shares the `research` bucket).
 - Request-body limits use `src/server/ai/request-body.ts` (`readRequestBodyWithLimit`,
   `parseJsonBodyWithLimit`, `payloadTooLargeError`). `POST /api/ai/analyze` accepts only
   strict ids/hint (`itemId`, `photoIds` ≤4, `hint` ≤240, `photoCount`) and loads private
-  photos server-side via `src/server/ai/analyze-images.ts`; image data URLs are never
-  accepted from the browser. `POST /api/listings/generate` accepts the minimal
+  photos server-side via `src/server/ai/analyze-images.ts` (seller originals preferred;
+  stock photos only as fallback when an item has no seller originals); image data URLs
+  are never accepted from the browser. `POST /api/listings/generate` accepts the minimal
   `ListingGenerationInput` DTO, excluding conditionNotes, costs, acquisition info,
   location, raw research, publication, SKU/userId/status.
 - `/api/images/enhance` input cap is 3.5 MiB and request-body cap is 4 MiB

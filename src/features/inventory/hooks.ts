@@ -10,6 +10,39 @@ import type { InventoryItem } from "./types";
 const EMPTY_ITEMS: InventoryItem[] = [];
 const EMPTY_PHOTOS: PhotoRecord[] = [];
 
+/** Poll interval while any item is still being processed by AI in the background. */
+export const ANALYZING_POLL_INTERVAL_MS = 3000;
+
+/**
+ * Polls `refresh` on a fixed interval while `active` is true. The next poll is
+ * scheduled only after the previous one settles, so requests never overlap, and
+ * the hook's request tracker ignores stale responses and post-unmount updates.
+ */
+function useAnalyzingPoll(active: boolean, refresh: () => Promise<void>) {
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const schedule = () => {
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        void refresh()
+          .catch(() => undefined)
+          .finally(() => {
+            if (!cancelled) schedule();
+          });
+      }, ANALYZING_POLL_INTERVAL_MS);
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [active, refresh]);
+}
+
 export function useInventoryItems() {
   const { inventory, userId } = useFlipKit();
   const [remoteItems, setRemoteItems] = useState<InventoryItem[] | null>(null);
@@ -55,6 +88,8 @@ export function useInventoryItems() {
   }, [inventory, userId, tracker]);
 
   const items = remoteItems ?? EMPTY_ITEMS;
+  const hasAnalyzingItems = items.some((item) => item.status === "analyzing");
+  useAnalyzingPoll(hasAnalyzingItems, refresh);
   const loading = remoteItems === null && error === null;
   return { items, loading, error, refresh, refreshing };
 }
@@ -105,8 +140,10 @@ export function useInventoryItem(itemId: string) {
     };
   }, [inventory, userId, itemId, tracker]);
 
+  const item = remoteItem ?? null;
+  useAnalyzingPoll(item?.status === "analyzing", refresh);
   const loading = remoteItem === undefined && error === null;
-  return { item: remoteItem ?? null, loading, error, refresh, refreshing };
+  return { item, loading, error, refresh, refreshing };
 }
 
 export function useItemPhotos(itemId: string) {

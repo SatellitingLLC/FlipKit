@@ -38,6 +38,9 @@ import {
   type InventoryStatus,
 } from "../types";
 
+/** Status options for manual edits; "analyzing" is owned by the capture pipeline. */
+const manualStatusOptions = inventoryStatuses.filter((status) => status !== "analyzing");
+
 type FormState = {
   title: string;
   brand: string;
@@ -511,7 +514,7 @@ export function OverviewTab({
                 update("status", event.target.value as InventoryStatus)
               }
             >
-              {inventoryStatuses.map((status) => (
+              {manualStatusOptions.map((status) => (
                 <option key={status} value={status}>
                   {inventoryStatusMeta[status].label}
                 </option>

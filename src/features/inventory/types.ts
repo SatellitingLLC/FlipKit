@@ -1,4 +1,5 @@
 import type { AiAnalysis } from "@/features/analysis/types";
+import type { CaptureFlow, ConditionPreference } from "@/features/capture/capture-flow";
 import type { ConditionGrade } from "@/features/condition/types";
 import type { ListingDraft, MarketplacePublication } from "@/features/listings/types";
 import type { MarketResearch, PricingRecommendation } from "@/features/research/types";
@@ -66,6 +67,15 @@ export type InventoryItem = {
   shipping: ShippingRecommendation | null;
   listing: ListingDraft | null;
   publication: MarketplacePublication | null;
+  captureFlow: CaptureFlow;
+  conditionPreference: ConditionPreference;
+  stockPhotosEnabled: boolean;
+  autoEnhance: boolean;
+  captureHint: string;
+  processingStage: string | null;
+  processingError: string | null;
+  processingWarnings: string[];
+  publicToken: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -102,6 +112,15 @@ export type InventoryCreateInput = {
   shipping?: ShippingRecommendation | null;
   listing?: ListingDraft | null;
   publication?: MarketplacePublication | null;
+  captureFlow?: CaptureFlow;
+  conditionPreference?: ConditionPreference;
+  stockPhotosEnabled?: boolean;
+  autoEnhance?: boolean;
+  captureHint?: string;
+  processingStage?: string | null;
+  processingError?: string | null;
+  processingWarnings?: string[];
+  publicToken?: string;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -112,11 +131,27 @@ export type InventoryUpdate = Partial<
 
 export type InventoryStatusFilter = InventoryStatus | "all";
 
+export type ClaimCaptureProcessingInput = {
+  stages: string[];
+  nextStage: string;
+  staleBeforeIso?: string;
+};
+
 export interface InventoryRepository {
   list(userId: string): Promise<InventoryItem[]>;
   get(userId: string, id: string): Promise<InventoryItem | null>;
   create(input: InventoryCreateInput): Promise<InventoryItem>;
   update(userId: string, id: string, patch: InventoryUpdate): Promise<InventoryItem>;
+  /**
+   * Atomically transitions a queued capture to the next processing stage by
+   * conditionally updating only matching rows. Returns null when another worker
+   * already claimed the item or the item is not eligible.
+   */
+  claimCaptureProcessing(
+    userId: string,
+    itemId: string,
+    input: ClaimCaptureProcessingInput,
+  ): Promise<InventoryItem | null>;
   delete(userId: string, id: string): Promise<void>;
   clear(userId: string): Promise<void>;
 }

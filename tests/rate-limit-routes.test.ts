@@ -7,7 +7,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("next/server")>();
-  return { ...actual, connection: vi.fn(async () => undefined) };
+  return {
+    ...actual,
+    connection: vi.fn(async () => undefined),
+    after: vi.fn(),
+  };
 });
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -21,12 +25,14 @@ vi.mock("@/server/providers", () => ({
 }));
 
 import { POST as analyzePOST } from "@/app/api/ai/analyze/route";
+import { POST as captureProcessPOST } from "@/app/api/capture/process/route";
 import { POST as generatePOST } from "@/app/api/listings/generate/route";
 import { POST as researchPOST } from "@/app/api/research/route";
 import { POST as enhancePOST } from "@/app/api/images/enhance/route";
 
 const routes = [
   ["ai/analyze", analyzePOST, "ai_analyze"],
+  ["capture/process", captureProcessPOST, "capture_process"],
   ["listings/generate", generatePOST, "listings_generate"],
   ["research", researchPOST, "research"],
   ["images/enhance", enhancePOST, "image_enhance"],

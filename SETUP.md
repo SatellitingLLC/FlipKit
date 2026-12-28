@@ -33,7 +33,7 @@ unsuffixed key fallback; research and marketplace are always live eBay APIs.
    - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
    - **Publishable key** → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
      Service-role JWTs and `sb_secret_` values are rejected from this public slot.
-3. Apply all four migrations **in order in the Supabase SQL Editor** — this project
+3. Apply all five migrations **in order in the Supabase SQL Editor** — this project
    uses the SQL Editor setup path only (no CLI config/link/push):
    - Open **SQL Editor → New query**, paste and run
      [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql).
@@ -43,10 +43,18 @@ unsuffixed key fallback; research and marketplace are always live eBay APIs.
    - Run [`supabase/migrations/0003_drop_photo_metadata.sql`](supabase/migrations/0003_drop_photo_metadata.sql)
      next (drops the obsolete derived photo columns; safe to re-run).
    - Run [`supabase/migrations/0004_normalize_legacy_live_only.sql`](supabase/migrations/0004_normalize_legacy_live_only.sql)
-     last (idempotent; rewrites legacy `demo_listed` statuses to `ready`, resets
+     next (idempotent; rewrites legacy `demo_listed` statuses to `ready`, resets
      demo-seeded weight/dimensions/fragility/shipping and demo-derived listing/target
      prices, clears demo-tagged JSONB docs, and recreates the items status check with
      live-only statuses).
+   - Run [`supabase/migrations/0005_capture_flows_public_sharing.sql`](supabase/migrations/0005_capture_flows_public_sharing.sql)
+     last (idempotent; adds capture-flow and async processing fields with the
+     `processing_warnings` array and `capture_hint` ≤240 / `processing_stage` ≤40 /
+     `processing_error` ≤1000 length constraints, the `stock` photo role, unique public
+     share tokens, and selected-gallery public-share SQL: internal
+     `public_share_gallery_photos`, sanitized `get_public_item_share` JSON RPC (finished
+     statuses `ready`/`listed`/`sold`, no storage paths), `get_public_share_photo_path`
+     path RPC, and the `item_photos_public_share_select` storage policy).
 4. In **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-vercel-production-domain>`
    - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback`
@@ -111,6 +119,12 @@ OPENCODE_API_KEY=<your key>
 (≤4), hint (≤240), photoCount }` (ids-only; images are loaded server-side by id);
    `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput`
    DTO. Photo enhancement accepts up to 3.5 MB per file within a 4 MB request body.
+   `POST /api/capture/process` accepts only `{ itemId }`, is rate limited via the
+   `capture_process` bucket, and runs the async worker via Next `after()`; the worker
+   loads up to four seller photos server-side (seller-first; stock photos are used
+   only when no seller originals exist) and enforces per-step quotas before AI
+   analysis, research, listing generation, Sharp enhancement, and stock photo search
+   (stock shares the `research` bucket).
 
 ## 4. eBay set (optional; start with sandbox)
 
@@ -173,14 +187,24 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
 
 ## Third-party data flows
 
-- **Supabase** stores auth/email session data, inventory items, minimized settings,
+- **Supabase** stores auth/email session data, inventory items (including capture-flow
+  fields, processing warnings/errors, and public share tokens), minimized settings,
   private photos + metadata, and rate-limit counters; RLS scopes each user's rows.
+  Public share reads through the anon/publishable-key client only use the
+  migration-0005 RPCs/storage policy for finished items (`ready`/`listed`/`sold`);
+  JSON never includes storage paths.
 - **OpenCode Console** receives item hints, listing fields, requested analysis text,
-  and up to four compressed photo data URLs to generate analysis/drafts.
+  and up to four compressed photo data URLs to generate analysis/drafts (including
+  from the async capture worker, seller photos first with stock only as fallback).
 - **eBay** receives OAuth credentials, listing fields (title, description, condition,
   specifics, price/quantity, policy/location IDs, SKU, category ID), and signed photo
   URLs for research/listing/publishing actions. Only the active
   `EBAY_SANDBOX_*`/`EBAY_PRODUCTION_*` block selected by `EBAY_API_ENV` is used.
+  For the stock-photo capture flow, the server searches live eBay Browse for new
+  fixed-price listings and downloads matching product images only over HTTPS from
+  allowlisted eBay image hosts (`*.ebayimg.com`), with no redirects, a streamed 10 MiB
+  cap, JPEG/PNG/WebP validation, bounded attempts (12–30), and a 60s deadline before
+  storing them privately as `stock` photos.
 - No analytics, ads, or other third-party processors are included.
 
 ## Release and rollback
@@ -209,11 +233,17 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
 - Apply database migrations in the Supabase SQL Editor **before** deploying code
   that depends on them, in order: `0001_initial_schema.sql`, then
   `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`, then
-  `0004_normalize_legacy_live_only.sql`. Migrations are idempotent; `0003` drops
+  `0004_normalize_legacy_live_only.sql`, then
+  `0005_capture_flows_public_sharing.sql`. Migrations are idempotent; `0003` drops
   the obsolete derived photo columns; `0004` normalizes legacy demo statuses,
   resets demo-seeded measurement/shipping and demo-derived price columns, clears
   demo-tagged JSONB docs, and tightens the items status check to live-only statuses;
-  there are no down migrations.
+  `0005` adds capture-flow/async processing fields (`processing_warnings` array; hint
+  ≤240, stage ≤40, error ≤1000 constraints), unique public share tokens, the `stock`
+  photo role, and selected-gallery public-share SQL (`public_share_gallery_photos`,
+  `get_public_item_share` for finished statuses `ready`/`listed`/`sold` with no
+  storage paths, `get_public_share_photo_path`, and the
+  `item_photos_public_share_select` storage policy); there are no down migrations.
 - Environment variable changes in Vercel do not apply to an existing deployment:
   save the changes, then redeploy (or push a new commit).
 - Configure Supabase **Authentication → URL Configuration** with the production Site
@@ -235,6 +265,10 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
    - `GET /api/health` → 200 liveness.
    - `GET /api/ready` → 200 ready (Supabase reachable); 503 means degraded.
    - Sign in, open an inventory item, and run a sandbox flow.
+   - Run an async capture from `/inventory/new` and confirm it moves from pending
+     (`analyzing`) to a finished status; open a finished item's public share JSON and
+     photo URL and confirm `Cache-Control: no-store` and
+     `X-Robots-Tag: noindex, nofollow`.
    - Confirm response headers include CSP and `Strict-Transport-Security`.
 5. Record the deployed commit SHA and deployment URL.
 
@@ -263,5 +297,12 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   permissions/outage and retry. If auth deletion fails after data removal, records
   are already erased and the audit log records `ACCOUNT_AUTH_DELETE_FAILED`; use the
   Supabase dashboard to delete the remaining auth user and document it.
-- **Rate limiting outage:** routes fail closed with 503; verify migration 0002 RPC
-  `consume_api_rate_limit` exists and the Supabase project is reachable.
+- **Rate limiting outage:** routes fail closed with 503 (429 + `Retry-After` when
+  over quota); verify migration 0002 RPC `consume_api_rate_limit` exists and the
+  Supabase project is reachable. The async capture worker enforces per-step quotas
+  too: enhancement/stock quota failures skip with persisted warnings, while analysis
+  failures mark the item `draft` with a safe `processingError` so it is not locked.
+- **Pending capture recovery:** if a background capture is interrupted, open the
+  pending item and use **Retry processing** (reclaims claims older than 10 minutes) or
+  **Delete item**. Public share links stay hidden/404 until the item is finished
+  (`ready`, `listed`, or `sold`).
