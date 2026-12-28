@@ -11,6 +11,7 @@ export type RateLimitPolicy = {
 /** Per-user limits for paid/external-call routes (enforced atomically in Postgres). */
 export const RATE_LIMITS = {
   aiAnalyze: { bucket: "ai_analyze", limit: 20, windowSeconds: 60 * 60 },
+  captureProcess: { bucket: "capture_process", limit: 20, windowSeconds: 60 * 60 },
   listingsGenerate: { bucket: "listings_generate", limit: 30, windowSeconds: 60 * 60 },
   research: { bucket: "research", limit: 60, windowSeconds: 60 * 60 },
   imageEnhance: { bucket: "image_enhance", limit: 40, windowSeconds: 60 * 60 },

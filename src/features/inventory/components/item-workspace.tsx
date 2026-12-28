@@ -11,14 +11,26 @@ import {
   FileText,
   ImageIcon,
   LayoutDashboard,
+  Loader2,
   Package,
   RefreshCw,
   Sparkles,
   Images,
+  Trash2,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useFlipKit } from "@/components/providers/workspace-provider";
+import {
+  AlertDialog,
+  AlertDialogActionButton,
+  AlertDialogCancelButton,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -26,6 +38,7 @@ import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { conditionGradeMeta } from "@/features/condition/types";
+import { postJson } from "@/features/providers/remote";
 import { calculatePricing } from "@/features/research/pricing";
 import { recommendShipping } from "@/features/shipping/service";
 import { groupPhotoSlots } from "@/features/photos/types";
@@ -47,8 +60,44 @@ import { ListingReadinessCard, ListingTab } from "./listing-tab";
 import { OverviewTab } from "./overview-tab";
 import { PhotosTab } from "./photos-tab";
 import { PricingTab } from "./pricing-tab";
+import { PublicShareLinks } from "./public-share-links";
 import { ShippingTab } from "./shipping-tab";
 import type { ListingDraft, MarketplacePublication } from "@/features/listings/types";
+
+/** Statuses served by the public share RPC; links stay hidden for pending/unshareable items. */
+const PUBLIC_SHARE_ELIGIBLE_STATUSES: ReadonlySet<InventoryItem["status"]> = new Set([
+  "ready",
+  "listed",
+  "sold",
+]);
+
+const PROCESSING_STAGE_LABELS: Record<string, string> = {
+  queued: "Queued for AI processing",
+  starting: "Starting AI processing",
+  saving: "Saving item and photos",
+  enhancing: "Enhancing photos",
+  stock_photos: "Finding matching stock photos",
+  finding_stock_photos: "Finding matching stock photos",
+  fetching_stock_photos: "Finding matching stock photos",
+  analyzing: "Identifying the item with AI",
+  researching: "Researching comparable listings",
+  pricing: "Calculating pricing",
+  shipping: "Planning shipping",
+  drafting: "Writing the listing draft",
+  finalizing: "Saving results",
+};
+
+/** Turns a stored processing stage identifier into a readable pending-view label. */
+export function describeProcessingStage(stage: string | null): string | null {
+  if (!stage) return null;
+  const normalized = stage.trim();
+  if (!normalized) return null;
+  const known = PROCESSING_STAGE_LABELS[normalized.toLowerCase()];
+  if (known) return known;
+  const humanized = normalized.replace(/[_-]+/g, " ").trim();
+  if (!humanized) return null;
+  return humanized.charAt(0).toUpperCase() + humanized.slice(1);
+}
 
 function listingSyncAfterShipping(
   item: InventoryItem,
@@ -108,6 +157,18 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     if (photosError) void refreshPhotos();
     retryPhotoUrls();
   };
+
+  // When background processing finishes, reload photos so newly added stock
+  // photos and enhanced copies appear without a manual page refresh.
+  const previousStatusRef = useRef<InventoryItem["status"] | null>(null);
+  useEffect(() => {
+    if (!item) return;
+    const previous = previousStatusRef.current;
+    previousStatusRef.current = item.status;
+    if (previous === "analyzing" && item.status !== "analyzing") {
+      void refreshPhotos();
+    }
+  }, [item, refreshPhotos]);
 
   const [tab, setTab] = useState("overview");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -198,16 +259,23 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     setBusy("analyzing");
     try {
       // Live analysis loads the persisted private photos server-side by id.
-      const photoIds = slots.slice(0, 4).map((slot) => slot.display.id);
+      // Prefer the seller's own photos over stock photos (which sort first in the gallery);
+      // fall back to any available slots only when the item has no seller originals.
+      const sellerSlots = slots.filter((slot) => slot.original.role === "original");
+      const analysisSlots = (sellerSlots.length > 0 ? sellerSlots : slots).slice(0, 4);
+      const photoIds = analysisSlots.map((slot) => slot.display.id);
       const result = await runItemAnalysisPipeline(
         { inventory, ai, research: researchProvider, listing: listingProvider },
         {
           item,
           hint: hint.trim(),
-          photoCount: slots.length,
+          photoCount: analysisSlots.length,
           photoIds,
           regenerateListing: true,
           preservePrice: true,
+          captureFlow: item.captureFlow,
+          conditionPreference: item.conditionPreference,
+          stockPhotosEnabled: false,
         },
       );
       await refresh();
@@ -530,6 +598,13 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
     );
   }
 
+  if (item.status === "analyzing") {
+    return <ItemPendingView item={item} onRefresh={refresh} />;
+  }
+
+  const publicShareToken = PUBLIC_SHARE_ELIGIBLE_STATUSES.has(item.status)
+    ? item.publicToken
+    : null;
   const status = inventoryStatusMeta[item.status];
 
   return (
@@ -575,6 +650,26 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
         </p>
       </header>
 
+      {item.processingError ? (
+        <div className="mt-4" data-testid="processing-error">
+          <Notice tone="danger" role="status" title="AI processing could not finish">
+            {item.processingError}
+          </Notice>
+        </div>
+      ) : null}
+
+      {item.processingWarnings.length > 0 ? (
+        <div className="mt-4" data-testid="processing-warnings">
+          <Notice tone="warning" role="status" title="AI processing finished with notes">
+            <ul className="list-disc space-y-1 pl-4">
+              {item.processingWarnings.map((warning, index) => (
+                <li key={`${index}-${warning}`}>{warning}</li>
+              ))}
+            </ul>
+          </Notice>
+        </div>
+      ) : null}
+
       <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] lg:gap-7 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         {/* Gallery + aside */}
         <aside className="space-y-4">
@@ -588,7 +683,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               ) : activeUrl && activeRecord ? (
                 <img
                   src={activeUrl}
-                  alt={`${item.title}${activeSlot?.enhanced && !showOriginal ? " (enhanced)" : ""} photo`}
+                  alt={`${item.title}${activeSlot?.original.role === "stock" ? " (stock photo)" : ""}${activeSlot?.enhanced && !showOriginal ? " (enhanced)" : ""} photo`}
                   className="size-full object-cover"
                   data-testid="item-hero-image"
                   onError={() => retryPhoto(activeRecord.id)}
@@ -632,6 +727,11 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
                 <Badge tone={status.tone as BadgeTone} className="shadow-sm">
                   {status.label}
                 </Badge>
+                {activeSlot?.original.role === "stock" ? (
+                  <Badge tone="violet" className="shadow-sm">
+                    Stock
+                  </Badge>
+                ) : null}
                 {activeSlot?.enhanced && !showOriginal ? (
                   <Badge tone="lime" className="shadow-sm">
                     <Sparkles className="size-3" /> Enhanced
@@ -702,7 +802,7 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
                           ? "border-forest ring-2 ring-forest/15"
                           : "border-transparent opacity-75 hover:opacity-100",
                       )}
-                      aria-label={`View photo ${index + 1}${index === 0 ? " (cover)" : ""}`}
+                      aria-label={`View photo ${index + 1}${index === 0 ? " (cover)" : ""}${slot.original.role === "stock" ? " (stock photo)" : ""}`}
                       aria-pressed={active}
                     >
                       {thumbUrl ? (
@@ -737,6 +837,8 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
               </div>
             ) : null}
           </Card>
+
+          {publicShareToken ? <PublicShareLinks token={publicShareToken} /> : null}
 
           {/* Desktop-only readiness & quick facts; Listing tab repeats readiness on mobile */}
           <ListingReadinessCard
@@ -879,6 +981,205 @@ export function ItemWorkspace({ itemId }: { itemId: string }) {
           </Tabs>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ItemPendingView({
+  item,
+  onRefresh,
+}: {
+  item: InventoryItem;
+  onRefresh: () => Promise<void>;
+}) {
+  const router = useRouter();
+  const { inventory, photos: photoRepo, userId } = useFlipKit();
+  const [pendingBusy, setPendingBusy] = useState<"retrying" | "deleting" | null>(null);
+  const status = inventoryStatusMeta[item.status];
+  const stageLabel = describeProcessingStage(item.processingStage);
+
+  async function handleRetry() {
+    if (pendingBusy) return;
+    setPendingBusy("retrying");
+    try {
+      const result = await postJson<{ started: boolean; itemId: string }>(
+        "/api/capture/process",
+        { itemId: item.id },
+      );
+      await onRefresh();
+      if (result.started) {
+        toast.success("Processing restarted", {
+          description: "AI is working on this item in the background.",
+        });
+      } else {
+        toast.info("Processing is already underway", {
+          description: "This item is already being processed or is no longer waiting.",
+        });
+      }
+    } catch (err) {
+      toast.error("Could not restart processing", {
+        description: errorMessage(err, "Please try again."),
+      });
+    } finally {
+      setPendingBusy(null);
+    }
+  }
+
+  async function handleDelete() {
+    if (pendingBusy) return;
+    setPendingBusy("deleting");
+    try {
+      await photoRepo.deleteByItem(userId, item.id);
+      await inventory.delete(userId, item.id);
+      toast.success("Item deleted");
+      router.push("/inventory");
+    } catch (err) {
+      toast.error("Could not delete item", { description: errorMessage(err) });
+      setPendingBusy(null);
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-[760px] px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
+      <div className="flex items-center justify-between gap-3">
+        <Link
+          href="/inventory"
+          className="inline-flex items-center gap-1.5 text-[13px] font-bold text-muted transition hover:text-forest"
+        >
+          <ArrowLeft className="size-4" /> Inventory
+        </Link>
+      </div>
+
+      <header className="mt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={status.tone as BadgeTone}>
+            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            {status.label}
+          </Badge>
+          <span className="text-[10px] font-extrabold tracking-[0.14em] text-muted uppercase">
+            {item.category.split(">").pop()?.trim() || "Uncategorized"}
+          </span>
+          <span className="text-line-strong">•</span>
+          <span
+            className="tabular text-[11px] font-semibold text-muted"
+            data-testid="pending-item-sku"
+          >
+            {item.sku}
+          </span>
+        </div>
+        <h1
+          className="mt-2 max-w-4xl font-display text-[30px] leading-[1.05] font-semibold tracking-[-0.025em] text-ink sm:text-[38px]"
+          data-testid="item-title"
+        >
+          {item.title}
+        </h1>
+        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          <span>Created {formatDate(item.createdAt)}</span>
+          <span className="text-line-strong">•</span>
+          <span>Updated {formatRelativeDate(item.updatedAt)}</span>
+        </p>
+      </header>
+
+      <Card
+        className="mt-6 overflow-hidden"
+        data-testid="pending-item-view"
+        aria-busy="true"
+      >
+        <div className="gradient-forest p-6 text-paper sm:p-8">
+          <div className="flex items-start gap-4">
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-lime">
+              <Loader2 className="size-6 animate-spin" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[11px] font-extrabold tracking-[0.18em] text-lime uppercase">
+                AI processing
+              </p>
+              <h2 className="mt-1 font-display text-[26px] leading-tight font-semibold">
+                AI is working in the background…
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-paper/80">
+                FlipKit is analyzing your item, researching prices, and drafting the
+                listing. Editing is locked until it finishes — this page updates
+                automatically, and you can safely leave and come back from your inventory.
+              </p>
+              {stageLabel ? (
+                <p
+                  className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-paper"
+                  data-testid="processing-stage"
+                >
+                  Current stage: {stageLabel}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+        <div className="space-y-4 p-5 sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs leading-relaxed text-muted">
+              You can leave this page while AI works. Details, photos, pricing, and public
+              share links unlock here as soon as processing finishes.
+            </p>
+            <Button asChild variant="secondary" className="shrink-0">
+              <Link href="/inventory">
+                <ArrowLeft className="size-4" /> Back to inventory
+              </Link>
+            </Button>
+          </div>
+          <div className="flex flex-col gap-3 border-t border-line/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs leading-relaxed text-muted">
+              Stuck on a stage? Retry processing or remove this pending item.
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button
+                type="button"
+                variant="accent"
+                loading={pendingBusy === "retrying"}
+                disabled={pendingBusy !== null}
+                onClick={() => void handleRetry()}
+                data-testid="retry-processing"
+              >
+                {pendingBusy === "retrying" ? null : <RefreshCw className="size-4" />}
+                Retry processing
+              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="dangerGhost"
+                    disabled={pendingBusy !== null}
+                    data-testid="delete-pending-item"
+                  >
+                    <Trash2 className="size-4" /> Delete item
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogTitle>Delete this pending item?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This permanently removes{" "}
+                    <strong className="font-semibold text-ink">{item.title}</strong> and
+                    its photos from your workspace. Any processing still in progress will
+                    be discarded. This cannot be undone.
+                  </AlertDialogDescription>
+                  <AlertDialogFooter>
+                    <AlertDialogCancelButton>Keep item</AlertDialogCancelButton>
+                    <AlertDialogActionButton
+                      destructive
+                      onClick={() => void handleDelete()}
+                    >
+                      Delete permanently
+                    </AlertDialogActionButton>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        AI is processing this item in the background. Editing is locked until it finishes.
+        {stageLabel ? ` Current stage: ${stageLabel}.` : ""}
+      </p>
     </div>
   );
 }

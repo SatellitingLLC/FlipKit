@@ -66,13 +66,19 @@ async function resolveImageMimeType(blob: Blob): Promise<string> {
   throw new Error("Unsupported photo format. Use JPEG, PNG, or WebP.");
 }
 
+function photoRole(value: string): PhotoRecord["role"] {
+  if (value === "enhanced") return "enhanced";
+  if (value === "stock") return "stock";
+  return "original";
+}
+
 function mapRow(row: PhotoRow, url: string | null): PhotoRecord {
   return {
     id: row.id,
     itemId: row.item_id,
     userId: row.user_id,
     parentId: row.parent_id,
-    role: row.role === "enhanced" ? "enhanced" : "original",
+    role: photoRole(row.role),
     fileName: row.file_name,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
@@ -247,11 +253,12 @@ export class SupabasePhotoRepository implements PhotoRepository {
     if (!photo) return;
     const row = photo as PhotoRow;
     const paths = [row.storage_path];
-    if (row.role === "original") {
+    if (row.role !== "enhanced") {
       const { data: children } = await this.supabase
         .from("photos")
         .select("storage_path")
         .eq("parent_id", photoId)
+        .eq("item_id", row.item_id)
         .eq("user_id", userId);
       for (const child of (children ?? []) as Array<{ storage_path: string }>) {
         paths.push(child.storage_path);

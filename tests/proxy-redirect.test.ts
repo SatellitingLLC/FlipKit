@@ -50,6 +50,7 @@ vi.mock("@supabase/ssr", () => ({
 import { proxy } from "@/proxy";
 
 const ORIGIN = "https://app.flipkit.example";
+const PUBLIC_SHARE_TOKEN = "123e4567-e89b-42d3-a456-426614174000";
 
 beforeEach(() => {
   state.supabaseConfig = {
@@ -123,6 +124,15 @@ describe("proxy always-deployed Supabase auth gate", () => {
       const publicResponse = await proxy(publicPage);
       expect(publicResponse.status).toBe(200);
     }
+
+    for (const path of [
+      `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
+      `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
+    ]) {
+      const publicApiRequest = new NextRequest(`${ORIGIN}${path}`);
+      const publicApiResponse = await proxy(publicApiRequest);
+      expect(publicApiResponse.status).toBe(200);
+    }
   });
 
   it("fails closed for API routes when Supabase configuration is missing while allowing public paths", async () => {
@@ -142,6 +152,15 @@ describe("proxy always-deployed Supabase auth gate", () => {
       const callbackRequest = new NextRequest(`${ORIGIN}${path}`);
       const callbackResponse = await proxy(callbackRequest);
       expect(callbackResponse.status).toBe(200);
+    }
+
+    for (const path of [
+      `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
+      `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
+    ]) {
+      const publicApiRequest = new NextRequest(`${ORIGIN}${path}`);
+      const publicApiResponse = await proxy(publicApiRequest);
+      expect(publicApiResponse.status).toBe(200);
     }
 
     const pageRequest = new NextRequest(`${ORIGIN}/inventory`);

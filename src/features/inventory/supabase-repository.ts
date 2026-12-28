@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { inventoryItemSchema } from "@/lib/schemas";
 import { generateSku, newId } from "@/lib/ids";
 import type {
+  ClaimCaptureProcessingInput,
   InventoryCreateInput,
   InventoryItem,
   InventoryRepository,
@@ -41,6 +42,15 @@ type ItemRow = {
   shipping: unknown;
   listing: unknown;
   publication: unknown;
+  capture_flow: string;
+  condition_preference: string;
+  stock_photos_enabled: boolean;
+  auto_enhance: boolean;
+  capture_hint: string | null;
+  processing_stage: string | null;
+  processing_error: string | null;
+  processing_warnings: unknown;
+  public_token: string;
   created_at: string;
   updated_at: string;
 };
@@ -91,6 +101,15 @@ function mapRow(row: ItemRow): InventoryItem {
     shipping: asObject(row.shipping),
     listing: asObject(row.listing),
     publication: asObject(row.publication),
+    captureFlow: row.capture_flow,
+    conditionPreference: row.condition_preference,
+    stockPhotosEnabled: row.stock_photos_enabled,
+    autoEnhance: row.auto_enhance,
+    captureHint: row.capture_hint ?? "",
+    processingStage: row.processing_stage,
+    processingError: row.processing_error,
+    processingWarnings: asStringArray(row.processing_warnings),
+    publicToken: row.public_token,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -135,6 +154,15 @@ function toRow(item: InventoryItem): ItemRow {
     shipping: item.shipping,
     listing: item.listing,
     publication: item.publication,
+    capture_flow: item.captureFlow,
+    condition_preference: item.conditionPreference,
+    stock_photos_enabled: item.stockPhotosEnabled,
+    auto_enhance: item.autoEnhance,
+    capture_hint: item.captureHint,
+    processing_stage: item.processingStage,
+    processing_error: item.processingError,
+    processing_warnings: item.processingWarnings,
+    public_token: item.publicToken,
     created_at: item.createdAt,
     updated_at: item.updatedAt,
   };
@@ -212,6 +240,15 @@ export class SupabaseInventoryRepository implements InventoryRepository {
       shipping: input.shipping ?? null,
       listing: input.listing ?? null,
       publication: input.publication ?? null,
+      captureFlow: input.captureFlow ?? "photo_only",
+      conditionPreference: input.conditionPreference ?? "auto",
+      stockPhotosEnabled: input.stockPhotosEnabled ?? false,
+      autoEnhance: input.autoEnhance ?? true,
+      captureHint: input.captureHint ?? input.hint ?? "",
+      processingStage: input.processingStage ?? null,
+      processingError: input.processingError ?? null,
+      processingWarnings: input.processingWarnings ?? [],
+      publicToken: input.publicToken ?? crypto.randomUUID(),
       createdAt: input.createdAt ?? now,
       updatedAt: input.updatedAt ?? now,
     });
@@ -249,6 +286,44 @@ export class SupabaseInventoryRepository implements InventoryRepository {
       .single();
     throwIfError(error, "Could not update the item.");
     return mapRow(data as ItemRow);
+  }
+
+  async claimCaptureProcessing(
+    userId: string,
+    itemId: string,
+    input: ClaimCaptureProcessingInput,
+  ): Promise<InventoryItem | null> {
+    const nowIso = new Date().toISOString();
+    const patch = { processing_stage: input.nextStage, updated_at: nowIso };
+
+    if (input.stages.length > 0) {
+      const { data, error } = await this.supabase
+        .from("items")
+        .update(patch)
+        .eq("user_id", userId)
+        .eq("id", itemId)
+        .eq("status", "analyzing")
+        .in("processing_stage", input.stages)
+        .select("*")
+        .maybeSingle();
+      throwIfError(error, "Could not claim capture processing.");
+      if (data) return mapRow(data as ItemRow);
+    }
+
+    if (!input.staleBeforeIso) return null;
+
+    const { data, error } = await this.supabase
+      .from("items")
+      .update(patch)
+      .eq("user_id", userId)
+      .eq("id", itemId)
+      .eq("status", "analyzing")
+      .not("processing_stage", "is", null)
+      .lt("updated_at", input.staleBeforeIso)
+      .select("*")
+      .maybeSingle();
+    throwIfError(error, "Could not claim capture processing.");
+    return data ? mapRow(data as ItemRow) : null;
   }
 
   private async removeStoredPhotoFiles(userId: string, itemId?: string): Promise<void> {

@@ -1,5 +1,15 @@
 import type { AiAnalysisProvider } from "@/features/analysis/types";
-import type { InventoryItem, InventoryRepository } from "@/features/inventory/types";
+import {
+  MAX_CAPTURE_PHOTOS,
+  resolvedConditionPreference,
+  type CaptureFlow,
+  type ConditionPreference,
+} from "@/features/capture/capture-flow";
+import type {
+  InventoryCreateInput,
+  InventoryItem,
+  InventoryRepository,
+} from "@/features/inventory/types";
 import {
   MAX_INVENTORY_TITLE_LENGTH,
   runItemAnalysisPipeline,
@@ -8,7 +18,7 @@ import {
 import type { ListingGenerationProvider } from "@/features/listings/types";
 import type { MarketResearchProvider } from "@/features/research/types";
 import { generateSku, newId } from "@/lib/ids";
-import type { PhotoRepository, PhotoRole } from "@/features/photos/types";
+import type { PhotoRecord, PhotoRepository, PhotoRole } from "@/features/photos/types";
 
 export type CapturePhotoInput = {
   blob: Blob;
@@ -40,6 +50,12 @@ export type CaptureDeps = {
 };
 
 export const MAX_INITIAL_TITLE_LENGTH = MAX_INVENTORY_TITLE_LENGTH;
+/** Matches the capture_hint DB/schema limit. */
+export const MAX_CAPTURE_HINT_LENGTH = 240;
+
+export function clampCaptureHint(hint: string): string {
+  return hint.trim().slice(0, MAX_CAPTURE_HINT_LENGTH);
+}
 
 export function initialItemTitle(hint: string): string {
   const trimmed = hint.trim();
@@ -63,56 +79,59 @@ export type CaptureResult = {
   analysisFailed: boolean;
 };
 
+export type PendingCaptureDeps = {
+  inventory: InventoryRepository;
+  photos: PhotoRepository;
+  now?: () => Date;
+};
+
+export type PendingCaptureInput = {
+  userId: string;
+  hint: string;
+  photos: CapturePhotoInput[];
+  captureFlow: CaptureFlow;
+  conditionPreference: ConditionPreference;
+  stockPhotosEnabled: boolean;
+  autoEnhance: boolean;
+};
+
+export type PendingCaptureResult = {
+  item: InventoryItem;
+};
+
 function baseNameForEnhanced(fileName: string): string {
   const stem = fileName.replace(/\.[a-z0-9]+$/i, "");
   return `${stem || "photo"}-enhanced.jpg`;
 }
 
-/**
- * Creates an inventory item, persists original + enhanced photos, then runs the
- * analysis/research/pricing/shipping/listing pipeline.
- */
-export async function captureNewItem(
-  deps: CaptureDeps,
-  input: CaptureInput,
-): Promise<CaptureResult> {
-  if (input.photos.length === 0) {
+function validateCapturePhotos(photos: CapturePhotoInput[]): void {
+  if (photos.length === 0) {
     throw new Error("Add at least one photo before analyzing the item.");
   }
-  if (input.photos.length > 12) {
-    throw new Error("You can attach up to 12 photos per item.");
+  if (photos.length > MAX_CAPTURE_PHOTOS) {
+    throw new Error(`You can attach up to ${MAX_CAPTURE_PHOTOS} photos per item.`);
   }
+}
 
-  const clock = deps.now ?? (() => new Date());
-  const warnings: string[] = [];
-  const progress = (stage: CaptureStage) => deps.onProgress?.(stage);
-
-  progress("saving");
-  const itemId = newId();
-  const createdAt = clock().toISOString();
-  const fullHint = input.hint.trim();
-  const initialTitle = initialItemTitle(fullHint);
-  const item = await deps.inventory.create({
-    id: itemId,
-    userId: input.userId,
-    sku: generateSku(itemId),
-    title: initialTitle,
-    hint: fullHint,
-    status: "analyzing",
-    createdAt,
-    updatedAt: createdAt,
-  });
-
-  const blobById = new Map<string, Blob>();
-  const originalRecords = [];
+async function createItemWithOriginalPhotos(
+  deps: { inventory: InventoryRepository; photos: PhotoRepository },
+  params: {
+    itemId: string;
+    userId: string;
+    createInput: InventoryCreateInput;
+    photos: CapturePhotoInput[];
+  },
+): Promise<{ item: InventoryItem; originalRecords: PhotoRecord[] }> {
+  const item = await deps.inventory.create(params.createInput);
+  const originalRecords: PhotoRecord[] = [];
 
   try {
-    for (let index = 0; index < input.photos.length; index += 1) {
-      const photo = input.photos[index]!;
+    for (let index = 0; index < params.photos.length; index += 1) {
+      const photo = params.photos[index]!;
       const record = await deps.photos.save(
-        input.userId,
+        params.userId,
         {
-          itemId,
+          itemId: params.itemId,
           parentId: null,
           role: "original",
           fileName: photo.fileName,
@@ -121,7 +140,6 @@ export async function captureNewItem(
         },
         photo.blob,
       );
-      blobById.set(record.id, photo.blob);
       originalRecords.push(record);
     }
   } catch (error) {
@@ -129,12 +147,12 @@ export async function captureNewItem(
     // failed upload/persistence write cannot leave a stuck "analyzing" duplicate.
     let cleanupFailed = false;
     try {
-      await deps.photos.deleteByItem(input.userId, itemId);
+      await deps.photos.deleteByItem(params.userId, params.itemId);
     } catch {
       cleanupFailed = true;
     }
     try {
-      await deps.inventory.delete(input.userId, itemId);
+      await deps.inventory.delete(params.userId, params.itemId);
     } catch {
       cleanupFailed = true;
     }
@@ -150,10 +168,111 @@ export async function captureNewItem(
     );
   }
 
+  return { item, originalRecords };
+}
+
+/**
+ * Creates the inventory item and persists its original photos as a queued async
+ * capture. No AI analysis, enhancement, or pipeline work runs here — the client
+ * triggers POST /api/capture/process, which runs processPendingCapture in the
+ * background after the response is sent.
+ */
+export async function createPendingCapture(
+  deps: PendingCaptureDeps,
+  input: PendingCaptureInput,
+): Promise<PendingCaptureResult> {
+  validateCapturePhotos(input.photos);
+
+  const clock = deps.now ?? (() => new Date());
+  const itemId = newId();
+  const createdAt = clock().toISOString();
+  const fullHint = clampCaptureHint(input.hint);
+  const initialTitle = initialItemTitle(fullHint);
+  const captureFlow = input.captureFlow;
+  const conditionPreference = resolvedConditionPreference(
+    captureFlow,
+    input.conditionPreference,
+  );
+  const stockPhotosEnabled = captureFlow === "stock_photos" && input.stockPhotosEnabled;
+
+  const { item } = await createItemWithOriginalPhotos(deps, {
+    itemId,
+    userId: input.userId,
+    photos: input.photos,
+    createInput: {
+      id: itemId,
+      userId: input.userId,
+      sku: generateSku(itemId),
+      title: initialTitle,
+      hint: fullHint,
+      status: "analyzing",
+      captureFlow,
+      conditionPreference,
+      stockPhotosEnabled,
+      autoEnhance: input.autoEnhance,
+      captureHint: fullHint,
+      processingStage: "queued",
+      processingError: null,
+      processingWarnings: [],
+      publicToken: crypto.randomUUID(),
+      createdAt,
+      updatedAt: createdAt,
+    },
+  });
+
+  return { item };
+}
+
+/**
+ * Creates an inventory item, persists original + enhanced photos, then runs the
+ * analysis/research/pricing/shipping/listing pipeline.
+ */
+export async function captureNewItem(
+  deps: CaptureDeps,
+  input: CaptureInput,
+): Promise<CaptureResult> {
+  validateCapturePhotos(input.photos);
+
+  const clock = deps.now ?? (() => new Date());
+  const warnings: string[] = [];
+  const progress = (stage: CaptureStage) => deps.onProgress?.(stage);
+
+  progress("saving");
+  const itemId = newId();
+  const createdAt = clock().toISOString();
+  const fullHint = clampCaptureHint(input.hint);
+  const initialTitle = initialItemTitle(fullHint);
+
+  const { item, originalRecords } = await createItemWithOriginalPhotos(deps, {
+    itemId,
+    userId: input.userId,
+    photos: input.photos,
+    createInput: {
+      id: itemId,
+      userId: input.userId,
+      sku: generateSku(itemId),
+      title: initialTitle,
+      hint: fullHint,
+      status: "analyzing",
+      captureFlow: "photo_only",
+      conditionPreference: "auto",
+      stockPhotosEnabled: false,
+      autoEnhance: input.autoEnhance,
+      captureHint: fullHint,
+      processingStage: null,
+      processingError: null,
+      processingWarnings: [],
+      publicToken: crypto.randomUUID(),
+      createdAt,
+      updatedAt: createdAt,
+    },
+  });
+
   if (input.autoEnhance) {
     progress("enhancing");
-    for (const original of originalRecords) {
-      const blob = blobById.get(original.id);
+    for (let index = 0; index < originalRecords.length; index += 1) {
+      const original = originalRecords[index]!;
+      const blob = input.photos[index]?.blob;
       if (!blob) continue;
       try {
         const enhanced = await deps.enhancePhoto(blob, original.fileName);
@@ -206,12 +325,20 @@ export async function captureNewItem(
       analysisFailed: false,
     };
   } catch (error) {
-    const current = (await deps.inventory.get(input.userId, itemId)) ?? item;
+    let current =
+      (await deps.inventory.get(input.userId, itemId).catch(() => null)) ?? item;
     warnings.push(
       `The item and photos were saved, but analysis could not finish: ${error instanceof Error ? error.message : "unknown error"}`,
     );
+    if (current.status === "analyzing") {
+      try {
+        current = await deps.inventory.update(input.userId, itemId, { status: "draft" });
+      } catch {
+        current = { ...current, status: "draft" };
+      }
+    }
     return {
-      item: current.status === "analyzing" ? { ...current, status: "draft" } : current,
+      item: current,
       warnings,
       analysisFailed: true,
     };

@@ -1,4 +1,4 @@
-export const photoRoles = ["original", "enhanced"] as const;
+export const photoRoles = ["original", "enhanced", "stock"] as const;
 export type PhotoRole = (typeof photoRoles)[number];
 
 export type PhotoRecord = {
@@ -46,7 +46,7 @@ export type GallerySlot = {
 
 export function groupPhotoSlots(photos: PhotoRecord[]): GallerySlot[] {
   const originals = photos
-    .filter((p) => p.role === "original")
+    .filter((p) => p.role !== "enhanced")
     .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
   const enhancedByParent = new Map<string, PhotoRecord>();
   for (const photo of photos) {

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { captureFlows, conditionPreferences } from "@/features/capture/capture-flow";
 import { conditionGrades } from "@/features/condition/types";
-import { inventoryStatuses } from "@/features/inventory/types";
+import { inventoryStatuses, type InventoryStatus } from "@/features/inventory/types";
 import { listingStatuses, type ListingGenerationInput } from "@/features/listings/types";
 import type { AppSettings } from "@/features/settings/types";
 
@@ -9,6 +10,15 @@ const nullableIso = isoDateString.nullable();
 
 export const conditionGradeSchema = z.enum(conditionGrades);
 export const inventoryStatusSchema = z.enum(inventoryStatuses);
+export type ManualInventoryStatus = Exclude<InventoryStatus, "analyzing">;
+/** Status values selectable through manual item edits; "analyzing" is pipeline-owned. */
+export const manualInventoryStatusSchema = z.enum(
+  inventoryStatuses.filter(
+    (status): status is ManualInventoryStatus => status !== "analyzing",
+  ) as [ManualInventoryStatus, ...ManualInventoryStatus[]],
+);
+export const captureFlowSchema = z.enum(captureFlows);
+export const conditionPreferenceSchema = z.enum(conditionPreferences);
 
 export const analysisSchema = z.object({
   source: z.enum(["opencode", "openrouter", "openai"]),
@@ -226,6 +236,15 @@ export const inventoryItemSchema = z.object({
   shipping: shippingRecommendationSchema.nullable(),
   listing: listingDraftSchema.nullable(),
   publication: marketplacePublicationSchema.nullable(),
+  captureFlow: captureFlowSchema.default("photo_only"),
+  conditionPreference: conditionPreferenceSchema.default("auto"),
+  stockPhotosEnabled: z.boolean().default(false),
+  autoEnhance: z.boolean().default(true),
+  captureHint: z.string().max(240).default(""),
+  processingStage: z.string().max(40).nullable().default(null),
+  processingError: z.string().max(1000).nullable().default(null),
+  processingWarnings: z.array(z.string().max(1000)).max(20).default([]),
+  publicToken: z.string().uuid(),
   createdAt: isoDateString,
   updatedAt: isoDateString,
 });
@@ -265,6 +284,12 @@ export const analyzeRequestSchema = z
     photoIds: z.array(z.string().trim().min(1).max(128)).max(4).default([]),
     hint: z.string().trim().max(240).default(""),
     photoCount: z.number().int().min(0).max(12).default(0),
+  })
+  .strict();
+
+export const captureProcessRequestSchema = z
+  .object({
+    itemId: z.string().trim().min(1).max(128),
   })
   .strict();
 
@@ -484,7 +509,7 @@ export const itemDetailsPatchSchema = z.object({
   conditionNotes: z.string().trim().max(2500),
   defects: z.array(z.string().trim().min(1).max(180)).max(20),
   costBasisCents: z.number().int().min(0).max(100_000_000),
-  status: inventoryStatusSchema,
+  status: manualInventoryStatusSchema,
 });
 
 export type ItemDetailsPatch = z.infer<typeof itemDetailsPatchSchema>;

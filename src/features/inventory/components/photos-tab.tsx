@@ -48,9 +48,10 @@ import {
   type GallerySlot,
   type PhotoRecord,
 } from "@/features/photos/types";
+import { PUBLIC_SHARE_PHOTO_LIMIT } from "@/features/public-share/limits";
 import type { InventoryItem } from "../types";
 
-const MAX_PHOTOS = 12;
+const MAX_PHOTOS = PUBLIC_SHARE_PHOTO_LIMIT;
 
 function baseNameEnhanced(fileName: string): string {
   return `${fileName.replace(/\.[a-z0-9]+$/i, "") || "photo"}-enhanced.jpg`;
@@ -81,6 +82,7 @@ export function PhotosTab({
 }) {
   const { photos: photoRepo, userId } = useFlipKit();
   const inputRef = useRef<HTMLInputElement>(null);
+  const inFlightUploadsRef = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [enhanceProgress, setEnhanceProgress] = useState<{
@@ -102,7 +104,7 @@ export function PhotosTab({
   async function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
     if (incoming.length === 0) return;
-    const remaining = MAX_PHOTOS - slotCount - uploadingCount;
+    const remaining = MAX_PHOTOS - slotCount - inFlightUploadsRef.current;
     if (remaining <= 0) {
       toast.warning(`This item already has the maximum of ${MAX_PHOTOS} photos.`);
       return;
@@ -113,44 +115,54 @@ export function PhotosTab({
         `Only ${MAX_PHOTOS} photos are allowed per item. Extra files were skipped.`,
       );
     }
-    setUploadingCount((count) => count + accepted.length);
-    let maxSort = slots.reduce((max, slot) => Math.max(max, slot.original.sortOrder), -1);
-    let saved = 0;
-    await Promise.all(
-      accepted.map(async (file) => {
-        try {
-          const prepared = await prepareImageFile(file);
-          maxSort += 1;
-          await photoRepo.save(
-            userId,
-            {
-              itemId: item.id,
-              parentId: null,
-              role: "original",
-              fileName: prepared.fileName,
-              sortOrder: maxSort,
-              storagePath: null,
-            },
-            prepared.blob,
-          );
-          saved += 1;
-        } catch (error) {
-          toast.error("Photo skipped", {
-            description:
-              error instanceof Error
-                ? error.message
-                : "That file could not be processed.",
-          });
-        } finally {
-          setUploadingCount((count) => Math.max(0, count - 1));
-        }
-      }),
-    );
-    await onPhotosChanged();
-    if (saved > 0) {
-      toast.success(saved === 1 ? "Photo added" : `${saved} photos added`, {
-        description: "Use Studio enhance to create polished copies for your listing.",
-      });
+    inFlightUploadsRef.current += accepted.length;
+    setUploadingCount(inFlightUploadsRef.current);
+    try {
+      let maxSort = slots.reduce(
+        (max, slot) => Math.max(max, slot.original.sortOrder),
+        -1,
+      );
+      let saved = 0;
+      await Promise.all(
+        accepted.map(async (file) => {
+          try {
+            const prepared = await prepareImageFile(file);
+            maxSort += 1;
+            await photoRepo.save(
+              userId,
+              {
+                itemId: item.id,
+                parentId: null,
+                role: "original",
+                fileName: prepared.fileName,
+                sortOrder: maxSort,
+                storagePath: null,
+              },
+              prepared.blob,
+            );
+            saved += 1;
+          } catch (error) {
+            toast.error("Photo skipped", {
+              description:
+                error instanceof Error
+                  ? error.message
+                  : "That file could not be processed.",
+            });
+          }
+        }),
+      );
+      await onPhotosChanged();
+      if (saved > 0) {
+        toast.success(saved === 1 ? "Photo added" : `${saved} photos added`, {
+          description: "Use Studio enhance to create polished copies for your listing.",
+        });
+      }
+    } finally {
+      inFlightUploadsRef.current = Math.max(
+        0,
+        inFlightUploadsRef.current - accepted.length,
+      );
+      setUploadingCount(inFlightUploadsRef.current);
     }
   }
 
@@ -310,7 +322,8 @@ export function PhotosTab({
             <CardTitle>Photos</CardTitle>
             <CardDescription className="mt-1">
               Originals stay untouched. Enhanced copies are used as covers and in your
-              listing — {slotCount}/{MAX_PHOTOS} photos.
+              listing — {slotCount}/{MAX_PHOTOS} photos. Up to {MAX_PHOTOS} photos fit the
+              marketplace and public-share limit.
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -456,12 +469,13 @@ export function PhotosTab({
                       key={slot.original.id}
                       className="group overflow-hidden rounded-3xl border border-line bg-white shadow-[0_1px_2px_rgb(22_35_29/0.04)]"
                       data-testid="photo-slot"
+                      data-photo-role={slot.original.role}
                     >
                       <div className="relative aspect-square overflow-hidden bg-canvas">
                         {displayUrl ? (
                           <img
                             src={displayUrl}
-                            alt={`${isCover ? "Cover" : `Photo ${index + 1}`}${slot.enhanced ? " (enhanced)" : ""}`}
+                            alt={`${isCover ? "Cover" : `Photo ${index + 1}`}${slot.original.role === "stock" ? " (stock photo)" : ""}${slot.enhanced ? " (enhanced)" : ""}`}
                             className="size-full object-cover"
                             onError={() => onPhotoError?.(slot.display.id)}
                           />
@@ -472,6 +486,11 @@ export function PhotosTab({
                           {isCover ? (
                             <Badge tone="lime" className="shadow-sm">
                               Cover
+                            </Badge>
+                          ) : null}
+                          {slot.original.role === "stock" ? (
+                            <Badge tone="violet" className="shadow-sm">
+                              Stock
                             </Badge>
                           ) : null}
                         </div>
@@ -566,12 +585,18 @@ export function PhotosTab({
       </Card>
 
       <div className="rounded-2xl border border-line/80 bg-paper/70 p-4 text-xs leading-relaxed text-muted">
-        <strong className="font-bold text-ink">How Studio enhance works:</strong> each
-        enhanced copy is processed by Sharp on your FlipKit server — EXIF auto-rotate,
-        exposure and color lift, gentle sharpening, resized to 2000px, and saved as an
-        optimized JPEG. Each enhanced copy must be 3.5 MB or smaller. Nothing is sent to a
-        third-party image service, and originals are always kept. Clear, well-lit original
-        photos give the best results.
+        <p>
+          <strong className="font-bold text-ink">How Studio enhance works:</strong> each
+          enhanced copy is processed by Sharp on your FlipKit server — EXIF auto-rotate,
+          exposure and color lift, gentle sharpening, resized to 2000px, and saved as an
+          optimized JPEG. Each enhanced copy must be 3.5 MB or smaller. Nothing is sent to
+          a third-party image service, and originals are always kept. Clear, well-lit
+          original photos give the best results.
+        </p>
+        <p className="mt-1.5">
+          Public share links include up to {MAX_PHOTOS} photos in gallery order; stock
+          product photos appear first when present.
+        </p>
       </div>
 
       {/* Compare dialog */}

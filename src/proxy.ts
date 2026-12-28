@@ -11,6 +11,7 @@ const PUBLIC_PATHS = [
   "/api/ready",
   "/ebay/callback",
   "/privacy",
+  "/api/public",
 ];
 
 function isPublicPath(pathname: string): boolean {
