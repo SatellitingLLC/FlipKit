@@ -83,6 +83,10 @@ unsuffixed key fallback; research and marketplace are always live eBay APIs.
    - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
      `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`, `OPENCODE_API_KEY`, and
      `EBAY_API_ENV` plus the active environment-scoped eBay block if using live eBay.
+     For live eBay production keysets, also set
+     `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` (32-80 chars, `[A-Za-z0-9_-]`) and
+     optionally `EBAY_ACCOUNT_DELETION_ENDPOINT` to the exact saved HTTPS endpoint
+     URL (for example `https://<your-production-domain>/api/ebay/account-deletion`).
    - Optional: `SUPABASE_SECRET_KEY` (server-only, account deletion),
      `AUTH_SIGNUP_ENABLED=false`, and OpenCode defaults (`OPENCODE_MODEL`,
      `OPENCODE_SESSION_ID`), plus the shared eBay settings (`EBAY_SELLER_USER_IDS`,
@@ -181,7 +185,31 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
    HTTP 503 unconfigured; authenticated users not listed = HTTP 403. Other invited
    users can still use their own inventory, but live eBay actions remain fail-closed
    until their UUID is allowlisted and the active environment block is configured.
-7. **Configured does not equal verified:** all adapters are tested with mocked
+7. **Production keyset compliance — Marketplace Account Deletion/Closure
+   Notifications:** production keysets remain disabled by eBay until the app either
+   subscribes to these notifications or qualifies for an exemption. FlipKit provides
+   the subscription endpoint at `https://<your-production-domain>/api/ebay/account-deletion`
+   (for example `https://flip-kit-wheat.vercel.app/api/ebay/account-deletion`):
+   - In Vercel Production, set `EBAY_API_ENV=production` with the active
+     `EBAY_PRODUCTION_CLIENT_ID` / `EBAY_PRODUCTION_CLIENT_SECRET` (used for the
+     Notification API app token) and set `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN`
+     to a 32-80 character value using letters, digits, `_`, or `-`. Optionally set
+     `EBAY_ACCOUNT_DELETION_ENDPOINT` to the exact endpoint URL saved in the portal;
+     otherwise the route hashes the request origin + path.
+   - Deploy, then in eBay Developer Portal open **Application Keys → Production App
+     ID → Notifications**, choose **Marketplace Account Deletion**, and enter your
+     alert email, the endpoint URL, and the same verification token. Click **Save**
+     (eBay immediately sends `GET ?challenge_code=...`; FlipKit returns
+     `{ challengeResponse }` = SHA-256(`challengeCode + verificationToken + endpoint`)).
+   - Click **Send Test Notification**. `POST` notifications are verified using the
+     `X-EBAY-SIGNATURE` header and eBay's Notification API public key endpoint
+     (cached one hour); invalid signatures return 412, verified notifications return
+     204, and payload PII (username/userId/eiasToken) is never logged or retained.
+     FlipKit does not store marketplace buyer/user records keyed by those values, so
+     verified notices are acknowledged and discarded.
+   - Never reuse production credentials or the verification token in previews; do not
+     paste secrets into support tickets.
+8. **Configured does not equal verified:** all adapters are tested with mocked
    HTTP/XML only in this repo. Start with `EBAY_API_ENV=sandbox` and one low-risk
    listing before switching to production. Research and marketplace are live-only.
 
@@ -204,7 +232,11 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
   fixed-price listings and downloads matching product images only over HTTPS from
   allowlisted eBay image hosts (`*.ebayimg.com`), with no redirects, a streamed 10 MiB
   cap, JPEG/PNG/WebP validation, bounded attempts (12–30), and a 60s deadline before
-  storing them privately as `stock` photos.
+  storing them privately as `stock` photos. The public `/api/ebay/account-deletion`
+  endpoint receives eBay Marketplace Account Deletion/Closure notifications, verifies
+  eBay's signature using the active environment's app token and public key, returns a
+  challenge hash for endpoint validation, and acknowledges valid notices without
+  retaining or logging their payload.
 - No analytics, ads, or other third-party processors are included.
 
 ## Release and rollback
@@ -270,6 +302,10 @@ publishing all use live eBay APIs and fail closed when credentials are missing.
      photo URL and confirm `Cache-Control: no-store` and
      `X-Robots-Tag: noindex, nofollow`.
    - Confirm response headers include CSP and `Strict-Transport-Security`.
+   - For production eBay keysets, verify the account-deletion endpoint challenge:
+     `GET /api/ebay/account-deletion?challenge_code=test` should return `200` JSON
+     with `challengeResponse` once `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` is set,
+     and the portal's **Send Test Notification** should succeed (204/200 accepted).
 5. Record the deployed commit SHA and deployment URL.
 
 ### Rollback / recovery

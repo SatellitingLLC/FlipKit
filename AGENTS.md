@@ -53,7 +53,19 @@ routes.
   sit in env and only `EBAY_API_ENV` switches between them; never read legacy
   unsuffixed eBay keys. Shared keys stay `EBAY_SELLER_USER_IDS`,
   `EBAY_MARKETPLACE_ID`, `EBAY_TRADING_COMPATIBILITY_LEVEL`. Status notes/envVars and
-  errors must name the active prefixed variables.
+  errors must name the active prefixed variables. eBay production-keyset compliance
+  uses server-only `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` (32-80 chars
+  `[A-Za-z0-9_-]`) and optional `EBAY_ACCOUNT_DELETION_ENDPOINT` (exact saved HTTPS
+  endpoint URL without query/fragment; otherwise the request origin + path).
+- `/api/ebay/account-deletion` is unauthenticated and allowlisted in `src/proxy.ts`:
+  `GET ?challenge_code=` returns SHA-256(`challengeCode + verificationToken + endpoint`)
+  as `{ challengeResponse }`; `POST` verifies `X-EBAY-SIGNATURE` (base64 JSON
+  `{ kid, signature }`) against the Notification API public key fetched with the
+  active-environment eBay app token (cached one hour), returns `412` for missing or
+  invalid signatures, `204` for verified notifications, and never logs or retains
+  notification payload PII (username/userId/eiasToken). FlipKit stores no marketplace
+  user records keyed by those identifiers, so deletion notices are acknowledged and
+  discarded through the single processing hook.
 - Supabase public config uses `NEXT_PUBLIC_SUPABASE_URL` and
   `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`; reject `service_role` JWT / `sb_secret_` keys
   from the public slot. `SUPABASE_SECRET_KEY` is server-only and required only for

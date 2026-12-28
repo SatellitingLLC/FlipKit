@@ -10,6 +10,7 @@ const PUBLIC_PATHS = [
   "/api/health",
   "/api/ready",
   "/ebay/callback",
+  "/api/ebay/account-deletion",
   "/privacy",
   "/api/public",
 ];
