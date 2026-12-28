@@ -128,6 +128,7 @@ describe("proxy always-deployed Supabase auth gate", () => {
     for (const path of [
       `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
       `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
+      "/api/ebay/account-deletion",
     ]) {
       const publicApiRequest = new NextRequest(`${ORIGIN}${path}`);
       const publicApiResponse = await proxy(publicApiRequest);
@@ -157,6 +158,7 @@ describe("proxy always-deployed Supabase auth gate", () => {
     for (const path of [
       `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
       `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
+      "/api/ebay/account-deletion",
     ]) {
       const publicApiRequest = new NextRequest(`${ORIGIN}${path}`);
       const publicApiResponse = await proxy(publicApiRequest);
