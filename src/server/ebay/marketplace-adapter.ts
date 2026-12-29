@@ -75,8 +75,7 @@ function buildAspects(request: MarketplacePublishRequest): Record<string, string
 
 /**
  * Live eBay Sell Inventory API adapter (create/replace inventory item → create or update
- * offer → publish offer). Uses server-only env credentials. This adapter has not been
- * authenticated or verified against a live eBay account in this build; test in sandbox first.
+ * offer → publish offer). Test against a sandbox seller account before production use.
  */
 export class EbayMarketplaceAdapter implements MarketplaceAdapter {
   readonly id = "ebay" as const;
@@ -85,16 +84,18 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
   readonly configured: boolean;
 
   constructor(private readonly config: EbayServerConfig) {
-    this.configured = config.publishConfigured;
+    this.configured = Boolean(
+      config.fulfillmentPolicyId &&
+      config.paymentPolicyId &&
+      config.returnPolicyId &&
+      config.merchantLocationKey,
+    );
   }
 
   async publish(request: MarketplacePublishRequest): Promise<MarketplacePublication> {
     const now = new Date();
     const { item, listing, imageUrls } = request;
     const config = this.config;
-    if (!config.publishConfigured) {
-      throw new EbaySetupIncompleteError(EBAY_PUBLISH_SETUP_INCOMPLETE_MESSAGE);
-    }
     if (!/^\d+$/.test(listing.categoryId)) {
       throw new AppError(
         "A numeric eBay category ID is required before live publishing.",
@@ -145,6 +146,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     }
     const marketplaceId = config.marketplaceId;
     const secrets = [config.clientSecret, config.refreshToken];
+    const tokenKind = "user" as const;
 
     // 1. Look up existing offers before mutating anything on eBay so recovery,
     // refusal, and lookup failures never touch the live inventory item or offer.
@@ -153,7 +155,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       path: `/sell/inventory/v1/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${encodeURIComponent(
         marketplaceId,
       )}&format=FIXED_PRICE`,
-      tokenKind: "user",
+      tokenKind,
     });
     if (existingRes.status < 200 || existingRes.status >= 300) {
       throw ebayApiError(
@@ -235,7 +237,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     const inventoryRes = await ebayFetch(config, {
       method: "PUT",
       path: `/sell/inventory/v1/inventory_item/${encodeURIComponent(sku)}`,
-      tokenKind: "user",
+      tokenKind,
       body: inventoryItemPayload,
     });
     if (inventoryRes.status < 200 || inventoryRes.status >= 300) {
@@ -275,7 +277,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       const updateRes = await ebayFetch(config, {
         method: "PUT",
         path: `/sell/inventory/v1/offer/${encodeURIComponent(offer.offerId)}`,
-        tokenKind: "user",
+        tokenKind,
         body: offerPayload,
       });
       if (updateRes.status < 200 || updateRes.status >= 300) {
@@ -294,7 +296,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       const createRes = await ebayFetch(config, {
         method: "POST",
         path: "/sell/inventory/v1/offer",
-        tokenKind: "user",
+        tokenKind,
         body: offerPayload,
       });
       if (createRes.status < 200 || createRes.status >= 300) {
@@ -320,7 +322,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     const publishRes = await ebayFetch(config, {
       method: "POST",
       path: `/sell/inventory/v1/offer/${encodeURIComponent(offerId)}/publish`,
-      tokenKind: "user",
+      tokenKind,
     });
     if (publishRes.status < 200 || publishRes.status >= 300) {
       throw ebayApiError(

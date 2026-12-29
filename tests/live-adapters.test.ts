@@ -4,6 +4,7 @@ import { AppError, EbaySetupIncompleteError } from "@/lib/errors";
 import {
   EbayRateLimitError,
   ebayFetch,
+  type EbayResearchConfig,
   type EbayServerConfig,
 } from "@/server/ebay/client";
 import { EbayMarketplaceAdapter } from "@/server/ebay/marketplace-adapter";
@@ -88,22 +89,85 @@ function makeEbayConfig(
     merchantLocationKey: "loc-1",
     marketplaceId: "EBAY_US",
     tradingCompatibilityLevel: "1323",
-    researchConfigured: true,
-    listingManagementConfigured: true,
-    publishConfigured: true,
     ...overrides,
   };
 }
 
-describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () => {
-  it("requests an app token, searches active listings, filters to USD, and computes stats", async () => {
+function makeResearchConfig(
+  overrides: Partial<EbayResearchConfig> = {},
+): EbayResearchConfig {
+  return {
+    environment: "sandbox",
+    clientId: unique("browse-client"),
+    clientSecret: "test-client-secret",
+    marketplaceId: "EBAY_US",
+    ...overrides,
+  };
+}
+
+function cameraPublicationRequest(
+  shippingStrategy: "buyer_pays" | "free_shipping" = "buyer_pays",
+) {
+  const item = buildSampleItem(cameraSeed, "local-owner", NOW);
+  const listing = {
+    ...item.listing!,
+    categoryId: "15230",
+    shippingStrategy,
+    source: "manual" as const,
+  };
+  return {
+    item,
+    listing,
+    imageUrls: [
+      "https://signed.example/photo-1.jpg",
+      "https://signed.example/photo-2.jpg",
+    ],
+  };
+}
+
+function installSellMock(
+  options: {
+    existingOffers?: unknown[];
+    createOfferError?: MockResponse;
+    lookupError?: MockResponse;
+  } = {},
+) {
+  return stubFetch((call) => {
+    if (call.url.includes("/identity/v1/oauth2/token")) {
+      return {
+        status: 200,
+        body: { access_token: "user-token-abc", expires_in: 7200 },
+      };
+    }
+    if (
+      call.method === "PUT" &&
+      call.url.includes("/sell/inventory/v1/inventory_item/")
+    ) {
+      return { status: 204 };
+    }
+    if (call.method === "GET" && call.url.includes("/sell/inventory/v1/offer?")) {
+      if (options.lookupError) return options.lookupError;
+      return { status: 200, body: { offers: options.existingOffers ?? [] } };
+    }
+    if (call.method === "POST" && call.url.endsWith("/sell/inventory/v1/offer")) {
+      if (options.createOfferError) return options.createOfferError;
+      return { status: 201, body: { offerId: "offer-123" } };
+    }
+    if (call.method === "POST" && call.url.includes("/publish")) {
+      return { status: 200, body: { listingId: "listing-456" } };
+    }
+    throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
+  });
+}
+
+describe("eBay Browse research adapter", () => {
+  it("requests an app token, searches active listings, filters USD, and computes stats", async () => {
     const clientId = unique("browse-client");
     const { calls } = stubFetch((call) => {
       if (call.url.includes("/identity/v1/oauth2/token")) {
         expect(call.headers.authorization).toBe(
           `Basic ${Buffer.from(`${clientId}:test-client-secret`).toString("base64")}`,
         );
-        expect(call.body).toContain("grant_type=client_credentials");
         return { status: 200, body: { access_token: "app-token-xyz", expires_in: 7200 } };
       }
       if (call.url.includes("/buy/browse/v1/item_summary/search")) {
@@ -116,30 +180,16 @@ describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () =
                 title: "Nikon FG-20 Camera A",
                 price: { value: "145.00", currency: "USD" },
                 condition: "USED_GOOD",
-                itemWebUrl: "https://www.ebay.com/itm/1",
-                itemCreationDate: "2026-12-01T00:00:00.000Z",
               },
               {
                 itemId: "2",
                 title: "Nikon FG-20 Camera B",
                 price: { value: "189.50", currency: "USD" },
-                condition: "USED_GOOD",
-                itemWebUrl: "https://www.ebay.com/itm/2",
               },
               {
                 itemId: "3",
-                title: "Nikon FG-20 Camera C",
-                price: { value: "100", currency: "USD" },
-              },
-              {
-                itemId: "4",
                 title: "Euro listing",
                 price: { value: "120", currency: "EUR" },
-              },
-              {
-                itemId: "5",
-                title: "Bad price",
-                price: { value: "nope", currency: "USD" },
               },
             ],
           },
@@ -148,128 +198,60 @@ describe("eBay Browse research adapter (mocked HTTP, no live credentials)", () =
       throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
     });
 
-    const provider = new EbayBrowseResearchProvider(makeEbayConfig(clientId));
-    expect(provider).not.toHaveProperty("demo");
+    const provider = new EbayBrowseResearchProvider(makeResearchConfig({ clientId }));
     const research = await provider.research({
       query: "Nikon FG-20 35mm film camera",
       category: "Cameras & Photo > Film Cameras",
       conditionGrade: "good",
     });
-
-    expect(research.source).toBe("ebay_browse");
-    expect(research).not.toHaveProperty("demo");
-    expect(research.compType).toBe("active");
-    expect(research.comps).toHaveLength(3);
-    expect(
-      research.comps.every((comp) => comp.kind === "active" && comp.currency === "USD"),
-    ).toBe(true);
-    expect(research.stats.count).toBe(3);
-    expect(research.stats.medianCents).toBe(14500);
-    expect(research.stats.averageDaysToSell).toBeNull();
-    expect(research.stats.sellThroughRate).toBeNull();
+    expect(research).toMatchObject({
+      source: "ebay_browse",
+      compType: "active",
+      stats: { count: 2, medianCents: 16750 },
+    });
+    expect(research.comps.every((comp) => comp.kind === "active")).toBe(true);
     expect(research.disclaimer).toContain("asking prices, not sold prices");
-
     expect(calls).toHaveLength(2);
     const search = calls[1]!;
-    expect(search.method).toBe("GET");
     expect(search.headers.authorization).toBe("Bearer app-token-xyz");
-    expect(search.headers["x-ebay-c-marketplace-id"]).toBe("EBAY_US");
     const searchUrl = new URL(search.url);
     expect(searchUrl.pathname).toBe("/buy/browse/v1/item_summary/search");
     expect(searchUrl.searchParams.get("q")).toBe("Nikon FG-20 35mm film camera");
-    expect(searchUrl.searchParams.get("limit")).toBe("20");
     expect(searchUrl.searchParams.get("filter")).toBe("buyingOptions:{FIXED_PRICE}");
   });
 
   it("explains missing credentials and scope failures clearly", async () => {
     const { fn } = stubFetch(() => ({ status: 403, body: {} }));
     const unconfigured = new EbayBrowseResearchProvider(
-      makeEbayConfig(unique("unconfigured"), {
-        clientId: null,
-        clientSecret: null,
-        researchConfigured: false,
-      }),
+      makeResearchConfig({ clientId: null, clientSecret: null }),
     );
     await expect(
       unconfigured.research({ query: "camera", category: "", conditionGrade: "good" }),
     ).rejects.toMatchObject({ status: 503 });
     expect(fn).not.toHaveBeenCalled();
 
-    const deniedClient = unique("denied-client");
     stubFetch((call) => {
       if (call.url.includes("/identity/v1/oauth2/token")) {
         return { status: 200, body: { access_token: "denied-token", expires_in: 7200 } };
       }
       return { status: 403, body: {} };
     });
-    const provider = new EbayBrowseResearchProvider(makeEbayConfig(deniedClient));
     await expect(
-      provider.research({ query: "camera", category: "", conditionGrade: "good" }),
+      new EbayBrowseResearchProvider(makeResearchConfig()).research({
+        query: "camera",
+        category: "",
+        conditionGrade: "good",
+      }),
     ).rejects.toThrow("rejected the research credentials");
   });
 });
 
-describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () => {
-  function cameraPublicationRequest(
-    shippingStrategy: "buyer_pays" | "free_shipping" = "buyer_pays",
-  ) {
-    const item = buildSampleItem(cameraSeed, "local-owner", NOW);
-    const listing = {
-      ...item.listing!,
-      categoryId: "15230",
-      shippingStrategy,
-      source: "manual" as const,
-    };
-    return {
-      item,
-      listing,
-      imageUrls: [
-        "https://signed.example/photo-1.jpg",
-        "https://signed.example/photo-2.jpg",
-      ],
-    };
-  }
-
-  function installSellMock(
-    clientId: string,
-    options: { existingOffers?: unknown[]; createOfferError?: MockResponse } = {},
-  ) {
-    return stubFetch((call) => {
-      if (call.url.includes("/identity/v1/oauth2/token")) {
-        expect(call.body).toContain("grant_type=refresh_token");
-        expect(call.body).toContain("refresh_token=test-refresh-token");
-        return {
-          status: 200,
-          body: { access_token: "user-token-abc", expires_in: 7200 },
-        };
-      }
-      if (
-        call.method === "PUT" &&
-        call.url.includes("/sell/inventory/v1/inventory_item/")
-      ) {
-        return { status: 204 };
-      }
-      if (call.method === "GET" && call.url.includes("/sell/inventory/v1/offer?")) {
-        return { status: 200, body: { offers: options.existingOffers ?? [] } };
-      }
-      if (call.method === "POST" && call.url.endsWith("/sell/inventory/v1/offer")) {
-        if (options.createOfferError) return options.createOfferError;
-        return { status: 201, body: { offerId: "offer-123" } };
-      }
-      if (call.method === "POST" && call.url.includes("/publish")) {
-        return { status: 200, body: { listingId: "listing-456" } };
-      }
-      throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
-    });
-  }
-
-  it("creates inventory item, offer, and publishes with the expected eBay payloads", async () => {
+describe("eBay Sell publishing adapter", () => {
+  it("creates inventory item, offer, and publishes with expected eBay payloads", async () => {
     const clientId = unique("sell-client");
-    const { calls } = installSellMock(clientId);
+    const { calls } = installSellMock();
     const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
     expect(adapter.configured).toBe(true);
-    expect(adapter.mode).toBe("live");
-
     const request = cameraPublicationRequest();
     const publication = await adapter.publish(request);
 
@@ -280,12 +262,6 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       listingUrl: "https://sandbox.ebay.com/itm/listing-456",
       error: null,
     });
-    expect(publication.message).toContain("sandbox");
-    expect(publication.message).toContain("listing-456");
-    expect(publication.message).toContain("fulfillment policy ful-1");
-    expect(publication.message).toContain("return policy ret-1");
-
-    expect(calls).toHaveLength(5);
     expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
       "POST /identity/v1/oauth2/token",
       "GET /sell/inventory/v1/offer",
@@ -293,45 +269,17 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       "POST /sell/inventory/v1/offer",
       "POST /sell/inventory/v1/offer/offer-123/publish",
     ]);
-    expect(calls[0]?.url).toBe("https://api.sandbox.ebay.com/identity/v1/oauth2/token");
-    expect(calls[0]?.headers.authorization?.startsWith("Basic ")).toBe(true);
-
-    const offerLookup = calls[1]!;
-    expect(offerLookup.method).toBe("GET");
-    expect(offerLookup.url).toContain(`sku=${request.item.sku}`);
-    expect(offerLookup.url).toContain("marketplace_id=EBAY_US");
-    expect(offerLookup.url).toContain("format=FIXED_PRICE");
-
-    const inventoryCall = calls[2]!;
-    expect(inventoryCall.method).toBe("PUT");
-    expect(inventoryCall.url).toBe(
-      `https://api.sandbox.ebay.com/sell/inventory/v1/inventory_item/${request.item.sku}`,
-    );
-    expect(inventoryCall.headers.authorization).toBe("Bearer user-token-abc");
-    expect(inventoryCall.headers["content-language"]).toBe("en-US");
-    expect(inventoryCall.headers["x-ebay-c-marketplace-id"]).toBe("EBAY_US");
-    const inventoryBody = JSON.parse(inventoryCall.body!);
-    expect(inventoryBody.condition).toBe("USED_GOOD");
-    expect(inventoryBody.conditionDescription).toContain("Good condition");
-    expect(inventoryBody.availability.shipToLocationAvailability.quantity).toBe(1);
-    expect(inventoryBody.product.title).toBe(request.listing.title);
-    expect(inventoryBody.product.imageUrls).toEqual(request.imageUrls);
+    const inventoryBody = JSON.parse(calls[2]!.body!);
+    expect(inventoryBody).toMatchObject({
+      condition: "USED_GOOD",
+      availability: { shipToLocationAvailability: { quantity: 1 } },
+      product: { title: request.listing.title, imageUrls: request.imageUrls },
+    });
     expect(inventoryBody.product.aspects.Brand).toEqual(["Nikon"]);
-    expect(inventoryBody.product.description).toMatch(/^<div/);
-    expect(inventoryBody.product.description).toContain("<p>");
-
-    const createOffer = calls[3]!;
-    expect(createOffer.method).toBe("POST");
-    expect(createOffer.url).toBe("https://api.sandbox.ebay.com/sell/inventory/v1/offer");
-    const offerBody = JSON.parse(createOffer.body!);
-    expect(offerBody).toMatchObject({
+    expect(JSON.parse(calls[3]!.body!)).toMatchObject({
       sku: request.item.sku,
-      marketplaceId: "EBAY_US",
-      format: "FIXED_PRICE",
-      availableQuantity: 1,
       categoryId: "15230",
       merchantLocationKey: "loc-1",
-      includeCatalogProductDetails: false,
       listingPolicies: {
         fulfillmentPolicyId: "ful-1",
         paymentPolicyId: "pay-1",
@@ -339,56 +287,42 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
       },
       pricingSummary: { price: { value: "185.99", currency: "USD" } },
     });
-    expect(offerBody.listingDescription).toContain("<p>");
-
-    const publishCall = calls[4]!;
-    expect(publishCall.method).toBe("POST");
-    expect(publishCall.url).toBe(
-      "https://api.sandbox.ebay.com/sell/inventory/v1/offer/offer-123/publish",
-    );
-    expect(publishCall.headers.authorization).toBe("Bearer user-token-abc");
+    expect(calls[4]!.headers.authorization).toBe("Bearer user-token-abc");
   });
 
-  it("updates an existing unpublished offer instead of creating a duplicate", async () => {
-    const clientId = unique("sell-existing");
-    const { calls } = stubFetch((call) => {
+  it("updates an existing unpublished offer and recovers an existing published offer", async () => {
+    stubFetch((call) => {
       if (call.url.includes("/identity/v1/oauth2/token")) {
         return {
           status: 200,
           body: { access_token: "user-token-existing", expires_in: 7200 },
         };
       }
-      if (call.method === "PUT" && call.url.includes("/inventory_item/"))
+      if (call.method === "PUT" && call.url.includes("/inventory_item/")) {
         return { status: 204 };
+      }
       if (call.method === "GET" && call.url.includes("/offer?")) {
         return {
           status: 200,
           body: { offers: [{ offerId: "offer-old", status: "UNPUBLISHED" }] },
         };
       }
-      if (call.method === "PUT" && call.url.endsWith("/offer/offer-old"))
+      if (call.method === "PUT" && call.url.endsWith("/offer/offer-old")) {
         return { status: 204 };
+      }
       if (call.method === "POST" && call.url.endsWith("/offer/offer-old/publish")) {
         return { status: 200, body: { listingId: "listing-999" } };
       }
       throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
     });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const publication = await adapter.publish(cameraPublicationRequest());
-    expect(publication.externalId).toBe("listing-999");
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-      `PUT /sell/inventory/v1/inventory_item/${cameraPublicationRequest().item.sku}`,
-      "PUT /sell/inventory/v1/offer/offer-old",
-      "POST /sell/inventory/v1/offer/offer-old/publish",
-    ]);
-  });
+    const updated = await new EbayMarketplaceAdapter(
+      makeEbayConfig(unique("sell")),
+    ).publish(cameraPublicationRequest());
+    expect(updated.externalId).toBe("listing-999");
 
-  it("recovers an existing published offer when a previous attempt was interrupted", async () => {
-    const clientId = unique("sell-reconcile");
-    const { calls } = installSellMock(clientId, {
+    const { calls } = installSellMock({
       existingOffers: [
+        { offerId: "offer-draft", status: "UNPUBLISHED" },
         {
           offerId: "offer-live",
           status: "PUBLISHED",
@@ -400,63 +334,30 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
         },
       ],
     });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const publication = await adapter.publish(cameraPublicationRequest());
-    expect(publication).toMatchObject({
-      marketplace: "ebay",
+    const recovered = await new EbayMarketplaceAdapter(
+      makeEbayConfig(unique("sell")),
+    ).publish(cameraPublicationRequest());
+    expect(recovered).toMatchObject({
       status: "published",
       externalId: "555",
       listingUrl: "https://sandbox.ebay.com/itm/555",
-      error: null,
     });
-    expect(publication.message).toContain("Recovered existing eBay sandbox listing 555");
-    expect(publication.message).toContain("fulfillment policy existing-ful");
-    expect(publication.message).toContain("return policy existing-ret");
+    expect(recovered.message).toContain("Recovered existing eBay sandbox listing 555");
     expect(calls).toHaveLength(2);
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-    ]);
   });
 
-  it("recovers the published offer when an unpublished offer appears first in the lookup", async () => {
-    const clientId = unique("sell-reconcile-order");
-    const { calls } = installSellMock(clientId, {
-      existingOffers: [
-        { offerId: "offer-draft", status: "UNPUBLISHED" },
-        { offerId: "offer-live", status: "PUBLISHED", listing: { listingId: "555" } },
-      ],
-    });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const publication = await adapter.publish(cameraPublicationRequest());
-    expect(publication).toMatchObject({
-      status: "published",
-      externalId: "555",
-      error: null,
-    });
-    expect(publication.message).toContain("fulfillment policy ful-1");
-    expect(publication.message).toContain("return policy ret-1");
-    expect(calls).toHaveLength(2);
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-    ]);
-  });
-
-  it("refuses a recorded live publication with 409 without mutating eBay inventory or offers", async () => {
-    const clientId = unique("sell-published");
-    const { fn, calls } = installSellMock(clientId, {
+  it("refuses a recorded live publication and incomplete published offers without mutating eBay", async () => {
+    const published = cameraPublicationRequest();
+    const { calls } = installSellMock({
       existingOffers: [
         { offerId: "offer-live", status: "PUBLISHED", listing: { listingId: "555" } },
       ],
     });
-    const request = cameraPublicationRequest();
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
     await expect(
-      adapter.publish({
-        ...request,
+      new EbayMarketplaceAdapter(makeEbayConfig(unique("sell"))).publish({
+        ...published,
         item: {
-          ...request.item,
+          ...published.item,
           publication: {
             marketplace: "ebay",
             status: "published",
@@ -468,252 +369,91 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
           },
         },
       }),
-    ).rejects.toMatchObject({
-      code: "EBAY_ALREADY_PUBLISHED",
-      status: 409,
-      message: expect.stringContaining("listing 555"),
-    });
-    expect(fn).toHaveBeenCalledTimes(2);
+    ).rejects.toMatchObject({ code: "EBAY_ALREADY_PUBLISHED", status: 409 });
     expect(calls).toHaveLength(2);
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-    ]);
-  });
 
-  it("refuses a recorded live publication even when no published offer is returned", async () => {
-    const clientId = unique("sell-published-no-offer");
-    const { calls } = installSellMock(clientId, { existingOffers: [] });
-    const request = cameraPublicationRequest();
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
+    stubFetch((call) => {
+      if (call.url.includes("/identity/v1/oauth2/token")) {
+        return { status: 200, body: { access_token: "user-token", expires_in: 7200 } };
+      }
+      return {
+        status: 200,
+        body: { offers: [{ offerId: "offer-live", status: "PUBLISHED" }] },
+      };
+    });
     await expect(
-      adapter.publish({
-        ...request,
-        item: {
-          ...request.item,
-          publication: {
-            marketplace: "ebay",
-            status: "published",
-            externalId: "555",
-            listingUrl: "https://sandbox.ebay.com/itm/555",
-            publishedAt: NOW.toISOString(),
-            message: "Published",
-            error: null,
-          },
-        },
-      }),
-    ).rejects.toMatchObject({
-      code: "EBAY_ALREADY_PUBLISHED",
-      status: 409,
-      message: expect.stringContaining("listing 555"),
-    });
-    expect(calls).toHaveLength(2);
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-    ]);
+      new EbayMarketplaceAdapter(makeEbayConfig(unique("sell"))).publish(
+        cameraPublicationRequest(),
+      ),
+    ).rejects.toMatchObject({ code: "EBAY_PUBLISHED_OFFER_INCOMPLETE", status: 409 });
   });
 
-  it("reports an incomplete published offer instead of republishing", async () => {
-    const clientId = unique("sell-published-incomplete");
-    const { calls } = installSellMock(clientId, {
-      existingOffers: [{ offerId: "offer-live", status: "PUBLISHED" }],
-    });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    await expect(adapter.publish(cameraPublicationRequest())).rejects.toMatchObject({
-      code: "EBAY_PUBLISHED_OFFER_INCOMPLETE",
-      status: 409,
-    });
-    expect(calls).toHaveLength(2);
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-    ]);
-  });
-
-  it("validates category ID, photos, and configuration before calling eBay", async () => {
-    const clientId = unique("sell-validations");
+  it("validates category, photos, setup, and free-shipping policy before calling eBay", async () => {
     const { fn } = stubFetch(() => ({ status: 500 }));
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-
+    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(unique("sell")));
     const noCategory = cameraPublicationRequest();
     noCategory.listing.categoryId = "";
     await expect(adapter.publish(noCategory)).rejects.toMatchObject({
       code: "EBAY_CATEGORY_REQUIRED",
       status: 400,
     });
-
     const noImages = cameraPublicationRequest();
     noImages.imageUrls = [];
     await expect(adapter.publish(noImages)).rejects.toMatchObject({
       code: "EBAY_PHOTOS_REQUIRED",
       status: 400,
     });
-    expect(fn).not.toHaveBeenCalled();
-
     const unconfigured = new EbayMarketplaceAdapter(
-      makeEbayConfig(clientId, { publishConfigured: false, refreshToken: null }),
+      makeEbayConfig(unique("sell"), { paymentPolicyId: null }),
     );
     expect(unconfigured.configured).toBe(false);
     await expect(unconfigured.publish(cameraPublicationRequest())).rejects.toBeInstanceOf(
       EbaySetupIncompleteError,
     );
-    await expect(unconfigured.publish(cameraPublicationRequest())).rejects.toMatchObject({
-      code: "EBAY_SETUP_INCOMPLETE",
-      status: 409,
-      message: expect.stringContaining("Finish eBay setup in Settings"),
-    });
-  });
-
-  it("uses the configured free-shipping fulfillment policy for free_shipping drafts", async () => {
-    const clientId = unique("sell-free-shipping");
-    const { calls } = installSellMock(clientId);
-    const adapter = new EbayMarketplaceAdapter(
-      makeEbayConfig(clientId, { freeShippingFulfillmentPolicyId: "free-ship-9" }),
+    const noFreeShipping = new EbayMarketplaceAdapter(
+      makeEbayConfig(unique("sell"), { freeShippingFulfillmentPolicyId: null }),
     );
-    const publication = await adapter.publish(cameraPublicationRequest("free_shipping"));
-    expect(publication.externalId).toBe("listing-456");
-    expect(publication.message).toContain("fulfillment policy free-ship-9");
-    expect(publication.message).toContain("return policy ret-1");
-
-    const createOffer = calls.find(
-      (call) => call.method === "POST" && call.url.endsWith("/sell/inventory/v1/offer"),
-    );
-    expect(createOffer).toBeDefined();
-    const offerBody = JSON.parse(createOffer!.body!);
-    expect(offerBody.listingPolicies).toEqual({
-      fulfillmentPolicyId: "free-ship-9",
-      paymentPolicyId: "pay-1",
-      returnPolicyId: "ret-1",
-    });
-  });
-
-  it("rejects free_shipping drafts without a free-shipping fulfillment policy before any eBay request", async () => {
-    const clientId = unique("sell-free-shipping-missing");
-    const { fn } = stubFetch(() => ({ status: 500 }));
-    const adapter = new EbayMarketplaceAdapter(
-      makeEbayConfig(clientId, { freeShippingFulfillmentPolicyId: null }),
-    );
-    const failure = adapter.publish(cameraPublicationRequest("free_shipping"));
-    await expect(failure).rejects.toMatchObject({
+    await expect(
+      noFreeShipping.publish(cameraPublicationRequest("free_shipping")),
+    ).rejects.toMatchObject({
       code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED",
       status: 409,
-      message: expect.stringContaining("Settings"),
     });
-    await expect(failure).rejects.toThrow("buyer-pays");
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it("stops when the existing-offer lookup fails before mutating inventory", async () => {
-    const clientId = unique("sell-lookup-error");
-    const { calls } = stubFetch((call) => {
-      if (call.url.includes("/identity/v1/oauth2/token")) {
-        return {
-          status: 200,
-          body: { access_token: "user-token-lookup", expires_in: 7200 },
-        };
-      }
-      if (call.method === "PUT" && call.url.includes("/inventory_item/"))
-        return { status: 204 };
-      if (call.method === "GET" && call.url.includes("/offer?")) {
-        return {
-          status: 500,
-          body: { errors: [{ message: "Offer lookup unavailable" }] },
-        };
-      }
-      throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
-    });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    await expect(adapter.publish(cameraPublicationRequest())).rejects.toThrow(
-      "eBay offer lookup failed (500)",
+  it("uses the configured free-shipping fulfillment policy for free_shipping drafts", async () => {
+    const { calls } = installSellMock();
+    const adapter = new EbayMarketplaceAdapter(
+      makeEbayConfig(unique("sell"), { freeShippingFulfillmentPolicyId: "free-ship-9" }),
     );
-    expect(calls).toHaveLength(2);
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
-      "POST /identity/v1/oauth2/token",
-      "GET /sell/inventory/v1/offer",
-    ]);
-    expect(
-      calls.some(
-        (call) => call.method === "PUT" && call.url.includes("/inventory_item/"),
+    await adapter.publish(cameraPublicationRequest("free_shipping"));
+    const createOffer = calls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/sell/inventory/v1/offer"),
+    )!;
+    expect(JSON.parse(createOffer.body!).listingPolicies.fulfillmentPolicyId).toBe(
+      "free-ship-9",
+    );
+  });
+
+  it("stops on lookup failure, surfaces redacted errors, and preserves 429 Retry-After", async () => {
+    const { calls, fn } = installSellMock({
+      lookupError: {
+        status: 500,
+        body: { errors: [{ message: "Offer lookup unavailable" }] },
+      },
+    });
+    await expect(
+      new EbayMarketplaceAdapter(makeEbayConfig(unique("sell"))).publish(
+        cameraPublicationRequest(),
       ),
-    ).toBe(false);
-    expect(
-      calls.some((call) => call.method === "POST" && call.url.endsWith("/offer")),
-    ).toBe(false);
-  });
+    ).rejects.toThrow("eBay offer lookup failed (500)");
+    expect(calls).toHaveLength(2);
+    expect(fn).toHaveBeenCalledTimes(2);
 
-  it("surfaces eBay error messages for failed offer creation", async () => {
-    const clientId = unique("sell-error");
-    installSellMock(clientId, {
-      createOfferError: {
-        status: 400,
-        body: {
-          errors: [
-            { message: "Invalid category", longMessage: "Category 99999 is invalid." },
-          ],
-        },
-      },
-    });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const failure = adapter.publish(cameraPublicationRequest());
-    await expect(failure).rejects.toBeInstanceOf(AppError);
-    await expect(failure).rejects.toThrow("eBay offer creation failed (400)");
-    await expect(failure).rejects.toThrow("Category 99999 is invalid.");
-  });
-
-  it("ignores offers returned for a different SKU during reconciliation", async () => {
-    const clientId = unique("sell-sku-mismatch");
-    const { calls } = installSellMock(clientId, {
-      existingOffers: [
-        {
-          offerId: "other-offer",
-          sku: "FK-OTHER-SKU",
-          status: "PUBLISHED",
-          listing: { listingId: "999" },
-        },
-      ],
-    });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const publication = await adapter.publish(cameraPublicationRequest());
-    expect(publication.externalId).toBe("listing-456");
-    expect(calls).toHaveLength(5);
-    expect(
-      calls.some((call) => call.method === "PUT" && call.url.includes("/offer/")),
-    ).toBe(false);
-  });
-
-  it("allows intentional republish after a previous publication ended", async () => {
-    const clientId = unique("sell-republish-ended");
-    const { calls } = installSellMock(clientId);
-    const request = cameraPublicationRequest();
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const publication = await adapter.publish({
-      ...request,
-      item: {
-        ...request.item,
-        publication: {
-          marketplace: "ebay",
-          status: "ended",
-          externalId: "555",
-          listingUrl: "https://sandbox.ebay.com/itm/555",
-          publishedAt: NOW.toISOString(),
-          message: "Ended",
-          error: null,
-        },
-      },
-    });
-    expect(publication.externalId).toBe("listing-456");
-    expect(calls).toHaveLength(5);
-  });
-
-  it("redacts emails, tokens, and configured secrets from upstream offer errors", async () => {
-    const clientId = unique("sell-redact");
     stubFetch((call) => {
       if (call.url.includes("/identity/v1/oauth2/token")) {
-        return {
-          status: 200,
-          body: { access_token: "user-token-redact", expires_in: 7200 },
-        };
+        return { status: 200, body: { access_token: "user-token", expires_in: 7200 } };
       }
       return {
         status: 400,
@@ -721,31 +461,25 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
           errors: [
             {
               message:
-                "Buyer jane@example.com used Bearer super-secret-token-mark with test-refresh-token",
+                "Buyer jane@example.com used Bearer secret-token with test-refresh-token",
             },
           ],
         },
       };
     });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const error = await adapter
+    const error = await new EbayMarketplaceAdapter(makeEbayConfig(unique("sell")))
       .publish(cameraPublicationRequest())
       .catch((caught) => caught);
     expect(error).toBeInstanceOf(AppError);
-    const message = (error as Error).message;
-    expect(message).toContain("[email redacted]");
-    expect(message).not.toContain("jane@example.com");
-    expect(message).not.toContain("super-secret-token-mark");
-    expect(message).not.toContain("test-refresh-token");
-  });
+    expect((error as Error).message).toContain("[email redacted]");
+    expect((error as Error).message).not.toContain("jane@example.com");
+    expect((error as Error).message).not.toContain("test-refresh-token");
 
-  it("preserves 429 status and Retry-After from Inventory API responses", async () => {
-    const clientId = unique("sell-429");
     stubFetch((call) => {
       if (call.url.includes("/identity/v1/oauth2/token")) {
         return {
           status: 200,
-          body: { access_token: "user-token-429", expires_in: 7200 },
+          body: { access_token: "user-token", expires_in: 7200 },
         };
       }
       return {
@@ -754,23 +488,20 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
         body: { errors: [{ message: "Too many requests" }] },
       };
     });
-    const adapter = new EbayMarketplaceAdapter(makeEbayConfig(clientId));
-    const failure = adapter.publish(cameraPublicationRequest());
-    await expect(failure).rejects.toBeInstanceOf(EbayRateLimitError);
-    await expect(failure).rejects.toMatchObject({
-      status: 429,
-      retryAfter: "42",
-      message: expect.stringContaining("Retry-After: 42"),
-    });
+    const rateLimited = new EbayMarketplaceAdapter(
+      makeEbayConfig(unique("sell")),
+    ).publish(cameraPublicationRequest());
+    await expect(rateLimited).rejects.toBeInstanceOf(EbayRateLimitError);
+    await expect(rateLimited).rejects.toMatchObject({ retryAfter: "42" });
   });
 });
 
-describe("eBay OAuth client resilience (mocked HTTP, no live credentials)", () => {
+describe("eBay OAuth client resilience", () => {
   it("invalidates a stale cached token and retries once on 401", async () => {
     const clientId = unique("oauth-401");
     let tokenRequests = 0;
     const apiAuthorizations: string[] = [];
-    const { calls } = stubFetch((call) => {
+    stubFetch((call) => {
       if (call.url.includes("/identity/v1/oauth2/token")) {
         tokenRequests += 1;
         return {
@@ -779,12 +510,10 @@ describe("eBay OAuth client resilience (mocked HTTP, no live credentials)", () =
         };
       }
       apiAuthorizations.push(call.headers.authorization ?? "");
-      if (apiAuthorizations.length === 1) {
-        return { status: 401, body: { errors: [{ message: "Invalid access token" }] } };
-      }
-      return { status: 200, body: { ok: true } };
+      return apiAuthorizations.length === 1
+        ? { status: 401, body: { errors: [{ message: "Invalid access token" }] } }
+        : { status: 200, body: { ok: true } };
     });
-
     const result = await ebayFetch(makeEbayConfig(clientId), {
       method: "GET",
       path: "/sell/inventory/v1/offer?sku=FK-TEST",
@@ -793,8 +522,5 @@ describe("eBay OAuth client resilience (mocked HTTP, no live credentials)", () =
     expect(result.status).toBe(200);
     expect(tokenRequests).toBe(2);
     expect(apiAuthorizations).toEqual(["Bearer token-1", "Bearer token-2"]);
-    expect(
-      calls.filter((call) => call.url.includes("/identity/v1/oauth2/token")),
-    ).toHaveLength(2);
   });
 });

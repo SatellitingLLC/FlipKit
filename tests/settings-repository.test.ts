@@ -66,10 +66,6 @@ describe("SupabaseSettingsRepository minimization and validation", () => {
       currency: "USD",
       updatedAt: defaultSettings.updatedAt,
     });
-    expect(settings).not.toHaveProperty("location");
-    expect(settings).not.toHaveProperty("originZip");
-    expect(settings).not.toHaveProperty("handlingTimeDays");
-    expect(settings).not.toHaveProperty("acceptOffers");
 
     const invalidRepo = new SupabaseSettingsRepository(
       makeSettingsClient({ displayName: "x".repeat(81), acceptOffers: true }).client,

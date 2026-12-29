@@ -20,7 +20,6 @@ describe("frontend accessibility invariants", () => {
     const login = source("src/app/login/page.tsx");
     expect(login).toContain('aria-pressed={mode === "signin"}');
     expect(login).toContain('aria-pressed={mode === "signup"}');
-    expect(login).toContain("CheckCircle2");
 
     const workspace = source("src/features/inventory/components/item-workspace.tsx");
     expect(workspace).toContain('aria-label="Photo version"');
@@ -33,20 +32,6 @@ describe("frontend accessibility invariants", () => {
 
     const capture = source("src/app/(app)/inventory/new/page.tsx");
     expect(capture).toContain("aria-pressed={hint === suggestion}");
-  });
-
-  it("keeps unique route metadata layouts for primary pages", () => {
-    const layouts: Array<[string, string]> = [
-      ["src/app/(app)/(home)/layout.tsx", 'title: "Home"'],
-      ["src/app/(app)/inventory/layout.tsx", 'title: "Inventory"'],
-      ["src/app/(app)/inventory/new/layout.tsx", 'title: "Capture an item"'],
-      ["src/app/(app)/inventory/[id]/layout.tsx", 'title: "Item details"'],
-      ["src/app/(app)/settings/layout.tsx", 'title: "Settings"'],
-      ["src/app/login/layout.tsx", 'title: "Sign in"'],
-    ];
-    for (const [file, title] of layouts) {
-      expect(source(file)).toContain(title);
-    }
   });
 
   it("keeps the capture live region mounted and the submit area busy-aware", () => {

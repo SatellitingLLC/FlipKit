@@ -1,7 +1,6 @@
 import type { PublicConfig, ProviderStatus } from "@/lib/config/types";
 
-export type ProviderMap = PublicConfig["providers"];
-export type ProviderKey = keyof ProviderMap;
+type ProviderMap = PublicConfig["providers"];
 
 export function getProviderStatusLabel(provider: ProviderStatus): string {
   return provider.configured ? "Configured" : "Not configured";

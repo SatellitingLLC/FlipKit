@@ -38,6 +38,11 @@ alter table public.ebay_connections
   add constraint ebay_connections_environment_check
   check (environment in ('sandbox', 'production'));
 
+-- Normalize the removed pending-opt-in status from earlier runs of this migration.
+update public.ebay_connections
+  set status = 'needs_setup'
+  where status = 'pending_opt_in';
+
 alter table public.ebay_connections
   drop constraint if exists ebay_connections_status_check;
 
@@ -46,7 +51,6 @@ alter table public.ebay_connections
   check (
     status in (
       'connected',
-      'pending_opt_in',
       'needs_setup',
       'reconnect_required',
       'disconnected'

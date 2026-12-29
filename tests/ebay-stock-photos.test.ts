@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProviderRequestError } from "@/lib/errors";
-import type { EbayServerConfig } from "@/server/ebay/client";
+import type { EbayResearchConfig } from "@/server/ebay/client";
 import { EbayRateLimitError } from "@/server/ebay/client";
 import {
   EbayStockPhotoProvider,
@@ -75,25 +75,13 @@ afterEach(() => {
 });
 
 let configCounter = 0;
-function config(): EbayServerConfig {
+function config(): EbayResearchConfig {
   configCounter += 1;
   return {
     environment: "sandbox",
-    environmentConfigured: true,
-    environmentIssue: null,
     clientId: `stock-client-${configCounter}`,
     clientSecret: "test-client-secret",
-    refreshToken: "test-refresh-token",
-    fulfillmentPolicyId: null,
-    freeShippingFulfillmentPolicyId: null,
-    paymentPolicyId: null,
-    returnPolicyId: null,
-    merchantLocationKey: null,
     marketplaceId: "EBAY_US",
-    tradingCompatibilityLevel: "1323",
-    researchConfigured: true,
-    listingManagementConfigured: false,
-    publishConfigured: false,
   };
 }
 

@@ -1,16 +1,17 @@
 import { connection, type NextRequest, type NextResponse } from "next/server";
 import {
-  clearEbayOAuthStateCookie,
   errorResult,
-  isEbayOAuthConfigured,
   noStoreRedirect,
+  setEbayOAuthStateCookie,
 } from "@/app/ebay/_route-helpers";
 import { getEbayAppConfig } from "@/lib/config/server";
 import { EbayAccountAlreadyLinkedError, ProviderNotConfiguredError } from "@/lib/errors";
 import { requireServerUser } from "@/lib/supabase/server";
 import { logAuditEvent, resolveRequestId } from "@/server/audit";
-import { verifyEbayOAuthState } from "@/server/ebay/connection-crypto";
-import { completeEbayOAuthConnection } from "@/server/ebay/connection-service";
+import {
+  completeEbayOAuthConnection,
+  verifyEbayOAuthState,
+} from "@/server/ebay/connection";
 import {
   DEFAULT_EBAY_RETURN_TO,
   EBAY_OAUTH_STATE_COOKIE,
@@ -19,67 +20,57 @@ import {
   sanitizeEbayReturnTo,
 } from "./callback-params";
 
-function redirectClearingState(request: Request, destination: URL): NextResponse {
-  const response = noStoreRedirect(destination);
-  response.headers.set("X-Robots-Tag", "noindex, nofollow");
-  clearEbayOAuthStateCookie(response, request);
-  return response;
-}
-
-/**
- * eBay OAuth callback. This route is public in the proxy so eBay can reach it,
- * but it validates the signed-in FlipKit user, the signed state cookie bound to
- * that user and active environment, and the echoed state before exchanging the
- * authorization code and persisting the encrypted seller connection.
- */
 export async function GET(request: NextRequest) {
-  // Read per request; connection() must stay outside the error boundary so Next can handle prerender bailout.
+  // connection() must stay outside the error boundary for Next prerender bailout.
   await connection();
   const requestId = resolveRequestId(request);
   const url = new URL(request.url);
-  const origin = url.origin;
   let userId: string | null = null;
 
-  const audit = (
-    result: string,
-    extra?: Record<string, string | number | boolean | null>,
-  ) => {
-    logAuditEvent("ebay.connection.connect", {
-      requestId,
-      userId,
-      result,
-      ...extra,
-    });
+  const clearAndRedirect = (destination: URL | string): NextResponse => {
+    const response = noStoreRedirect(destination);
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    setEbayOAuthStateCookie(response, request, "", 0);
+    return response;
   };
   const finish = (
     auditResult: string,
     outcome: string,
-    returnTo: string = DEFAULT_EBAY_RETURN_TO,
+    returnTo = DEFAULT_EBAY_RETURN_TO,
     extra?: Record<string, string | number | boolean | null>,
-  ) => {
-    audit(auditResult, extra);
-    return redirectClearingState(request, ebayOutcomeUrl(origin, returnTo, outcome));
+  ): NextResponse => {
+    logAuditEvent("ebay.connection.connect", {
+      requestId,
+      userId,
+      result: auditResult,
+      ...extra,
+    });
+    return clearAndRedirect(ebayOutcomeUrl(url.origin, returnTo, outcome));
   };
 
   const appConfig = getEbayAppConfig();
-  if (!isEbayOAuthConfigured(appConfig)) {
+  const clientSecret = appConfig.clientSecret;
+  if (!appConfig.oauthConfigured || !clientSecret) {
     return finish("config_missing", "config_missing");
   }
-  const clientSecret = appConfig.clientSecret;
 
-  let authContext: Awaited<ReturnType<typeof requireServerUser>>;
+  let auth: Awaited<ReturnType<typeof requireServerUser>>;
   try {
-    authContext = await requireServerUser();
+    auth = await requireServerUser();
   } catch (error) {
     if (error instanceof ProviderNotConfiguredError) {
       return finish("config_missing", "config_missing");
     }
-    audit("session_expired");
-    const loginUrl = new URL("/login", origin);
+    logAuditEvent("ebay.connection.connect", {
+      requestId,
+      userId: null,
+      result: "session_expired",
+    });
+    const loginUrl = new URL("/login", url.origin);
     loginUrl.searchParams.set("next", "/settings?ebay=session_expired");
-    return redirectClearingState(request, loginUrl);
+    return clearAndRedirect(loginUrl);
   }
-  const { supabase, user } = authContext;
+  const { supabase, user } = auth;
   userId = user.id;
 
   const stateToken = request.cookies.get(EBAY_OAUTH_STATE_COOKIE)?.value ?? "";
@@ -98,9 +89,7 @@ export async function GET(request: NextRequest) {
 
   const returnTo = sanitizeEbayReturnTo(payload.returnTo);
   const outcome = parseEbayCallbackParams(url.searchParams);
-  if (outcome.kind === "declined") {
-    return finish("declined", "declined", returnTo);
-  }
+  if (outcome.kind === "declined") return finish("declined", "declined", returnTo);
   if (outcome.kind === "error") {
     return finish("error", "error", returnTo, { reason: outcome.error });
   }
@@ -109,17 +98,16 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await completeEbayOAuthConnection({
+    const discovery = await completeEbayOAuthConnection({
       supabase,
       userId: user.id,
       appConfig,
       code: outcome.code,
     });
-    const summary = result.discovery?.summary ?? result.summary;
-    const missingFields = result.discovery?.missingFields ?? [];
-    const setupComplete = summary?.status === "connected" && missingFields.length === 0;
-    const resultParam = setupComplete ? "connected" : "setup";
-    return finish("success", resultParam, returnTo, { outcome: resultParam });
+    const setupComplete =
+      discovery.connection.status === "connected" && discovery.missingFields.length === 0;
+    const resultOutcome = setupComplete ? "connected" : "setup";
+    return finish("success", resultOutcome, returnTo, { outcome: resultOutcome });
   } catch (error) {
     if (error instanceof EbayAccountAlreadyLinkedError) {
       return finish("already_linked", "already_linked", returnTo);

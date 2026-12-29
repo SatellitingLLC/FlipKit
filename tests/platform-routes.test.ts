@@ -1,13 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("next/server")>();
@@ -36,14 +27,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const key of ENV_KEYS) {
-    const value = saved.get(key);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-});
-
-afterAll(() => {
   for (const key of ENV_KEYS) {
     const value = saved.get(key);
     if (value === undefined) delete process.env[key];

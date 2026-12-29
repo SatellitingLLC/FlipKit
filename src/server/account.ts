@@ -8,10 +8,7 @@ import type { AppSettings } from "@/features/settings/types";
 import type { InventoryItem } from "@/features/inventory/types";
 import type { EbayConnectionSummary } from "@/features/ebay/connection-types";
 import { AppError } from "@/lib/errors";
-import {
-  getEbayConnection,
-  toEbayConnectionSummary,
-} from "@/server/ebay/connection-store";
+import { getEbayConnection } from "@/server/ebay/connection";
 
 export const ACCOUNT_PHOTO_BUCKET = "item-photos";
 const REMOVE_BATCH_SIZE = 100;
@@ -125,7 +122,7 @@ export async function exportAccountData(
   const ebayConnections: EbayConnectionSummary[] = [
     sandboxConnection,
     productionConnection,
-  ].flatMap((record) => (record ? [toEbayConnectionSummary(record)] : []));
+  ].filter((connection): connection is EbayConnectionSummary => connection !== null);
   return {
     formatVersion: 1,
     exportedAt: new Date().toISOString(),

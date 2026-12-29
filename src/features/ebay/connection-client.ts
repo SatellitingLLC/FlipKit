@@ -1,41 +1,24 @@
 import type {
   EbayConnectionDiscoveryResult,
-  EbayConnectionEnvironment,
-  EbayConnectionMissingField,
   EbayConnectionSetupPatch,
   EbayConnectionSummary,
 } from "./connection-types";
 
 export const EBAY_OAUTH_START_HREF = "/api/ebay/oauth/start?next=/settings";
 export const EBAY_BUSINESS_POLICIES_URL = "https://www.ebay.com/bp/manage";
-export const EBAY_BUSINESS_POLICIES_OPT_IN_URL = "https://www.ebay.com/bp/policyoptin";
 
 export type EbayConnectionInfo = {
-  environment: EbayConnectionEnvironment | null;
   appConfigured: boolean;
-  appIssue: string | null;
+  environment: EbayConnectionSummary["environment"] | null;
   missingEnvVars: string[];
   connection: EbayConnectionSummary | null;
-  legacy: boolean;
   setupComplete: boolean;
 };
 
-export type EbayConnectionSetupResult = {
-  connection: EbayConnectionSummary;
-  setupComplete: boolean;
-};
-
-export type EbayConnectionDisconnectResult = {
-  disconnected: true;
-  connection: EbayConnectionSummary | null;
-};
-
-export type EbayConnectionLocationInput = {
+type LocationInput = {
   name?: string;
-  merchantLocationKey?: string;
   phone: string;
   addressLine1: string;
-  addressLine2?: string;
   city: string;
   stateOrProvince: string;
   postalCode: string;
@@ -54,55 +37,37 @@ export class EbayConnectionRequestError extends Error {
   }
 }
 
-async function requestConnectionJson<T>(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
-  path: string,
-  body?: unknown,
-): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
-    });
-  } catch {
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+  }).catch(() => null);
+  if (!response) {
     throw new EbayConnectionRequestError(
       "FlipKit's server could not be reached. Check your connection and try again.",
       0,
     );
   }
 
-  let payload: unknown = null;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
+  const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const error =
-      payload && typeof payload === "object" && "error" in payload
-        ? (payload as { error?: { message?: unknown; code?: unknown } }).error
-        : undefined;
-    if (response.status === 401) {
-      throw new EbayConnectionRequestError(
-        "Your session has expired. Sign in again to continue.",
-        401,
-        "UNAUTHORIZED",
-      );
-    }
-    throw new EbayConnectionRequestError(
-      typeof error?.message === "string" && error.message
+    const error = (payload as { error?: { message?: unknown; code?: unknown } } | null)
+      ?.error;
+    const unauthorized = response.status === 401;
+    const message = unauthorized
+      ? "Your session has expired. Sign in again to continue."
+      : typeof error?.message === "string" && error.message
         ? error.message
-        : `Request failed (${response.status}).`,
+        : `Request failed (${response.status}).`;
+    throw new EbayConnectionRequestError(
+      message,
       response.status,
-      typeof error?.code === "string" ? error.code : null,
+      unauthorized ? "UNAUTHORIZED" : typeof error?.code === "string" ? error.code : null,
     );
   }
-
-  if (payload === null || typeof payload !== "object") {
+  if (!payload || typeof payload !== "object") {
     throw new EbayConnectionRequestError(
       "FlipKit returned an unexpected response. Please try again.",
       response.status,
@@ -111,79 +76,39 @@ async function requestConnectionJson<T>(
   return payload as T;
 }
 
-export async function getEbayConnection(): Promise<EbayConnectionInfo> {
-  return requestConnectionJson<EbayConnectionInfo>("GET", "/api/ebay/connection");
-}
+export const getEbayConnection = () =>
+  request<EbayConnectionInfo>("GET", "/api/ebay/connection");
 
-export async function discoverEbayConnection(): Promise<EbayConnectionDiscoveryResult> {
-  return requestConnectionJson<EbayConnectionDiscoveryResult>(
-    "POST",
-    "/api/ebay/connection/discover",
-    {},
-  );
-}
+export const discoverEbayConnection = () =>
+  request<EbayConnectionDiscoveryResult>("POST", "/api/ebay/connection/discover", {});
 
-export async function updateEbayConnection(
-  patch: EbayConnectionSetupPatch,
-): Promise<EbayConnectionSetupResult> {
-  return requestConnectionJson<EbayConnectionSetupResult>(
+export const updateEbayConnection = (patch: EbayConnectionSetupPatch) =>
+  request<{ connection: EbayConnectionSummary; setupComplete: boolean }>(
     "PATCH",
     "/api/ebay/connection",
     patch,
   );
-}
 
-export async function createEbayMerchantLocation(
-  input: EbayConnectionLocationInput,
-): Promise<EbayConnectionDiscoveryResult> {
-  return requestConnectionJson<EbayConnectionDiscoveryResult>(
-    "POST",
-    "/api/ebay/connection/location",
-    input,
-  );
-}
+export const createEbayMerchantLocation = (input: LocationInput) =>
+  request<EbayConnectionDiscoveryResult>("POST", "/api/ebay/connection/location", input);
 
-export async function disconnectEbayConnection(): Promise<EbayConnectionDisconnectResult> {
-  return requestConnectionJson<EbayConnectionDisconnectResult>(
-    "DELETE",
-    "/api/ebay/connection",
-  );
-}
+export const disconnectEbayConnection = () =>
+  request<{ disconnected: true }>("DELETE", "/api/ebay/connection");
 
-const EBAY_REQUIRED_SETUP_FIELDS = [
+const REQUIRED_SETUP_FIELDS = [
   "fulfillmentPolicyId",
   "paymentPolicyId",
   "returnPolicyId",
   "merchantLocationKey",
-] as const satisfies readonly EbayConnectionMissingField[];
+] as const;
 
-function hasText(value: string | null | undefined): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-export function missingEbaySetupFields(
-  summary: EbayConnectionSummary | null,
-): EbayConnectionMissingField[] {
-  if (!summary) return [...EBAY_REQUIRED_SETUP_FIELDS];
-  return EBAY_REQUIRED_SETUP_FIELDS.filter((field) => !hasText(summary[field]));
+export function missingEbaySetupFields(summary: EbayConnectionSummary | null) {
+  if (!summary) return [...REQUIRED_SETUP_FIELDS];
+  return REQUIRED_SETUP_FIELDS.filter((field) => !summary[field]?.trim());
 }
 
 export function isEbayConnectionSetupComplete(
   summary: EbayConnectionSummary | null,
 ): boolean {
   return summary?.status === "connected" && missingEbaySetupFields(summary).length === 0;
-}
-
-/**
- * True when a connected-ish seller still needs policy or location discovery to
- * finish setup (pending opt-in, needs setup, or missing required selections).
- */
-export function needsEbayConnectionSetupDiscovery(
-  summary: EbayConnectionSummary | null,
-): boolean {
-  if (!summary) return false;
-  if (summary.status === "disconnected" || summary.status === "reconnect_required") {
-    return false;
-  }
-  return !isEbayConnectionSetupComplete(summary);
 }

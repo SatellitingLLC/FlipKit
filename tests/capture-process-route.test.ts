@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   resolveAiProvider: vi.fn(),
   resolveResearchProvider: vi.fn(),
   resolveListingProvider: vi.fn(),
-  getEbayConfig: vi.fn(),
+  getEbayAppConfig: vi.fn(),
 }));
 
 vi.mock("next/server", async (importOriginal) => {
@@ -48,7 +48,7 @@ vi.mock("@/features/photos/supabase-repository", () => ({
 }));
 
 vi.mock("@/lib/config/server", () => ({
-  getEbayConfig: (...args: unknown[]) => mocks.getEbayConfig(...args),
+  getEbayAppConfig: (...args: unknown[]) => mocks.getEbayAppConfig(...args),
 }));
 
 vi.mock("@/server/ebay/stock-photos", () => ({
@@ -124,7 +124,7 @@ beforeEach(() => {
     data: [{ allowed: true, retry_after_seconds: 0, remaining: 4 }],
     error: null,
   });
-  mocks.getEbayConfig.mockReturnValue({ researchConfigured: false });
+  mocks.getEbayAppConfig.mockReturnValue({ researchConfigured: false });
   mocks.resolveAiProvider.mockReturnValue(aiProvider);
   mocks.resolveResearchProvider.mockReturnValue(researchProvider);
   mocks.resolveListingProvider.mockReturnValue(listingProvider);
@@ -320,6 +320,34 @@ describe("POST /api/capture/process", () => {
       "listings_generate",
       "image_enhance",
     ]);
+  });
+
+  it("wires the stock photo provider when eBay research credentials are configured", async () => {
+    const tasks: Array<() => void | Promise<void>> = [];
+    mocks.after.mockImplementation((task: () => void | Promise<void>) => {
+      tasks.push(task);
+    });
+    mocks.getEbayAppConfig.mockReturnValueOnce({
+      environment: "sandbox",
+      researchConfigured: true,
+      clientId: "sandbox-client-id",
+      clientSecret: "sandbox-client-secret",
+      marketplaceId: "EBAY_US",
+    });
+    const item = makeItem();
+    mocks.inventoryGet.mockResolvedValueOnce(item);
+    mocks.claimCaptureProcessing.mockResolvedValueOnce({
+      ...item,
+      processingStage: "starting",
+    });
+
+    const response = await POST(makeRequest({ itemId: ITEM_ID }));
+    expect(response.status).toBe(200);
+    expect(tasks).toHaveLength(1);
+    await tasks[0]!();
+    const [deps] = mocks.processPendingCapture.mock.calls[0]!;
+    expect(deps.stockPhotos).toBeDefined();
+    expect(deps.stockPhotos.id).toBe("ebay_stock_photos");
   });
 
   it("swallows background worker failures safely", async () => {

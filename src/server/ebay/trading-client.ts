@@ -202,9 +202,8 @@ export async function ebayTradingCallWithToken<T = Record<string, unknown>>(
 }
 
 /**
- * Low-level Trading API XML call. Uses OAuth via X-EBAY-API-IAF-TOKEN (never the legacy
- * Auth'n'Auth token) and is used to list ALL active seller listings, including ones
- * created outside FlipKit.
+ * Low-level Trading API XML call. Uses OAuth via X-EBAY-API-IAF-TOKEN and is used to
+ * list ALL active seller listings, including ones created outside FlipKit.
  */
 export async function ebayTradingCall<T = Record<string, unknown>>(
   config: EbayServerConfig,
@@ -231,9 +230,9 @@ export async function ebayTradingCall<T = Record<string, unknown>>(
   return parseTradingResponse<T>(config, callName, response, text, [config.refreshToken]);
 }
 
-export type EbaySellerIdentity = {
+type EbaySellerIdentity = {
   ebayUserId: string;
-  ebayUsername: string | null;
+  ebayUsername: string;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

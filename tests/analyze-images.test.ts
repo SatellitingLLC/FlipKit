@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import type { PhotoRecord } from "@/features/photos/types";
-import { AppError, ValidationError } from "@/lib/errors";
+import { ValidationError } from "@/lib/errors";
 import {
   MAX_ANALYSIS_TOTAL_DATA_URL_CHARS,
   MAX_ANALYZE_REQUEST_BYTES,
@@ -29,12 +29,18 @@ function photoRecord(overrides: Partial<PhotoRecord> = {}): PhotoRecord {
 
 function fakePhotoRepo(entries: Array<{ photo: PhotoRecord; blob: Blob }>) {
   const byId = new Map(entries.map((entry) => [entry.photo.id, entry]));
-  const listByItem = async (userId: string, itemId: string) =>
-    entries
-      .filter((entry) => entry.photo.userId === userId && entry.photo.itemId === itemId)
-      .map((entry) => entry.photo);
-  const getBlob = async (photo: PhotoRecord) => byId.get(photo.id)?.blob ?? null;
-  return { listByItem, getBlob };
+  const loadedIds: string[] = [];
+  return {
+    loadedIds,
+    listByItem: async (userId: string, itemId: string) =>
+      entries
+        .filter((entry) => entry.photo.userId === userId && entry.photo.itemId === itemId)
+        .map((entry) => entry.photo),
+    getBlob: async (photo: PhotoRecord) => {
+      loadedIds.push(photo.id);
+      return byId.get(photo.id)?.blob ?? null;
+    },
+  };
 }
 
 function realisticNoiseJpeg(
@@ -53,18 +59,29 @@ function realisticNoiseJpeg(
     .toBuffer();
 }
 
+function tinyJpeg(width = 32, height = 32): Promise<Buffer> {
+  return sharp({
+    create: {
+      width,
+      height,
+      channels: 3,
+      background: { r: 10, g: 20, b: 30 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+}
+
 describe("server-side AI analysis image loading", () => {
   it("keeps request/thumbnail budgets well below the 4.5 MB platform limit", () => {
     expect(MAX_ANALYZE_REQUEST_BYTES).toBeLessThan(100 * 1024);
-    expect(MAX_ANALYSIS_TOTAL_DATA_URL_CHARS).toBeLessThan(4_500_000);
     expect(MAX_ANALYSIS_TOTAL_DATA_URL_CHARS).toBeLessThanOrEqual(3_000_000);
   });
 
   it("loads realistic multi-megabyte JPEGs by id and sends only small bounded thumbnails", async () => {
     const bigJpeg = await realisticNoiseJpeg(1800, 1350, 90);
     expect(bigJpeg.length).toBeGreaterThan(1_000_000);
-    const totalStoredBytes = bigJpeg.length * 4;
-    expect(totalStoredBytes).toBeGreaterThan(4_500_000);
+    expect(bigJpeg.length * 4).toBeGreaterThan(4_500_000);
 
     const entries = Array.from({ length: 4 }, (_, index) => {
       const id = `photo-${index + 1}`;
@@ -88,7 +105,6 @@ describe("server-side AI analysis image loading", () => {
       0,
     );
     expect(totalDataUrlChars).toBeLessThanOrEqual(MAX_ANALYSIS_TOTAL_DATA_URL_CHARS);
-    expect(totalDataUrlChars).toBeLessThan(4_500_000);
     for (const image of images) {
       expect(image.mimeType).toBe("image/jpeg");
       expect(image.dataUrl.startsWith("data:image/jpeg;base64,")).toBe(true);
@@ -101,28 +117,16 @@ describe("server-side AI analysis image loading", () => {
   });
 
   it("validates explicit photo ids order and rejects ids outside the item", async () => {
-    const small = await sharp({
-      create: {
-        width: 32,
-        height: 32,
-        channels: 3,
-        background: { r: 10, g: 20, b: 30 },
-      },
-    })
-      .jpeg()
-      .toBuffer();
+    const small = await tinyJpeg();
     const first = photoRecord({ id: "photo-1", sortOrder: 0 });
     const second = photoRecord({ id: "photo-2", sortOrder: 1 });
     const repo = fakePhotoRepo([
       { photo: first, blob: new Blob([new Uint8Array(small)], { type: "image/jpeg" }) },
       { photo: second, blob: new Blob([new Uint8Array(small)], { type: "image/jpeg" }) },
     ]);
-    const images = await loadAnalysisImages(repo, USER_ID, ITEM_ID, [
-      "photo-2",
-      "photo-1",
-    ]);
-    expect(images).toHaveLength(2);
-
+    await expect(
+      loadAnalysisImages(repo, USER_ID, ITEM_ID, ["photo-2", "photo-1"]),
+    ).resolves.toHaveLength(2);
     await expect(
       loadAnalysisImages(repo, USER_ID, ITEM_ID, ["photo-1", "not-in-item"]),
     ).rejects.toBeInstanceOf(ValidationError);
@@ -137,19 +141,12 @@ describe("server-side AI analysis image loading", () => {
     await expect(failure).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
       status: 400,
+      message: expect.stringContaining("at least one photo"),
     });
-    await expect(failure).rejects.toThrow("at least one photo");
   });
 
   it("rejects spoofed content types, GIF, and AVIF before analysis", async () => {
-    const png = await sharp({
-      create: {
-        width: 20,
-        height: 20,
-        channels: 3,
-        background: { r: 1, g: 2, b: 3 },
-      },
-    })
+    const png = await sharp(await tinyJpeg(20, 20))
       .png()
       .toBuffer();
     const gif = await sharp(png).gif().toBuffer();
@@ -167,12 +164,67 @@ describe("server-side AI analysis image loading", () => {
           blob: new Blob([new Uint8Array(buffer)], { type: "image/jpeg" }),
         },
       ]);
-      const failure = loadAnalysisImages(repo, USER_ID, ITEM_ID, [photo.id]);
-      await expect(failure).rejects.toBeInstanceOf(AppError);
-      await expect(failure).rejects.toMatchObject({
+      await expect(
+        loadAnalysisImages(repo, USER_ID, ITEM_ID, [photo.id]),
+      ).rejects.toMatchObject({
         code: "UNSUPPORTED_IMAGE",
         status: 415,
       });
     }
+  });
+
+  it("prefers seller originals over stock photos and caps fallback selection at 4", async () => {
+    const jpeg = await tinyJpeg(12, 12);
+    const blob = () => new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" });
+    const entries = [
+      {
+        photo: photoRecord({
+          id: "stock-1",
+          role: "stock",
+          sortOrder: 0,
+          fileName: "stock-1.jpg",
+        }),
+        blob: blob(),
+      },
+      ...Array.from({ length: 5 }, (_, index) => {
+        const id = `orig-${index + 1}`;
+        return {
+          photo: photoRecord({
+            id,
+            role: "original",
+            sortOrder: index + 1,
+            fileName: `${id}.jpg`,
+          }),
+          blob: blob(),
+        };
+      }),
+    ];
+    const repo = fakePhotoRepo(entries);
+    const images = await loadAnalysisImages(repo, USER_ID, ITEM_ID);
+    expect(images).toHaveLength(4);
+    expect(repo.loadedIds).toEqual(["orig-1", "orig-2", "orig-3", "orig-4"]);
+  });
+
+  it("uses stock photos only when the item has no seller originals", async () => {
+    const jpeg = await tinyJpeg(12, 12);
+    const blob = () => new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" });
+    const entries = [
+      photoRecord({
+        id: "stock-1",
+        role: "stock",
+        sortOrder: 0,
+        fileName: "stock-1.jpg",
+      }),
+      photoRecord({
+        id: "stock-2",
+        role: "stock",
+        sortOrder: 1,
+        fileName: "stock-2.jpg",
+      }),
+    ].map((photo) => ({ photo, blob: blob() }));
+    const repo = fakePhotoRepo(entries);
+    const images = await loadAnalysisImages(repo, USER_ID, ITEM_ID);
+    expect(images).toHaveLength(2);
+    expect(repo.loadedIds).toEqual(["stock-1", "stock-2"]);
   });
 });

@@ -23,7 +23,7 @@ import type { EbayInventoryGateway } from "@/features/ebay/types";
 import type { PublicConfig } from "@/lib/config/types";
 import { useRuntime } from "./runtime-provider";
 
-export type FlipKitWorkspace = {
+type FlipKitWorkspace = {
   userId: string;
   config: PublicConfig;
   inventory: InventoryRepository;

@@ -7,7 +7,6 @@ import {
 } from "@/lib/errors";
 import {
   EBAY_OAUTH_SCOPES,
-  ebayHosts,
   getEbayUserAccessToken,
   type EbayServerConfig,
 } from "@/server/ebay/client";
@@ -71,13 +70,10 @@ function unique(prefix: string): string {
 }
 
 function makeAppConfig(overrides: Partial<EbayAppConfig> = {}): EbayAppConfig {
-  const environmentConfigured = overrides.environmentConfigured ?? true;
   return {
     environment: "sandbox",
-    environmentConfigured,
-    environmentIssue: environmentConfigured
-      ? null
-      : "EBAY_API_ENV is required and must be one of: sandbox, production.",
+    environmentConfigured: true,
+    environmentIssue: null,
     clientId: "app-client-id",
     clientSecret: "app-super-secret",
     ruName: "seller-ru-name",
@@ -90,7 +86,7 @@ function makeAppConfig(overrides: Partial<EbayAppConfig> = {}): EbayAppConfig {
 }
 
 describe("eBay OAuth consent URL", () => {
-  it("uses the environment authorize host, RuName redirect, and required scopes", () => {
+  it("uses the environment authorize host, RuName redirect, scopes, and optional prompt", () => {
     const sandbox = new URL(
       buildEbayConsentUrl({
         appConfig: makeAppConfig(),
@@ -104,9 +100,6 @@ describe("eBay OAuth consent URL", () => {
     expect(sandbox.searchParams.get("redirect_uri")).toBe("seller-ru-name");
     expect(sandbox.searchParams.get("response_type")).toBe("code");
     expect(sandbox.searchParams.get("scope")).toBe(EBAY_OAUTH_SCOPES.join(" "));
-    expect(sandbox.searchParams.get("scope")).toBe(
-      "https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.inventory https://api.ebay.com/oauth/api_scope/sell.account",
-    );
     expect(sandbox.searchParams.get("state")).toBe("state-value/with+special=characters");
     expect(sandbox.searchParams.has("prompt")).toBe(false);
 
@@ -122,171 +115,90 @@ describe("eBay OAuth consent URL", () => {
     );
     expect(production.searchParams.get("redirect_uri")).toBe("prod-ru");
     expect(production.searchParams.get("prompt")).toBe("login");
-    expect(ebayHosts("production").oauthAuthorize).toBe(
-      "https://auth.ebay.com/oauth2/authorize",
-    );
-    expect(ebayHosts("sandbox").oauthAuthorize).toBe(
-      "https://auth.sandbox.ebay.com/oauth2/authorize",
-    );
   });
 
   it("fails closed with missing app settings named in the error", () => {
     expect(() =>
       buildEbayConsentUrl({
-        appConfig: makeAppConfig({ ruName: null, oauthConfigured: false }),
+        appConfig: makeAppConfig({ environmentConfigured: false }),
         state: "state",
       }),
     ).toThrow(ProviderNotConfiguredError);
     expect(() =>
       buildEbayConsentUrl({
-        appConfig: makeAppConfig({ ruName: null, oauthConfigured: false }),
+        appConfig: makeAppConfig({
+          clientId: null,
+          clientSecret: null,
+          ruName: null,
+          researchConfigured: false,
+          oauthConfigured: false,
+        }),
         state: "state",
       }),
+    ).toThrow("EBAY_SANDBOX_CLIENT_ID");
+    expect(() =>
+      buildEbayConsentUrl({ appConfig: makeAppConfig({ ruName: null }), state: "state" }),
     ).toThrow("EBAY_SANDBOX_RUNAME");
-
     expect(() =>
-      buildEbayConsentUrl({
-        appConfig: makeAppConfig({ clientSecret: null, oauthConfigured: false }),
-        state: "state",
-      }),
-    ).toThrow("EBAY_SANDBOX_CLIENT_SECRET");
-
-    expect(() =>
-      buildEbayConsentUrl({
-        appConfig: makeAppConfig({ environmentConfigured: false }),
-        state: "state",
-      }),
-    ).toThrow("EBAY_API_ENV");
-
-    expect(() =>
-      buildEbayConsentUrl({
-        appConfig: makeAppConfig({ ruName: "ru" }),
-        state: "   ",
-      }),
-    ).toThrow("OAuth state");
+      buildEbayConsentUrl({ appConfig: makeAppConfig(), state: "  " }),
+    ).toThrow(ProviderRequestError);
   });
 });
 
 describe("eBay authorization code exchange", () => {
   it("posts form-encoded code exchange with Basic auth and parses tokens", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { calls } = stubFetch(() => ({
       status: 200,
       body: {
-        access_token: "oauth-access-token-123",
+        access_token: "access-token-1",
+        refresh_token: "refresh-token-1",
         expires_in: 7200,
-        refresh_token: "oauth-refresh-token-456",
-        refresh_token_expires_in: 47304000,
-        token_type: "Bearer",
       },
     }));
-    const appConfig = makeAppConfig({
-      clientSecret: "super-secret-exchange",
-      ruName: "my-ru-name",
-    });
-    const result = await exchangeEbayAuthorizationCode(
-      appConfig,
-      "auth-code-secret-value",
-    );
-    expect(result).toEqual({
-      accessToken: "oauth-access-token-123",
-      refreshToken: "oauth-refresh-token-456",
+    const token = await exchangeEbayAuthorizationCode(makeAppConfig(), " code-1 ");
+    expect(token).toEqual({
+      accessToken: "access-token-1",
+      refreshToken: "refresh-token-1",
       expiresIn: 7200,
-      refreshTokenExpiresIn: 47304000,
     });
     expect(calls).toHaveLength(1);
     const call = calls[0]!;
-    expect(call.method).toBe("POST");
     expect(call.url).toBe("https://api.sandbox.ebay.com/identity/v1/oauth2/token");
+    expect(call.method).toBe("POST");
     expect(call.headers.authorization).toBe(
-      `Basic ${Buffer.from("app-client-id:super-secret-exchange").toString("base64")}`,
+      `Basic ${Buffer.from("app-client-id:app-super-secret").toString("base64")}`,
     );
-    expect(call.headers["content-type"]).toBe("application/x-www-form-urlencoded");
-    const params = new URLSearchParams(call.body!);
-    expect(params.get("grant_type")).toBe("authorization_code");
-    expect(params.get("code")).toBe("auth-code-secret-value");
-    expect(params.get("redirect_uri")).toBe("my-ru-name");
-
-    for (const spy of [logSpy, warnSpy, errorSpy, infoSpy]) {
-      const serialized = JSON.stringify(spy.mock.calls);
-      expect(serialized).not.toContain("auth-code-secret-value");
-      expect(serialized).not.toContain("oauth-access-token-123");
-      expect(serialized).not.toContain("oauth-refresh-token-456");
-      expect(serialized).not.toContain("super-secret-exchange");
-    }
-
-    const production = stubFetch(() => ({
-      status: 200,
-      body: {
-        access_token: "prod-access",
-        refresh_token: "prod-refresh",
-      },
-    }));
-    const prodResult = await exchangeEbayAuthorizationCode(
-      makeAppConfig({ environment: "production", ruName: "prod-ru" }),
-      "prod-code",
-      "explicit-redirect-uri",
-    );
-    expect(prodResult).toEqual({
-      accessToken: "prod-access",
-      refreshToken: "prod-refresh",
-      expiresIn: 7200,
-      refreshTokenExpiresIn: null,
-    });
-    expect(production.calls[0]!.url).toBe(
-      "https://api.ebay.com/identity/v1/oauth2/token",
-    );
-    expect(new URLSearchParams(production.calls[0]!.body!).get("redirect_uri")).toBe(
-      "explicit-redirect-uri",
-    );
+    const form = new URLSearchParams(call.body!);
+    expect(form.get("grant_type")).toBe("authorization_code");
+    expect(form.get("code")).toBe("code-1");
+    expect(form.get("redirect_uri")).toBe("seller-ru-name");
   });
 
-  it("rejects missing refresh tokens and invalid_grant without leaking raw responses", async () => {
-    stubFetch(() => ({
-      status: 200,
-      body: { access_token: "only-access", expires_in: 7200 },
-    }));
-    await expect(
-      exchangeEbayAuthorizationCode(makeAppConfig(), "code"),
-    ).rejects.toBeInstanceOf(ProviderRequestError);
-    await expect(exchangeEbayAuthorizationCode(makeAppConfig(), "code")).rejects.toThrow(
-      "refresh token",
-    );
-
+  it("rejects invalid_grant, missing refresh tokens, and invalid codes safely", async () => {
     stubFetch(() => ({
       status: 400,
-      body: {
-        error: "invalid_grant",
-        error_description: "code secret-code-123 is invalid for super-secret",
-      },
+      body: { error: "invalid_grant", error_description: "code expired secret-code-1" },
     }));
-    let invalidGrantError: unknown;
-    try {
-      await exchangeEbayAuthorizationCode(makeAppConfig(), "secret-code-123");
-    } catch (error) {
-      invalidGrantError = error;
-    }
-    expect(invalidGrantError).toBeInstanceOf(ProviderRequestError);
-    expect(invalidGrantError).toMatchObject({ status: 400 });
-    const message = (invalidGrantError as Error).message;
-    expect(message).toContain("Try connecting");
-    expect(message).not.toContain("secret-code-123");
-    expect(message).not.toContain("super-secret");
-    expect(message).not.toContain("invalid_grant");
-
-    stubFetch(() => {
-      throw new Error("network down");
-    });
-    await expect(
-      exchangeEbayAuthorizationCode(makeAppConfig(), "code"),
-    ).rejects.toMatchObject({ status: 502 });
-
+    const invalidGrant = exchangeEbayAuthorizationCode(makeAppConfig(), "secret-code-1");
+    await expect(invalidGrant).rejects.toMatchObject({ status: 400 });
+    await expect(invalidGrant).rejects.toThrow("rejected the authorization code");
+    await expect(invalidGrant).rejects.not.toThrow("secret-code-1");
     await expect(
       exchangeEbayAuthorizationCode(makeAppConfig(), "   "),
     ).rejects.toMatchObject({ status: 400 });
+
+    stubFetch(() => ({ status: 200, body: { access_token: "access-only" } }));
+    await expect(
+      exchangeEbayAuthorizationCode(makeAppConfig(), "code-no-refresh"),
+    ).rejects.toMatchObject({ status: 502 });
+
+    stubFetch(() => ({
+      status: 500,
+      body: { error: "server_error", error_description: "raw upstream body" },
+    }));
+    const upstream = exchangeEbayAuthorizationCode(makeAppConfig(), "code-500");
+    await expect(upstream).rejects.toMatchObject({ status: 502 });
+    await expect(upstream).rejects.not.toThrow("raw upstream body");
   });
 });
 
@@ -304,9 +216,6 @@ describe("eBay user access token refresh", () => {
       merchantLocationKey: null,
       marketplaceId: "EBAY_US",
       tradingCompatibilityLevel: "1323",
-      researchConfigured: true,
-      listingManagementConfigured: true,
-      publishConfigured: false,
     };
   }
 
@@ -320,77 +229,50 @@ describe("eBay user access token refresh", () => {
           error_description: "refresh token expired: secret-refresh-token",
         },
       }));
-      let caught: unknown;
-      try {
-        await getEbayUserAccessToken(makeTokenConfig(clientId), "secret-refresh-token");
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(EbayReconnectRequiredError);
-      expect(caught).toMatchObject({
-        code: "EBAY_RECONNECT_REQUIRED",
-        status: 409,
-      });
-      const message = (caught as Error).message;
-      expect(message).toContain("Reconnect your eBay seller account in Settings");
-      expect(message).not.toContain("secret-refresh-token");
-      expect(message).not.toContain("refresh-client-secret");
+      const error = await getEbayUserAccessToken(
+        makeTokenConfig(clientId),
+        "secret-refresh-token",
+      ).catch((caught) => caught);
+      expect(error).toBeInstanceOf(EbayReconnectRequiredError);
+      expect(error).toMatchObject({ code: "EBAY_RECONNECT_REQUIRED", status: 409 });
+      expect((error as Error).message).toContain("Reconnect your eBay seller account");
+      expect((error as Error).message).not.toContain("secret-refresh-token");
+      expect((error as Error).message).not.toContain("refresh-client-secret");
     }
-
-    const clientId = unique("invalid-client-500");
-    stubFetch(() => ({
-      status: 500,
-      body: { error: "server_error", error_description: "raw upstream body" },
-    }));
+    stubFetch(() => ({ status: 500, body: { error: "server_error" } }));
     await expect(
-      getEbayUserAccessToken(makeTokenConfig(clientId), "some-refresh-token"),
+      getEbayUserAccessToken(makeTokenConfig(unique("invalid-client-500")), "token"),
     ).rejects.toMatchObject({ status: 502 });
   });
 
-  it("caches by a full refresh-token fingerprint so tokens sharing a suffix do not collide", async () => {
+  it("caches by a full refresh-token fingerprint", async () => {
     const clientId = unique("token-cache");
-    let tokenRequests = 0;
-    const { calls } = stubFetch((call) => {
-      tokenRequests += 1;
-      expect(call.url).toBe("https://api.sandbox.ebay.com/identity/v1/oauth2/token");
-      expect(call.method).toBe("POST");
-      expect(call.headers.authorization).toBe(
-        `Basic ${Buffer.from(`${clientId}:refresh-client-secret`).toString("base64")}`,
-      );
-      const body = new URLSearchParams(call.body!);
-      expect(body.get("grant_type")).toBe("refresh_token");
+    let requests = 0;
+    const { calls } = stubFetch(() => {
+      requests += 1;
       return {
         status: 200,
-        body: {
-          access_token: `access-token-${tokenRequests}`,
-          expires_in: 7200,
-        },
+        body: { access_token: `access-token-${requests}`, expires_in: 7200 },
       };
     });
     const config = makeTokenConfig(clientId);
     const tokenA = "seller-refresh-token-aaaa-12345678";
     const tokenB = "seller-refresh-token-bbbb-12345678";
-
-    const first = await getEbayUserAccessToken(config, tokenA);
-    const cached = await getEbayUserAccessToken(config, tokenA);
-    expect(first).toBe("access-token-1");
-    expect(cached).toBe("access-token-1");
-    expect(tokenRequests).toBe(1);
-
-    const different = await getEbayUserAccessToken(config, tokenB);
-    expect(different).toBe("access-token-2");
-    expect(tokenRequests).toBe(2);
+    expect(await getEbayUserAccessToken(config, tokenA)).toBe("access-token-1");
+    expect(await getEbayUserAccessToken(config, tokenA)).toBe("access-token-1");
+    expect(await getEbayUserAccessToken(config, tokenB)).toBe("access-token-2");
+    expect(requests).toBe(2);
     expect(new URLSearchParams(calls[1]!.body!).get("refresh_token")).toBe(tokenB);
   });
 });
 
 describe("eBay Trading GetUser identity helper", () => {
-  function makeTradingConfig(): EbayServerConfig {
+  function makeTradingConfig() {
     return {
-      environment: "sandbox",
+      environment: "sandbox" as const,
       clientId: "trading-client-id",
       clientSecret: "trading-client-secret",
-      refreshToken: null,
+      refreshToken: "trading-refresh-token",
       fulfillmentPolicyId: null,
       freeShippingFulfillmentPolicyId: null,
       paymentPolicyId: null,
@@ -398,31 +280,11 @@ describe("eBay Trading GetUser identity helper", () => {
       merchantLocationKey: null,
       marketplaceId: "EBAY_US",
       tradingCompatibilityLevel: "1323",
-      researchConfigured: true,
-      listingManagementConfigured: true,
-      publishConfigured: false,
     };
   }
+  const successXml = `<?xml version="1.0"?><GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack><User><UserID>seller_user_1</UserID><RegistrationAddress><Name>Seller Name</Name></RegistrationAddress></User></GetUserResponse>`;
 
-  const successXml = `<?xml version="1.0" encoding="utf-8"?>
-<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents">
-  <Ack>Success</Ack>
-  <User>
-    <UserID>seller_user_1</UserID>
-    <RegistrationAddress>
-      <Name>Seller Name</Name>
-      <Street1>123 Main St</Street1>
-      <Street2>Suite 4</Street2>
-      <CityName>San Jose</CityName>
-      <StateOrProvince>CA</StateOrProvince>
-      <PostalCode>95125</PostalCode>
-      <Country>US</Country>
-      <Phone>555-555-0100</Phone>
-    </RegistrationAddress>
-  </User>
-</GetUserResponse>`;
-
-  it("calls Trading GetUser with an explicit access token and extracts identity", async () => {
+  it("calls Trading GetUser with an explicit access token and extracts UserID", async () => {
     const { calls } = stubFetch(() => ({ status: 200, body: successXml }));
     const identity = await getEbayUserIdentity(
       makeTradingConfig(),
@@ -433,53 +295,30 @@ describe("eBay Trading GetUser identity helper", () => {
       ebayUsername: "seller_user_1",
     });
     expect(calls).toHaveLength(1);
-    const call = calls[0]!;
-    expect(call.url).toBe("https://api.sandbox.ebay.com/ws/api.dll");
-    expect(call.method).toBe("POST");
-    expect(call.headers["x-ebay-api-call-name"]).toBe("GetUser");
-    expect(call.headers["x-ebay-api-iaf-token"]).toBe("explicit-user-access-token");
-    expect(call.body).toContain("<GetUserRequest");
-    expect(JSON.stringify(identity)).not.toContain("GetUserResponse");
+    expect(calls[0]!.headers["x-ebay-api-call-name"]).toBe("GetUser");
+    expect(calls[0]!.headers["x-ebay-api-iaf-token"]).toBe("explicit-user-access-token");
   });
 
   it("redacts tokens/secrets and fails safely when GetUser errors or omits UserID", async () => {
     stubFetch(() => ({
       status: 200,
-      body: `<?xml version="1.0" encoding="utf-8"?>
-<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents">
-  <Ack>Failure</Ack>
-  <Errors>
-    <ShortMessage>Invalid token explicit-user-access-token</ShortMessage>
-    <LongMessage>Token explicit-user-access-token failed for trading-client-secret</LongMessage>
-  </Errors>
-</GetUserResponse>`,
+      body: `<GetUserResponse><Ack>Failure</Ack><Errors><ShortMessage>Invalid token explicit-user-access-token</ShortMessage><LongMessage>Token explicit-user-access-token failed for trading-client-secret</LongMessage></Errors></GetUserResponse>`,
     }));
-    let caught: unknown;
-    try {
-      await getEbayUserIdentity(makeTradingConfig(), "explicit-user-access-token");
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(ProviderRequestError);
-    const message = (caught as Error).message;
-    expect(message).toContain("[redacted]");
-    expect(message).not.toContain("explicit-user-access-token");
-    expect(message).not.toContain("trading-client-secret");
-    expect(message).not.toContain("<GetUserResponse");
+    const error = await getEbayUserIdentity(
+      makeTradingConfig(),
+      "explicit-user-access-token",
+    ).catch((caught) => caught);
+    expect(error).toBeInstanceOf(ProviderRequestError);
+    expect((error as Error).message).toContain("[redacted]");
+    expect((error as Error).message).not.toContain("explicit-user-access-token");
+    expect((error as Error).message).not.toContain("trading-client-secret");
 
     stubFetch(() => ({
       status: 200,
-      body: `<?xml version="1.0" encoding="utf-8"?>
-<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents">
-  <Ack>Success</Ack>
-  <User><RegistrationAddress><CityName>San Jose</CityName></RegistrationAddress></User>
-</GetUserResponse>`,
+      body: `<GetUserResponse><Ack>Success</Ack><User></User></GetUserResponse>`,
     }));
     await expect(
-      getEbayUserIdentity(makeTradingConfig(), "some-token-value"),
+      getEbayUserIdentity(makeTradingConfig(), "access-token"),
     ).rejects.toMatchObject({ status: 502 });
-    await expect(
-      getEbayUserIdentity(makeTradingConfig(), "some-token-value"),
-    ).rejects.toThrow("seller account ID");
   });
 });

@@ -1,9 +1,5 @@
 import { connection } from "next/server";
-import {
-  normalizeListingId,
-  resolveEbaySellerContext,
-  withEbayReconnectMarking,
-} from "@/app/api/ebay/_seller-route";
+import { normalizeListingId, resolveEbaySellerContext } from "@/app/ebay/_route-helpers";
 import { SupabaseInventoryRepository } from "@/features/inventory/supabase-repository";
 import { ebayReviseRequestSchema } from "@/lib/schemas";
 import {
@@ -18,12 +14,9 @@ type Context = { params: Promise<{ listingId: string }> };
 export async function GET(_request: Request, context: Context) {
   await connection();
   try {
-    const seller = await resolveEbaySellerContext();
+    const { config } = await resolveEbaySellerContext();
     const listingId = normalizeListingId((await context.params).listingId);
-    const listing = await withEbayReconnectMarking(seller, () =>
-      getEbayListingDetail(seller.config, listingId),
-    );
-    return jsonOk({ listing });
+    return jsonOk({ listing: await getEbayListingDetail(config, listingId) });
   } catch (error) {
     return jsonError(error);
   }
@@ -31,13 +24,12 @@ export async function GET(_request: Request, context: Context) {
 
 export async function PATCH(request: Request, context: Context) {
   try {
-    const seller = await resolveEbaySellerContext();
+    const { config } = await resolveEbaySellerContext();
     const listingId = normalizeListingId((await context.params).listingId);
     const body = await parseJsonBody(request, ebayReviseRequestSchema);
-    const listing = await withEbayReconnectMarking(seller, () =>
-      reviseEbayListing(seller.config, listingId, body.patch),
-    );
-    return jsonOk({ listing });
+    return jsonOk({
+      listing: await reviseEbayListing(config, listingId, body.patch),
+    });
   } catch (error) {
     return jsonError(error);
   }
@@ -45,29 +37,24 @@ export async function PATCH(request: Request, context: Context) {
 
 export async function DELETE(_request: Request, context: Context) {
   try {
-    const seller = await resolveEbaySellerContext();
+    const { supabase, user, config } = await resolveEbaySellerContext();
     const listingId = normalizeListingId((await context.params).listingId);
-    const result = await withEbayReconnectMarking(seller, () =>
-      endEbayListing(seller.config, listingId),
-    );
+    const result = await endEbayListing(config, listingId);
 
-    // Reconcile the seller's own FlipKit inventory items so ending a live listing
-    // does not leave an item looking stuck as "listed" or block a future republish.
-    const inventory = new SupabaseInventoryRepository(seller.supabase);
-    const items = await inventory.list(seller.user.id);
+    // Reconcile FlipKit inventory so an ended listing can be republished.
+    const inventory = new SupabaseInventoryRepository(supabase);
+    const items = await inventory.list(user.id);
     const reconciledItemIds: string[] = [];
     for (const item of items) {
       const publication = item.publication;
       if (
-        !publication ||
-        publication.marketplace !== "ebay" ||
+        publication?.marketplace !== "ebay" ||
         publication.status !== "published" ||
         publication.externalId !== listingId
       ) {
         continue;
       }
-      const nextStatus = item.status === "listed" ? "ready" : item.status;
-      await inventory.update(seller.user.id, item.id, {
+      await inventory.update(user.id, item.id, {
         publication: {
           ...publication,
           status: "ended",
@@ -76,7 +63,7 @@ export async function DELETE(_request: Request, context: Context) {
           error: null,
           publishClaim: null,
         },
-        status: nextStatus,
+        status: item.status === "listed" ? "ready" : item.status,
       });
       reconciledItemIds.push(item.id);
     }

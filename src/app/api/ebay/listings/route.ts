@@ -1,20 +1,15 @@
 import { connection } from "next/server";
-import {
-  resolveEbaySellerContext,
-  withEbayReconnectMarking,
-} from "@/app/api/ebay/_seller-route";
+import { resolveEbaySellerContext } from "@/app/ebay/_route-helpers";
 import { toListingSummary } from "@/features/ebay/listing-summary";
-import { jsonError, jsonOk } from "@/server/http";
 import { listAllActiveListings } from "@/server/ebay/listing-service";
+import { jsonError, jsonOk } from "@/server/http";
 
 export async function GET() {
-  // Read per request; connection() must stay outside the error boundary so Next can handle prerender bailout.
+  // connection() must stay outside the error boundary for Next prerender bailout.
   await connection();
   try {
-    const seller = await resolveEbaySellerContext();
-    const { listings, total } = await withEbayReconnectMarking(seller, () =>
-      listAllActiveListings(seller.config),
-    );
+    const { config } = await resolveEbaySellerContext();
+    const { listings, total } = await listAllActiveListings(config);
     return jsonOk({
       listings: listings.map(toListingSummary),
       total,

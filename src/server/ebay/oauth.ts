@@ -3,11 +3,10 @@ import { missingEbayAppEnvVars, type EbayAppConfig } from "@/lib/config/server";
 import { ProviderNotConfiguredError, ProviderRequestError } from "@/lib/errors";
 import { EBAY_OAUTH_SCOPES, ebayHosts, postEbayOAuthTokenRequest } from "./client";
 
-export type EbayOAuthTokenResult = {
+type EbayOAuthTokenResult = {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
-  refreshTokenExpiresIn: number | null;
 };
 
 function requireOAuthAppConfig(appConfig: EbayAppConfig): {
@@ -33,18 +32,14 @@ function requireOAuthAppConfig(appConfig: EbayAppConfig): {
   };
 }
 
-export type BuildEbayConsentUrlInput = {
+type BuildEbayConsentUrlInput = {
   appConfig: EbayAppConfig;
   state: string;
-  scopes?: readonly string[];
   /** Optional; not sent unless explicitly requested. */
   prompt?: "login" | null;
 };
 
-/**
- * Builds the eBay user consent URL. `redirect_uri` is the environment-scoped
- * RuName configured in the eBay developer portal (never a raw FlipKit URL).
- */
+/** Builds the eBay user consent URL using the environment's RuName as redirect_uri. */
 export function buildEbayConsentUrl(input: BuildEbayConsentUrlInput): string {
   const { clientId, ruName } = requireOAuthAppConfig(input.appConfig);
   const state = typeof input.state === "string" ? input.state.trim() : "";
@@ -54,35 +49,17 @@ export function buildEbayConsentUrl(input: BuildEbayConsentUrlInput): string {
       500,
     );
   }
-  const scopes = (input.scopes ?? EBAY_OAUTH_SCOPES)
-    .map((scope) => scope.trim())
-    .filter((scope) => scope.length > 0);
-  if (scopes.length === 0) {
-    throw new ProviderRequestError(
-      "Could not start eBay connection: at least one OAuth scope is required.",
-      500,
-    );
-  }
   const authorizeUrl = new URL(ebayHosts(input.appConfig.environment).oauthAuthorize);
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: ruName,
     response_type: "code",
-    scope: scopes.join(" "),
+    scope: EBAY_OAUTH_SCOPES.join(" "),
     state,
   });
   if (input.prompt === "login") params.set("prompt", "login");
   authorizeUrl.search = params.toString();
   return authorizeUrl.toString();
-}
-
-function parsePositiveNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
-  if (typeof value === "string" && value.trim().length > 0) {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  return null;
 }
 
 function isInvalidGrant(parsed: Record<string, unknown>): boolean {
@@ -99,14 +76,10 @@ function isInvalidGrant(parsed: Record<string, unknown>): boolean {
   );
 }
 
-/**
- * Exchanges an authorization code for seller OAuth tokens. Never logs or echoes
- * the code, tokens, or raw token-endpoint responses.
- */
+/** Exchanges an authorization code for seller OAuth tokens without leaking secrets. */
 export async function exchangeEbayAuthorizationCode(
   appConfig: EbayAppConfig,
   code: string,
-  redirectUri?: string,
 ): Promise<EbayOAuthTokenResult> {
   const { clientId, clientSecret, ruName } = requireOAuthAppConfig(appConfig);
   const trimmedCode = typeof code === "string" ? code.trim() : "";
@@ -116,13 +89,12 @@ export async function exchangeEbayAuthorizationCode(
       400,
     );
   }
-  const effectiveRedirectUri = redirectUri?.trim() || ruName;
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code: trimmedCode,
-    redirect_uri: effectiveRedirectUri,
+    redirect_uri: ruName,
   });
-  const { response, parsed, parsedOk } = await postEbayOAuthTokenRequest(
+  const { response, parsed } = await postEbayOAuthTokenRequest(
     { environment: appConfig.environment, clientId, clientSecret },
     body,
     "Could not reach eBay to finish connecting your account. Check network access and try again.",
@@ -137,12 +109,6 @@ export async function exchangeEbayAuthorizationCode(
     throw new ProviderRequestError(
       `eBay could not complete the seller connection (${response.status}). Try connecting again.`,
       response.status === 429 ? 429 : 502,
-    );
-  }
-  if (!parsedOk) {
-    throw new ProviderRequestError(
-      "eBay returned an unreadable OAuth response. Try connecting again.",
-      502,
     );
   }
   const accessToken =
@@ -161,12 +127,12 @@ export async function exchangeEbayAuthorizationCode(
       502,
     );
   }
-  const expiresIn = parsePositiveNumber(parsed.expires_in) ?? 7200;
-  const refreshTokenExpiresIn = parsePositiveNumber(parsed.refresh_token_expires_in);
-  return {
-    accessToken,
-    refreshToken,
-    expiresIn,
-    refreshTokenExpiresIn,
-  };
+  const rawExpiresIn = parsed.expires_in;
+  const expiresIn =
+    typeof rawExpiresIn === "number" && Number.isFinite(rawExpiresIn) && rawExpiresIn > 0
+      ? rawExpiresIn
+      : typeof rawExpiresIn === "string" && Number(rawExpiresIn) > 0
+        ? Number(rawExpiresIn)
+        : 7200;
+  return { accessToken, refreshToken, expiresIn };
 }

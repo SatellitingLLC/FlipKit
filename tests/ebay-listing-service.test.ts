@@ -82,9 +82,6 @@ function config(
     merchantLocationKey: "loc-1",
     marketplaceId: "EBAY_US",
     tradingCompatibilityLevel: "1323",
-    researchConfigured: true,
-    listingManagementConfigured: true,
-    publishConfigured: true,
     ...overrides,
   };
 }

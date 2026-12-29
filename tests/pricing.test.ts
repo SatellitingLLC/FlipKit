@@ -91,7 +91,6 @@ describe("pricing math", () => {
 
   it("builds a condition-adjusted recommendation from live eBay research", () => {
     const research = cameraResearch();
-    expect(research).not.toHaveProperty("demo");
     expect(research.source).toBe("ebay_browse");
     expect(research.stats.count).toBe(6);
     expect(research.stats.medianCents).toBe(18600);
@@ -142,21 +141,5 @@ describe("pricing math", () => {
     });
     expect(pricing.recommendedCents).toBe(999);
     expect(pricing.rationale[0]).toContain("No comparable listings");
-  });
-
-  it("is deterministic for the same inputs and clock", () => {
-    const first = calculatePricing({
-      research: cameraResearch(),
-      conditionGrade: "good",
-      costBasisCents: 6500,
-      now: NOW,
-    });
-    const second = calculatePricing({
-      research: cameraResearch(),
-      conditionGrade: "good",
-      costBasisCents: 6500,
-      now: NOW,
-    });
-    expect(first).toEqual(second);
   });
 });

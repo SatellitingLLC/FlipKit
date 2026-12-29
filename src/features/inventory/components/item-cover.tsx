@@ -9,7 +9,7 @@ import { usePhotoUrlState } from "@/features/photos/use-photo-urls";
 import { useFlipKit } from "@/components/providers/workspace-provider";
 import { cn } from "@/lib/utils";
 
-export function pickCoverSlot(slots: GallerySlot[]): GallerySlot | null {
+function pickCoverSlot(slots: GallerySlot[]): GallerySlot | null {
   if (slots.length === 0) return null;
   return slots[0] ?? null;
 }

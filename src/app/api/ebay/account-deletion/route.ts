@@ -18,19 +18,11 @@ const BASE_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow",
 } as const;
 
-function withBaseHeaders(response: Response): Response {
-  for (const [name, value] of Object.entries(BASE_HEADERS)) {
-    response.headers.set(name, value);
-  }
-  return response;
-}
-
-function jsonResponse(data: unknown, status = 200): Response {
-  return NextResponse.json(data, { status, headers: BASE_HEADERS });
-}
-
 function errorResponse(error: unknown): Response {
-  return withBaseHeaders(jsonError(error));
+  const response = jsonError(error);
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return response;
 }
 
 /**
@@ -40,15 +32,11 @@ function errorResponse(error: unknown): Response {
  */
 export async function GET(request: Request) {
   try {
-    const url = new URL(request.url);
-    const challengeCode = url.searchParams.get("challenge_code")?.trim();
-    if (!challengeCode) {
-      throw new ValidationError("challenge_code is required.");
-    }
+    const challengeCode = new URL(request.url).searchParams.get("challenge_code")?.trim();
+    if (!challengeCode) throw new ValidationError("challenge_code is required.");
     if (challengeCode.length > 4096) {
       throw new ValidationError("challenge_code is too long.");
     }
-
     const config = requireEbayAccountDeletionConfig();
     const endpoint = resolveEbayAccountDeletionEndpoint(request, config.endpoint);
     const challengeResponse = generateEbayAccountDeletionChallengeResponse(
@@ -56,7 +44,7 @@ export async function GET(request: Request) {
       config.verificationToken,
       endpoint,
     );
-    return jsonResponse({ challengeResponse });
+    return NextResponse.json({ challengeResponse }, { headers: BASE_HEADERS });
   } catch (error) {
     return errorResponse(error);
   }
@@ -89,7 +77,7 @@ export async function POST(request: Request) {
         requestId,
         result: "invalid_signature",
       });
-      return withBaseHeaders(new Response(null, { status: 412 }));
+      return new Response(null, { status: 412, headers: BASE_HEADERS });
     }
 
     const parsedNotification =
@@ -109,7 +97,7 @@ export async function POST(request: Request) {
       topic: parsedNotification.data.metadata.topic,
       recordsDeleted: result.recordsDeleted,
     });
-    return withBaseHeaders(new Response(null, { status: 204 }));
+    return new Response(null, { status: 204, headers: BASE_HEADERS });
   } catch (error) {
     return errorResponse(error);
   }

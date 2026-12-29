@@ -1,7 +1,11 @@
 import "server-only";
 import { createHash, createVerify } from "node:crypto";
 import { z } from "zod";
-import { ebayEnvVarName, getEbayConfig, type EbayConfig } from "@/lib/config/server";
+import {
+  ebayEnvVarName,
+  getEbayAppConfig,
+  type EbayAppConfig,
+} from "@/lib/config/server";
 import { ProviderNotConfiguredError, ProviderRequestError } from "@/lib/errors";
 import { ebayHosts, getEbayApplicationToken } from "./client";
 
@@ -169,8 +173,8 @@ function normalizePublicKeyPem(key: string): string | null {
   return `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----`;
 }
 
-function requireNotificationEbayConfig(): EbayConfig {
-  const config = getEbayConfig();
+function requireNotificationEbayConfig(): EbayAppConfig {
+  const config = getEbayAppConfig();
   if (!config.environmentConfigured) {
     throw new ProviderNotConfiguredError(
       config.environmentIssue ??

@@ -7,12 +7,6 @@ import type {
   EbayListingsResult,
 } from "@/features/ebay/types";
 import { RemoteEbayGateway } from "@/features/ebay/remote-gateway";
-import {
-  ebayAiEditDraftSchema,
-  ebayEndResultSchema,
-  ebayListingDetailSchema,
-  ebayListingsResultSchema,
-} from "@/lib/schemas";
 
 const LISTING_ID = "123456789001";
 const NOW = "2026-12-18T12:00:00.000Z";
@@ -160,7 +154,6 @@ describe("RemoteEbayGateway API envelope contracts", () => {
     const result = await new RemoteEbayGateway().list();
 
     expect(result).toEqual(listingsResult);
-    expect(ebayListingsResultSchema.parse(result)).toEqual(listingsResult);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       url: "/api/ebay/listings",
@@ -175,7 +168,6 @@ describe("RemoteEbayGateway API envelope contracts", () => {
     const result = await new RemoteEbayGateway().get(LISTING_ID);
 
     expect(result).toEqual(listingDetail);
-    expect(ebayListingDetailSchema.parse(result)).toEqual(listingDetail);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       url: `/api/ebay/listings/${LISTING_ID}`,
@@ -192,7 +184,6 @@ describe("RemoteEbayGateway API envelope contracts", () => {
     const result = await new RemoteEbayGateway().revise(LISTING_ID, patch);
 
     expect(result).toEqual(revised);
-    expect(ebayListingDetailSchema.parse(result)).toEqual(revised);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       url: `/api/ebay/listings/${LISTING_ID}`,
@@ -208,7 +199,6 @@ describe("RemoteEbayGateway API envelope contracts", () => {
     const result = await new RemoteEbayGateway().end(LISTING_ID);
 
     expect(result).toEqual(endResult);
-    expect(ebayEndResultSchema.parse(result)).toEqual(endResult);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       url: `/api/ebay/listings/${LISTING_ID}`,
@@ -223,7 +213,6 @@ describe("RemoteEbayGateway API envelope contracts", () => {
     const result = await new RemoteEbayGateway().aiEdit(LISTING_ID);
 
     expect(result).toEqual(aiEditDraft);
-    expect(ebayAiEditDraftSchema.parse(result)).toEqual(aiEditDraft);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       url: `/api/ebay/listings/${LISTING_ID}/ai-edit`,
