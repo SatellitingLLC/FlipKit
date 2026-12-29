@@ -138,10 +138,3 @@ export function usePhotoUrlState(
 
   return { urls, error, retry, retryPhoto };
 }
-
-export function usePhotoUrlMap(
-  photos: PhotoRecord[],
-  repository: PhotoRepository,
-): Record<string, string> {
-  return usePhotoUrlState(photos, repository).urls;
-}

@@ -1,11 +1,12 @@
 import { conditionGradeMeta, type ConditionGrade } from "@/features/condition/types";
+import { formatMoney } from "@/lib/format";
+import { clampUnit } from "@/lib/math";
 import type {
   MarketComp,
   MarketResearch,
   MarketResearchStats,
   PriceQuote,
   PricingRecommendation,
-  ResearchSource,
 } from "./types";
 
 export const DEFAULT_MARKETPLACE_FEE_RATE = 0.1325;
@@ -13,7 +14,7 @@ export const DEFAULT_FIXED_FEE_CENTS = 30;
 
 export function percentile(sortedAsc: number[], p: number): number {
   if (sortedAsc.length === 0) return 0;
-  const index = (sortedAsc.length - 1) * Math.min(1, Math.max(0, p));
+  const index = (sortedAsc.length - 1) * clampUnit(p);
   const lower = Math.floor(index);
   const upper = Math.ceil(index);
   const lowerValue = sortedAsc[lower] ?? 0;
@@ -146,31 +147,11 @@ export function calculatePricing({
     recommendedCents,
     highCents,
     rationale: [
-      `Median of ${compCount} ${sourceWord}${compWord}: ${formatCents(research.stats.medianCents)}.`,
+      `Median of ${compCount} ${sourceWord}${compWord}: ${formatMoney(research.stats.medianCents)}.`,
       `${gradeLabel} condition multiplier: ${multiplier.toFixed(2)}×.`,
-      `Fees estimated at ${(feeRate * 100).toFixed(2)}% + ${formatCents(fixedFeeCents)}.`,
-      `Net proceeds after estimated fees and ${formatCents(costBasisCents)} cost basis.`,
+      `Fees estimated at ${(feeRate * 100).toFixed(2)}% + ${formatMoney(fixedFeeCents)}.`,
+      `Net proceeds after estimated fees and ${formatMoney(costBasisCents)} cost basis.`,
     ],
     calculatedAt: now.toISOString(),
   };
-}
-
-/** Applies a new condition or cost basis to existing research while preserving source metadata. */
-export function repriceFromResearch(
-  research: MarketResearch,
-  conditionGrade: ConditionGrade,
-  costBasisCents: number,
-  now = new Date(),
-): PricingRecommendation {
-  return calculatePricing({ research, conditionGrade, costBasisCents, now });
-}
-
-export function researchSourceLabel(_source: ResearchSource): string {
-  return "eBay active listings";
-}
-
-function formatCents(cents: number): string {
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
-    cents / 100,
-  );
 }

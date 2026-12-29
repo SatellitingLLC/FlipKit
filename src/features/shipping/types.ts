@@ -47,9 +47,3 @@ export type ShippingInput = {
   dimensions: { lengthIn: number; widthIn: number; heightIn: number } | null;
   fragile: boolean;
 };
-
-export interface ShippingRateProvider {
-  readonly id: string;
-  readonly label: string;
-  recommend(input: ShippingInput): Promise<ShippingRecommendation>;
-}

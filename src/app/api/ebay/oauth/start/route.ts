@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { connection } from "next/server";
 import {
   errorResult,
-  isEbayOAuthConfigured,
   noStoreError,
   noStoreRedirect,
   setEbayOAuthStateCookie,
@@ -14,18 +13,11 @@ import {
 import { getEbayAppConfig } from "@/lib/config/server";
 import { requireServerUser } from "@/lib/supabase/server";
 import { logAuditEvent, resolveRequestId } from "@/server/audit";
-import { signEbayOAuthState } from "@/server/ebay/connection-crypto";
+import { signEbayOAuthState } from "@/server/ebay/connection";
 import { buildEbayConsentUrl } from "@/server/ebay/oauth";
 
-const OAUTH_STATE_COOKIE_MAX_AGE_SECONDS = 600;
-
-/**
- * Starts the in-app eBay seller OAuth flow. Requires a signed-in FlipKit user,
- * stores a signed state token in an HttpOnly callback-scoped cookie, and
- * redirects to the environment-specific eBay consent URL.
- */
 export async function GET(request: Request) {
-  // Read per request; connection() must stay outside the error boundary so Next can handle prerender bailout.
+  // connection() must stay outside the error boundary for Next prerender bailout.
   await connection();
   const requestId = resolveRequestId(request);
   const url = new URL(request.url);
@@ -36,7 +28,8 @@ export async function GET(request: Request) {
     const { user } = await requireServerUser();
     userId = user.id;
     const appConfig = getEbayAppConfig();
-    if (!isEbayOAuthConfigured(appConfig)) {
+    const clientSecret = appConfig.clientSecret;
+    if (!appConfig.oauthConfigured || !clientSecret) {
       logAuditEvent("ebay.connection.oauth_start", {
         requestId,
         userId,
@@ -51,21 +44,13 @@ export async function GET(request: Request) {
       userId: user.id,
       environment: appConfig.environment,
       returnTo,
-      clientSecret: appConfig.clientSecret,
+      clientSecret,
     });
-    const consentUrl = buildEbayConsentUrl({
-      appConfig,
-      state,
-      prompt: "login",
-    });
-
-    const response = noStoreRedirect(consentUrl, 302);
-    setEbayOAuthStateCookie(
-      response,
-      request,
-      stateToken,
-      OAUTH_STATE_COOKIE_MAX_AGE_SECONDS,
+    const response = noStoreRedirect(
+      buildEbayConsentUrl({ appConfig, state, prompt: "login" }),
+      302,
     );
+    setEbayOAuthStateCookie(response, request, stateToken);
     logAuditEvent("ebay.connection.oauth_start", {
       requestId,
       userId,
@@ -78,7 +63,8 @@ export async function GET(request: Request) {
       userId: userId ?? null,
       result: errorResult(error),
     });
-    if (!userId) return noStoreError(error);
-    return noStoreRedirect(ebayOutcomeUrl(url.origin, returnTo, "error"));
+    return userId
+      ? noStoreRedirect(ebayOutcomeUrl(url.origin, returnTo, "error"))
+      : noStoreError(error);
   }
 }

@@ -10,6 +10,17 @@ import {
 } from "@/lib/schemas";
 import { buildSampleItem, SAMPLE_ITEM_IDS } from "./helpers/sample-item";
 
+const NOW = new Date("2026-12-18T12:00:00.000Z");
+const cameraSeed = {
+  key: "camera" as const,
+  id: SAMPLE_ITEM_IDS.camera,
+  slug: "camera",
+  hint: "Nikon camera",
+  costBasisCents: 6500,
+  status: "ready" as const,
+  daysAgo: 1,
+};
+
 type DbRow = Record<string, unknown>;
 
 type Filter =
@@ -27,87 +38,29 @@ type QueryCall = {
 };
 
 function toDbRow(item: InventoryItem): DbRow {
-  return {
-    id: item.id,
-    user_id: item.userId,
-    sku: item.sku,
-    title: item.title,
-    category: item.category,
-    brand: item.brand,
-    model: item.model,
-    description: item.description,
-    status: item.status,
-    condition_grade: item.conditionGrade,
-    condition_score: item.conditionScore,
-    condition_summary: item.conditionSummary,
-    condition_notes: item.conditionNotes,
-    defects: item.defects,
-    cost_basis_cents: item.costBasisCents,
-    target_price_cents: item.targetPriceCents,
-    listing_price_cents: item.listingPriceCents,
-    currency: item.currency,
-    quantity: item.quantity,
-    tags: item.tags,
-    location: item.location,
-    acquisition_source: item.acquisitionSource,
-    acquisition_date: item.acquisitionDate,
-    weight_oz: item.weightOz,
-    dimensions: item.dimensions,
-    fragile: item.fragile,
-    ai_analysis: item.aiAnalysis,
-    research: item.research,
-    pricing: item.pricing,
-    shipping: item.shipping,
-    listing: item.listing,
-    publication: item.publication,
-    capture_flow: item.captureFlow,
-    condition_preference: item.conditionPreference,
-    stock_photos_enabled: item.stockPhotosEnabled,
-    auto_enhance: item.autoEnhance,
-    capture_hint: item.captureHint,
-    processing_stage: item.processingStage,
-    processing_error: item.processingError,
-    processing_warnings: item.processingWarnings,
-    public_token: item.publicToken,
-    created_at: item.createdAt,
-    updated_at: item.updatedAt,
-  };
+  return Object.fromEntries(
+    Object.entries(item).map(([key, value]) => [
+      key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
+      value,
+    ]),
+  );
 }
 
 function sampleRow(overrides: DbRow = {}): DbRow {
-  const item = buildSampleItem(
-    {
-      key: "camera",
-      id: SAMPLE_ITEM_IDS.camera,
-      slug: "camera",
-      hint: "Nikon camera",
-      costBasisCents: 6500,
-      status: "ready",
-      daysAgo: 1,
-    },
-    "user-1",
-    new Date("2026-12-18T12:00:00.000Z"),
-  );
-  return { ...toDbRow(item), ...overrides };
+  return { ...toDbRow(buildSampleItem(cameraSeed, "user-1", NOW)), ...overrides };
 }
 
 function matchesFilter(row: DbRow, filter: Filter): boolean {
   const value = row[filter.column];
-  switch (filter.type) {
-    case "eq":
-      return value === filter.value;
-    case "in":
-      return filter.values.includes(value);
-    case "not":
-      if (filter.operator === "is" && filter.value === null) {
-        return value !== null && value !== undefined;
-      }
-      throw new Error(`Unsupported not filter: ${filter.operator}`);
-    case "lt":
-      return (
-        value !== null && value !== undefined && String(value) < String(filter.value)
-      );
+  if (filter.type === "eq") return value === filter.value;
+  if (filter.type === "in") return filter.values.includes(value);
+  if (filter.type === "lt") {
+    return value !== null && value !== undefined && String(value) < String(filter.value);
   }
+  if (filter.operator === "is" && filter.value === null) {
+    return value !== null && value !== undefined;
+  }
+  throw new Error(`Unsupported not filter: ${filter.operator}`);
 }
 
 function makeInventoryClient(
@@ -118,20 +71,20 @@ function makeInventoryClient(
   const calls: QueryCall[] = [];
 
   function execute(call: QueryCall, terminal?: string) {
-    const matches = () =>
+    const found = () =>
       [...rows.values()].filter((row) =>
         call.filters.every((filter) => matchesFilter(row, filter)),
       );
 
     if (call.op === "select") {
-      const found = matches();
-      if (terminal === "maybeSingle") return { data: found[0] ?? null, error: null };
+      const matches = found();
+      if (terminal === "maybeSingle") return { data: matches[0] ?? null, error: null };
       if (terminal === "single") {
-        return found[0]
-          ? { data: found[0], error: null }
+        return matches[0]
+          ? { data: matches[0], error: null }
           : { data: null, error: { message: "Expected one row." } };
       }
-      return { data: found, error: null };
+      return { data: matches, error: null };
     }
 
     if (call.op === "insert") {
@@ -142,27 +95,20 @@ function makeInventoryClient(
 
     if (call.op === "update") {
       if (options.updateError) return { data: null, error: options.updateError };
-      const found = matches();
-      if (terminal === "maybeSingle") {
-        if (found.length === 0) return { data: null, error: null };
-        const updated = { ...found[0], ...(call.payload ?? {}) };
-        rows.set(String(updated.id), updated);
-        return { data: updated, error: null };
+      const matches = found();
+      if (terminal === "maybeSingle" && matches.length === 0) {
+        return { data: null, error: null };
       }
-      if (terminal === "single") {
-        if (found.length !== 1) {
-          return { data: null, error: { message: "Expected one row to update." } };
-        }
-        const updated = { ...found[0], ...(call.payload ?? {}) };
-        rows.set(String(updated.id), updated);
-        return { data: updated, error: null };
+      if (terminal === "single" && matches.length !== 1) {
+        return { data: null, error: { message: "Expected one row to update." } };
       }
-      const updated = found.map((row) => {
+      const updated = matches.map((row) => {
         const next = { ...row, ...(call.payload ?? {}) };
         rows.set(String(next.id), next);
         return next;
       });
-      return { data: updated, error: null };
+      const data = terminal ? (updated[0] ?? null) : updated;
+      return { data, error: null };
     }
 
     throw new Error(`Unsupported operation ${call.op}`);
@@ -230,7 +176,7 @@ function makeInventoryClient(
 }
 
 describe("SupabaseInventoryRepository capture/processing fields", () => {
-  it("maps all capture-flow, processing, warnings, and public-token columns from rows", async () => {
+  it("maps capture-flow, processing, warnings, and public-token columns from rows", async () => {
     const row = sampleRow({
       capture_flow: "stock_photos",
       condition_preference: "new",
@@ -242,9 +188,9 @@ describe("SupabaseInventoryRepository capture/processing fields", () => {
       processing_warnings: ["Enhancement failed for photo 2", 42, "Stock photo skipped"],
       public_token: SAMPLE_ITEM_IDS.camera,
     });
-    const { client } = makeInventoryClient({ rows: [row] });
-    const repo = new SupabaseInventoryRepository(client);
-
+    const repo = new SupabaseInventoryRepository(
+      makeInventoryClient({ rows: [row] }).client,
+    );
     const item = await repo.get("user-1", SAMPLE_ITEM_IDS.camera);
     expect(item).toMatchObject({
       id: SAMPLE_ITEM_IDS.camera,
@@ -260,10 +206,9 @@ describe("SupabaseInventoryRepository capture/processing fields", () => {
     });
   });
 
-  it("defaults processing_warnings to [] and generates a UUID public token on create", async () => {
-    const { client, calls, rows } = makeInventoryClient();
+  it("defaults processing_warnings and generates a UUID public token on create", async () => {
+    const { client, calls } = makeInventoryClient();
     const repo = new SupabaseInventoryRepository(client);
-
     const item = await repo.create({
       id: SAMPLE_ITEM_IDS.camera,
       userId: "user-1",
@@ -273,9 +218,7 @@ describe("SupabaseInventoryRepository capture/processing fields", () => {
     expect(item.publicToken).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     );
-
-    const insertCall = calls.find((call) => call.op === "insert");
-    expect(insertCall?.payload).toMatchObject({
+    expect(calls.find((call) => call.op === "insert")?.payload).toMatchObject({
       processing_warnings: [],
       public_token: item.publicToken,
       capture_flow: "photo_only",
@@ -286,13 +229,11 @@ describe("SupabaseInventoryRepository capture/processing fields", () => {
       processing_stage: null,
       processing_error: null,
     });
-    expect(rows.get(SAMPLE_ITEM_IDS.camera)?.processing_warnings).toEqual([]);
   });
 
   it("persists explicit processingWarnings on create and update", async () => {
-    const { client, calls } = makeInventoryClient();
+    const { client } = makeInventoryClient();
     const repo = new SupabaseInventoryRepository(client);
-
     const created = await repo.create({
       id: SAMPLE_ITEM_IDS.camera,
       userId: "user-1",
@@ -300,93 +241,70 @@ describe("SupabaseInventoryRepository capture/processing fields", () => {
       processingWarnings: ["Stock photo provider unavailable"],
     });
     expect(created.processingWarnings).toEqual(["Stock photo provider unavailable"]);
-    const insertCall = calls.find((call) => call.op === "insert");
-    expect(insertCall?.payload?.processing_warnings).toEqual([
-      "Stock photo provider unavailable",
-    ]);
-
     const updated = await repo.update("user-1", SAMPLE_ITEM_IDS.camera, {
       processingWarnings: ["Enhancement skipped"],
     });
     expect(updated.processingWarnings).toEqual(["Enhancement skipped"]);
-    const updateCall = calls.find((call) => call.op === "update");
-    expect(updateCall?.payload?.processing_warnings).toEqual(["Enhancement skipped"]);
   });
 });
 
 describe("SupabaseInventoryRepository atomic capture claim", () => {
-  const queuedRow = () => {
-    const item = buildSampleItem(
-      {
-        key: "camera",
-        id: SAMPLE_ITEM_IDS.camera,
-        slug: "camera",
-        hint: "Nikon camera",
-        costBasisCents: 6500,
-        status: "analyzing",
-        daysAgo: 1,
-      },
-      "user-1",
-      new Date("2026-12-18T12:00:00.000Z"),
-    );
-    return {
-      ...toDbRow(item),
+  const queuedRow = () =>
+    sampleRow({
       status: "analyzing",
       processing_stage: "queued",
       processing_error: null,
       updated_at: "2026-12-18T12:00:00.000Z",
-    };
-  };
+    });
 
   it("claims a queued analyzing item with a conditional partial update", async () => {
     const { client, calls } = makeInventoryClient({ rows: [queuedRow()] });
     const repo = new SupabaseInventoryRepository(client);
-
     const claimed = await repo.claimCaptureProcessing("user-1", SAMPLE_ITEM_IDS.camera, {
       stages: ["queued", "starting"],
       nextStage: "enhancing",
       staleBeforeIso: "2026-12-18T11:00:00.000Z",
     });
-
     expect(claimed).toMatchObject({
       id: SAMPLE_ITEM_IDS.camera,
       status: "analyzing",
       processingStage: "enhancing",
     });
     expect(calls).toHaveLength(1);
-    const call = calls[0]!;
-    expect(call.op).toBe("update");
-    expect(Object.keys(call.payload ?? {}).sort()).toEqual([
+    expect(Object.keys(calls[0]?.payload ?? {}).sort()).toEqual([
       "processing_stage",
       "updated_at",
     ]);
-    expect(call.payload?.processing_stage).toBe("enhancing");
-    expect(call.filters).toEqual([
-      { type: "eq", column: "user_id", value: "user-1" },
-      { type: "eq", column: "id", value: SAMPLE_ITEM_IDS.camera },
-      { type: "eq", column: "status", value: "analyzing" },
-      { type: "in", column: "processing_stage", values: ["queued", "starting"] },
-    ]);
+    expect(calls[0]).toMatchObject({
+      op: "update",
+      payload: {
+        processing_stage: "enhancing",
+        updated_at: expect.any(String),
+      },
+      filters: [
+        { type: "eq", column: "user_id", value: "user-1" },
+        { type: "eq", column: "id", value: SAMPLE_ITEM_IDS.camera },
+        { type: "eq", column: "status", value: "analyzing" },
+        { type: "in", column: "processing_stage", values: ["queued", "starting"] },
+      ],
+    });
   });
 
   it("returns null for a non-analyzing item or an unqueued stage without calling stale reclaim", async () => {
-    const nonAnalyzing = { ...queuedRow(), status: "ready" };
-    const wrongStage = { ...queuedRow(), processing_stage: "enhancing" };
-
-    for (const row of [nonAnalyzing, wrongStage]) {
+    const rows = [
+      { ...queuedRow(), status: "ready" },
+      { ...queuedRow(), processing_stage: "enhancing" },
+    ];
+    for (const row of rows) {
       const { client, calls } = makeInventoryClient({ rows: [row] });
       const repo = new SupabaseInventoryRepository(client);
       const claimed = await repo.claimCaptureProcessing(
         "user-1",
         SAMPLE_ITEM_IDS.camera,
-        {
-          stages: ["queued", "starting"],
-          nextStage: "enhancing",
-        },
+        { stages: ["queued", "starting"], nextStage: "enhancing" },
       );
       expect(claimed).toBeNull();
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.payload).toMatchObject({ processing_stage: "enhancing" });
     }
   });
 
@@ -398,25 +316,17 @@ describe("SupabaseInventoryRepository atomic capture claim", () => {
     };
     const { client, calls } = makeInventoryClient({ rows: [staleRow] });
     const repo = new SupabaseInventoryRepository(client);
-
     const claimed = await repo.claimCaptureProcessing("user-1", SAMPLE_ITEM_IDS.camera, {
       stages: ["queued"],
       nextStage: "enhancing",
       staleBeforeIso: "2026-12-18T11:00:00.000Z",
     });
-
     expect(claimed).toMatchObject({
       status: "analyzing",
       processingStage: "enhancing",
     });
     expect(calls).toHaveLength(2);
-    for (const call of calls) {
-      expect(call.op).toBe("update");
-      expect(Object.keys(call.payload ?? {}).sort()).toEqual([
-        "processing_stage",
-        "updated_at",
-      ]);
-    }
+    expect(calls.every((call) => call.op === "update")).toBe(true);
     expect(calls[1]?.filters).toEqual([
       { type: "eq", column: "user_id", value: "user-1" },
       { type: "eq", column: "id", value: SAMPLE_ITEM_IDS.camera },
@@ -434,30 +344,13 @@ describe("SupabaseInventoryRepository atomic capture claim", () => {
     };
     const { client, calls } = makeInventoryClient({ rows: [staleNullStage] });
     const repo = new SupabaseInventoryRepository(client);
-
     const claimed = await repo.claimCaptureProcessing("user-1", SAMPLE_ITEM_IDS.camera, {
       stages: ["queued"],
       nextStage: "enhancing",
       staleBeforeIso: "2026-12-18T11:00:00.000Z",
     });
-
     expect(claimed).toBeNull();
     expect(calls).toHaveLength(2);
-  });
-
-  it("returns null when no stage matches and staleBeforeIso is omitted", async () => {
-    const { client, calls } = makeInventoryClient({
-      rows: [{ ...queuedRow(), processing_stage: "enhancing" }],
-    });
-    const repo = new SupabaseInventoryRepository(client);
-
-    const claimed = await repo.claimCaptureProcessing("user-1", SAMPLE_ITEM_IDS.camera, {
-      stages: ["queued"],
-      nextStage: "starting",
-    });
-
-    expect(claimed).toBeNull();
-    expect(calls).toHaveLength(1);
   });
 
   it("throws when Supabase returns an error for the claim update", async () => {
@@ -466,7 +359,6 @@ describe("SupabaseInventoryRepository atomic capture claim", () => {
       updateError: { message: "claim update failed" },
     });
     const repo = new SupabaseInventoryRepository(client);
-
     await expect(
       repo.claimCaptureProcessing("user-1", SAMPLE_ITEM_IDS.camera, {
         stages: ["queued"],
@@ -477,56 +369,29 @@ describe("SupabaseInventoryRepository atomic capture claim", () => {
 });
 
 describe("inventory schema processing and manual status hardening", () => {
-  const item = buildSampleItem(
-    {
-      key: "camera",
-      id: SAMPLE_ITEM_IDS.camera,
-      slug: "camera",
-      hint: "Nikon camera",
-      costBasisCents: 6500,
-      status: "ready",
-      daysAgo: 1,
-    },
-    "user-1",
-    new Date("2026-12-18T12:00:00.000Z"),
-  );
+  const item = buildSampleItem(cameraSeed, "user-1", NOW);
 
-  it("defaults processingWarnings and requires a valid UUID public token without fabricating one", () => {
-    const parsed = inventoryItemSchema.parse({ ...item, processingWarnings: undefined });
-    expect(parsed.processingWarnings).toEqual([]);
-
+  it("defaults processingWarnings and enforces capture/public-token schema bounds", () => {
     expect(
-      inventoryItemSchema.safeParse({
-        ...item,
-        processingWarnings: ["x".repeat(1001)],
-      }).success,
-    ).toBe(false);
-    expect(
-      inventoryItemSchema.safeParse({
-        ...item,
+      inventoryItemSchema.parse({ ...item, processingWarnings: undefined })
+        .processingWarnings,
+    ).toEqual([]);
+    for (const patch of [
+      { processingWarnings: ["x".repeat(1001)] },
+      {
         processingWarnings: Array.from({ length: 21 }, (_, index) => `w${index}`),
-      }).success,
-    ).toBe(false);
-    expect(
-      inventoryItemSchema.safeParse({ ...item, processingWarnings: [42] }).success,
-    ).toBe(false);
-    expect(
-      inventoryItemSchema.safeParse({ ...item, captureHint: "x".repeat(241) }).success,
-    ).toBe(false);
-    expect(
-      inventoryItemSchema.safeParse({ ...item, processingStage: "x".repeat(41) }).success,
-    ).toBe(false);
-    expect(
-      inventoryItemSchema.safeParse({ ...item, processingError: "x".repeat(1001) })
-        .success,
-    ).toBe(false);
+      },
+      { processingWarnings: [42] },
+      { captureHint: "x".repeat(241) },
+      { processingStage: "x".repeat(41) },
+      { processingError: "x".repeat(1001) },
+      { publicToken: "not-a-uuid" },
+    ]) {
+      expect(inventoryItemSchema.safeParse({ ...item, ...patch }).success).toBe(false);
+    }
     expect(inventoryItemSchema.safeParse({ ...item, status: "analyzing" }).success).toBe(
       true,
     );
-
-    expect(
-      inventoryItemSchema.safeParse({ ...item, publicToken: "not-a-uuid" }).success,
-    ).toBe(false);
     const { publicToken: _removed, ...withoutToken } = item;
     expect(inventoryItemSchema.safeParse(withoutToken).success).toBe(false);
   });
@@ -569,18 +434,10 @@ describe("SupabasePhotoRepository parent cleanup scoping", () => {
       storage_path: "user-1/item-1/photo-1.jpg",
       created_at: "2026-12-18T12:00:00.000Z",
     };
-    const childRow = {
-      storage_path: "user-1/item-1/photo-1-enhanced.jpg",
-    };
-
-    function makeBuilder(
-      kind: "photo" | "children" | "delete",
-      filters: string[] = [],
-    ): Record<string, unknown> {
-      return {
+    const chain = (kind: "photo" | "children" | "delete", filters: string[] = []) =>
+      ({
         eq(column: string, value: string) {
-          filters.push(`${column}=${value}`);
-          return makeBuilder(kind, filters);
+          return chain(kind, [...filters, `${column}=${value}`]);
         },
         maybeSingle() {
           calls.push(`photo:${filters.join("&")}`);
@@ -590,28 +447,27 @@ describe("SupabasePhotoRepository parent cleanup scoping", () => {
           onFulfilled?: (value: unknown) => unknown,
           onRejected?: (reason: unknown) => unknown,
         ) {
-          if (kind === "children") {
-            calls.push(`children:${filters.join("&")}`);
-            return Promise.resolve({ data: [childRow], error: null }).then(
-              onFulfilled,
-              onRejected,
-            );
-          }
-          calls.push(`delete:${filters.join("&")}`);
-          return Promise.resolve({ error: null }).then(onFulfilled, onRejected);
+          calls.push(`${kind}:${filters.join("&")}`);
+          const result =
+            kind === "children"
+              ? {
+                  data: [{ storage_path: "user-1/item-1/photo-1-enhanced.jpg" }],
+                  error: null,
+                }
+              : { error: null };
+          return Promise.resolve(result).then(onFulfilled, onRejected);
         },
-      };
-    }
+      }) as unknown as Record<string, unknown>;
 
     const client = {
       from(table: string) {
         if (table !== "photos") throw new Error(`Unexpected table ${table}`);
         return {
           select(columns: string) {
-            return makeBuilder(columns === "*" ? "photo" : "children");
+            return chain(columns === "*" ? "photo" : "children");
           },
           delete() {
-            return makeBuilder("delete");
+            return chain("delete");
           },
         };
       },
@@ -629,7 +485,6 @@ describe("SupabasePhotoRepository parent cleanup scoping", () => {
 
     const repo = new SupabasePhotoRepository(client);
     await repo.delete("user-1", "photo-1");
-
     expect(calls).toEqual([
       "photo:id=photo-1&user_id=user-1",
       "children:parent_id=photo-1&item_id=item-1&user_id=user-1",

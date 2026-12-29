@@ -9,109 +9,51 @@ import {
   validateShippingInputs,
 } from "@/features/inventory/components/form-validation";
 import type { InventoryItem } from "@/features/inventory/types";
-import type { ListingDraft } from "@/features/listings/types";
+import type { ListingDraft, MarketplacePublication } from "@/features/listings/types";
+import { buildSampleItem, SAMPLE_ITEM_IDS } from "./helpers/sample-item";
+
+const NOW = new Date("2026-01-01T00:00:00.000Z");
+const cameraSeed = {
+  key: "camera" as const,
+  id: SAMPLE_ITEM_IDS.camera,
+  slug: "camera",
+  hint: "Nikon camera",
+  costBasisCents: 4000,
+  status: "ready" as const,
+  daysAgo: 1,
+};
 
 function listing(overrides: Partial<ListingDraft> = {}): ListingDraft {
+  const base = buildSampleItem(cameraSeed, "user-1", NOW).listing!;
   return {
-    source: "manual",
-    generatedAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...base,
     title: "Nikon FG-20 Film Camera",
     description: "A".repeat(120),
-    categoryPath: "Cameras & Photo > Film Cameras",
     categoryId: "15230",
-    conditionGrade: "good",
-    conditionDescription: "Clean and working.",
     priceCents: 12000,
-    currency: "USD",
-    quantity: 1,
-    itemSpecifics: [{ name: "Brand", value: "Nikon" }],
-    keywords: ["film camera"],
-    shippingStrategy: "buyer_pays",
     shippingCostCents: 800,
     returns: "30-day returns.",
-    package: {
-      type: "box",
-      label: "Box",
-      lengthIn: 10,
-      widthIn: 8,
-      heightIn: 6,
-      weightOz: 32,
-    },
-    status: "ready",
-    disclaimer: null,
     ...overrides,
   };
 }
 
 function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
-  const draft = listing();
   return {
-    id: "item-1",
-    userId: "user-1",
-    sku: "FK-ABCDEF",
-    title: draft.title,
-    category: draft.categoryPath,
-    brand: "Nikon",
-    model: "FG-20",
-    description: draft.description,
-    status: "ready",
-    conditionGrade: "good",
-    conditionScore: 7,
-    conditionSummary: "Clean and working.",
-    conditionNotes: "",
-    defects: [],
-    costBasisCents: 4000,
-    targetPriceCents: 12000,
-    listingPriceCents: 12000,
-    currency: "USD",
-    quantity: 1,
-    tags: ["film"],
-    location: "",
-    acquisitionSource: "",
-    acquisitionDate: null,
-    weightOz: 32,
-    dimensions: { lengthIn: 10, widthIn: 8, heightIn: 6 },
-    fragile: false,
-    aiAnalysis: null,
-    research: null,
-    pricing: null,
-    shipping: {
-      package: {
-        type: "box",
-        label: "Box",
-        lengthIn: 10,
-        widthIn: 8,
-        heightIn: 6,
-        weightOz: 32,
-        fragile: false,
-      },
-      listingPriceCentsUsed: 12000,
-      recommendedServiceId: "usps-ground",
-      services: [],
-      recommendedCostCents: 800,
-      buyerShippingCents: 800,
-      freeShippingSuggested: false,
-      estimatedNetAtListingPriceCents: 11200,
-      packagingNotes: [],
-      disclaimer: "",
-    },
-    listing: draft,
-    publication: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...buildSampleItem(cameraSeed, "user-1", NOW),
     ...overrides,
-  } as InventoryItem;
+  };
 }
 
 describe("pricing validation", () => {
   it("accepts valid price and cost inputs", () => {
     const result = validatePricingInputs("120.00", "40");
-    expect(result.valid).toBe(true);
-    expect(result.priceCents).toBe(12000);
-    expect(result.costCents).toBe(4000);
-    expect(result.errors).toEqual({});
-    expect(result.firstInvalid).toBeNull();
+    expect(result).toMatchObject({
+      valid: true,
+      priceCents: 12000,
+      costCents: 4000,
+      errors: {},
+      firstInvalid: null,
+    });
   });
 
   it("reports persistent field errors and focuses price before cost", () => {
@@ -152,48 +94,64 @@ describe("shipping validation", () => {
   });
 
   it("detects missing shipping measurements", () => {
-    expect(hasShippingMeasurements({ weightOz: null, dimensions: null })).toBe(false);
-    expect(
-      hasShippingMeasurements({
-        weightOz: 0,
-        dimensions: { lengthIn: 1, widthIn: 1, heightIn: 1 },
-      }),
-    ).toBe(false);
-    expect(
-      hasShippingMeasurements({
-        weightOz: 12,
-        dimensions: { lengthIn: 1, widthIn: 0, heightIn: 1 },
-      }),
-    ).toBe(false);
-    expect(
-      hasShippingMeasurements({
-        weightOz: 12,
-        dimensions: { lengthIn: 1, widthIn: 1, heightIn: 1 },
-      }),
-    ).toBe(true);
+    for (const [input, expected] of [
+      [{ weightOz: null, dimensions: null }, false],
+      [{ weightOz: 0, dimensions: { lengthIn: 1, widthIn: 1, heightIn: 1 } }, false],
+      [{ weightOz: 12, dimensions: { lengthIn: 1, widthIn: 0, heightIn: 1 } }, false],
+      [{ weightOz: 12, dimensions: { lengthIn: 1, widthIn: 1, heightIn: 1 } }, true],
+    ] as const) {
+      expect(hasShippingMeasurements(input)).toBe(expected);
+    }
   });
 });
 
 describe("listing validation and publish gating", () => {
   const base = listing();
   const form = listingFormFromListing(base);
+  const validation = validateListingForm(base, form);
+
+  function publishReason(
+    itemOverrides: Partial<InventoryItem> = {},
+    options: Partial<Parameters<typeof getPublishBlockReason>[1]> = {},
+  ) {
+    return getPublishBlockReason(item(itemOverrides), {
+      hasPhotos: true,
+      dirty: false,
+      validation,
+      form,
+      ...options,
+    });
+  }
+
+  function publication(
+    status: MarketplacePublication["status"],
+    externalId: string | null = null,
+  ): MarketplacePublication {
+    return {
+      marketplace: "ebay",
+      status,
+      externalId,
+      listingUrl: null,
+      publishedAt: "2026-01-01T00:00:00.000Z",
+      message: "",
+      error: null,
+    };
+  }
 
   it("validates a complete listing form", () => {
     const result = validateListingForm(base, form);
-    expect(result.ok).toBe(true);
-    expect(result.firstInvalid).toBeNull();
+    expect(result).toMatchObject({ ok: true, firstInvalid: null });
     if (result.ok) expect(result.listing.title).toBe(base.title);
   });
 
   it("reports field-level errors instead of toast-only failure", () => {
-    const invalid = {
+    const result = validateListingForm(base, {
       ...form,
       title: "",
       price: "0",
       description: "",
       categoryId: "abc",
-    };
-    const result = validateListingForm(base, invalid);
+    });
     expect(result.ok).toBe(false);
     expect(result.errors.title).toBeTruthy();
     expect(result.errors.price).toBeTruthy();
@@ -218,107 +176,45 @@ describe("listing validation and publish gating", () => {
   });
 
   it("blocks publishing listed/sold/archived or already published items", () => {
-    const validation = validateListingForm(base, form);
     for (const status of ["listed", "sold", "archived"] as const) {
-      expect(
-        getPublishBlockReason(item({ status }), {
-          hasPhotos: true,
-          dirty: false,
-          validation,
-          form,
-        }),
-      ).toBeTruthy();
+      expect(publishReason({ status })).toBeTruthy();
     }
+    expect(publishReason({ publication: publication("published", "123") })).toContain(
+      "already has a recorded publication",
+    );
     expect(
-      getPublishBlockReason(
-        item({
-          publication: {
-            marketplace: "ebay",
-            status: "published",
-            externalId: "123",
-            listingUrl: null,
-            publishedAt: "2026-01-01T00:00:00.000Z",
-            message: "",
-            error: null,
-          },
-        }),
-        { hasPhotos: true, dirty: false, validation, form },
-      ),
-    ).toContain("already has a recorded publication");
-    expect(
-      getPublishBlockReason(
-        item({
-          publication: {
-            marketplace: "ebay",
-            status: "publishing" as "failed",
-            externalId: null,
-            listingUrl: null,
-            publishedAt: "2026-01-01T00:00:00.000Z",
-            message: "",
-            error: null,
-          },
-        }),
-        { hasPhotos: true, dirty: false, validation, form },
-      ),
+      publishReason({ publication: publication("publishing" as "failed") }),
     ).toContain("already in progress");
   });
 
   it("allows republishing ended or failed listings and blocks dirty/invalid drafts", () => {
-    const validation = validateListingForm(base, form);
-    for (const status of ["ended", "failed"]) {
-      const reason = getPublishBlockReason(
-        item({
-          publication: {
-            marketplace: "ebay",
-            status: status as "failed",
-            externalId: status === "ended" ? "123" : null,
-            listingUrl: null,
-            publishedAt: "2026-01-01T00:00:00.000Z",
-            message: "",
-            error: null,
-          },
+    for (const status of ["ended", "failed"] as const) {
+      expect(
+        publishReason({
+          publication: publication(status, status === "ended" ? "123" : null),
         }),
-        { hasPhotos: true, dirty: false, validation, form },
-      );
-      expect(reason).toBeNull();
+      ).toBeNull();
     }
+    expect(publishReason({}, { dirty: true })).toContain("Save");
     expect(
-      getPublishBlockReason(item(), {
-        hasPhotos: true,
-        dirty: true,
-        validation,
-        form,
-      }),
-    ).toContain("Save");
-    const invalid = validateListingForm(base, { ...form, title: "" });
-    expect(
-      getPublishBlockReason(item(), {
-        hasPhotos: true,
-        dirty: false,
-        validation: invalid,
-        form: { ...form, title: "" },
-      }),
+      publishReason(
+        {},
+        { validation: validateListingForm(base, { ...form, title: "" }) },
+      ),
     ).toBeTruthy();
   });
 
   it("requires live readiness checks including category ID and hosted photos", () => {
-    const validation = validateListingForm(base, form);
     const noCategory = listingFormFromListing(listing({ categoryId: "" }));
     expect(
-      getPublishBlockReason(item(), {
-        hasPhotos: true,
-        dirty: false,
-        validation: validateListingForm(listing(), noCategory),
-        form: noCategory,
-      }),
+      publishReason(
+        {},
+        {
+          validation: validateListingForm(listing(), noCategory),
+          form: noCategory,
+        },
+      ),
     ).toContain("readiness checks");
-    expect(
-      getPublishBlockReason(item(), {
-        hasPhotos: false,
-        dirty: false,
-        validation,
-        form,
-      }),
-    ).toContain("readiness checks");
+    expect(publishReason({}, { hasPhotos: false })).toContain("readiness checks");
   });
 });

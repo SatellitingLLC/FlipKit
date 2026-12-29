@@ -13,12 +13,12 @@ export const MIN_DESCRIPTION_LENGTH = 80;
 export const MAX_LISTING_DESCRIPTION_LENGTH = 20_000;
 export const MAX_CONDITION_DESCRIPTION_LENGTH = 1000;
 export const MAX_RETURNS_LENGTH = 1000;
-export const MAX_SPECIFIC_NAME_LENGTH = 65;
-export const MAX_SPECIFIC_VALUE_LENGTH = 300;
-export const MAX_ITEM_SPECIFICS = 30;
-export const MAX_KEYWORD_LENGTH = 60;
-export const MAX_KEYWORDS = 30;
-export const MAX_LISTING_QUANTITY = 99;
+const MAX_SPECIFIC_NAME_LENGTH = 65;
+const MAX_SPECIFIC_VALUE_LENGTH = 300;
+const MAX_ITEM_SPECIFICS = 30;
+const MAX_KEYWORD_LENGTH = 60;
+const MAX_KEYWORDS = 30;
+const MAX_LISTING_QUANTITY = 99;
 export const MISSING_LISTING_PACKAGE_MESSAGE =
   "Shipping measurements are missing. Add packed weight and package dimensions in the Shipping tab before generating a listing draft.";
 

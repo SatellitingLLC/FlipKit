@@ -4,13 +4,10 @@ import type {
   PackageType,
   ShippingInput,
   ShippingQuote,
-  ShippingRateProvider,
   ShippingRecommendation,
 } from "./types";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-export const SHIPPING_DISCLAIMER =
+const SHIPPING_DISCLAIMER =
   "Planning estimates only — not live carrier rates. Confirm packed weight, dimensions, and current rates with a shipping platform before buying postage.";
 
 export const MISSING_SHIPPING_MEASUREMENTS_MESSAGE =
@@ -262,23 +259,3 @@ export function recommendShipping(
     generatedAt: now.toISOString(),
   };
 }
-
-export class EstimateShippingProvider implements ShippingRateProvider {
-  readonly id = "estimate";
-  readonly label = "Carrier planning estimates";
-
-  async recommend(input: ShippingInput): Promise<ShippingRecommendation> {
-    return recommendShipping(input);
-  }
-}
-
-export const estimateShippingProvider = new EstimateShippingProvider();
-
-export function shippingFreshnessMs(
-  recommendation: ShippingRecommendation,
-  now = Date.now(),
-): number {
-  return now - new Date(recommendation.generatedAt).getTime();
-}
-
-export { DAY_MS };

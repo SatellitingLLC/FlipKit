@@ -500,14 +500,20 @@ export const ebayAiEditDraftSchema = z.object({
 
 // ---- eBay seller connection setup ----------------------------------------
 
+const ebayIdSchema = z.string().trim().max(128).nullable().optional();
+const requiredText = (label: string, max: number) =>
+  z.string().trim().min(1, `${label} is required.`).max(max, `${label} is too long.`);
+const optionalText = (label: string, max: number) =>
+  z.string().trim().max(max, `${label} is too long.`).nullable().optional();
+
 /** Strict patch for saved eBay business policy and merchant location selections. */
 export const ebayConnectionSetupPatchSchema = z
   .object({
-    fulfillmentPolicyId: z.string().trim().max(128).nullable().optional(),
-    freeShippingFulfillmentPolicyId: z.string().trim().max(128).nullable().optional(),
-    paymentPolicyId: z.string().trim().max(128).nullable().optional(),
-    returnPolicyId: z.string().trim().max(128).nullable().optional(),
-    merchantLocationKey: z.string().trim().max(128).nullable().optional(),
+    fulfillmentPolicyId: ebayIdSchema,
+    freeShippingFulfillmentPolicyId: ebayIdSchema,
+    paymentPolicyId: ebayIdSchema,
+    returnPolicyId: ebayIdSchema,
+    merchantLocationKey: ebayIdSchema,
     merchantLocationName: z.string().trim().max(256).nullable().optional(),
   })
   .strict()
@@ -519,46 +525,20 @@ export const ebayConnectionSetupPatchSchema = z
 /** Strict address payload for creating an eBay inventory merchant location. */
 export const ebayMerchantLocationAddressSchema = z
   .object({
-    name: z.string().trim().max(256, "Location name is too long.").nullable().optional(),
+    name: optionalText("Location name", 256),
     merchantLocationKey: z
       .string()
       .trim()
       .max(36, "Merchant location key is too long.")
       .nullable()
       .optional(),
-    phone: z
-      .string()
-      .trim()
-      .min(1, "Phone number is required.")
-      .max(40, "Phone number is too long."),
-    addressLine1: z
-      .string()
-      .trim()
-      .min(1, "Address line 1 is required.")
-      .max(180, "Address line 1 is too long."),
-    addressLine2: z
-      .string()
-      .trim()
-      .max(180, "Address line 2 is too long.")
-      .nullable()
-      .optional(),
-    city: z.string().trim().min(1, "City is required.").max(128, "City is too long."),
-    stateOrProvince: z
-      .string()
-      .trim()
-      .min(1, "State or province is required.")
-      .max(128, "State or province is too long."),
-    postalCode: z
-      .string()
-      .trim()
-      .min(1, "Postal code is required.")
-      .max(32, "Postal code is too long."),
-    country: z
-      .string()
-      .trim()
-      .min(1, "Country is required.")
-      .max(64, "Country is too long.")
-      .default("US"),
+    phone: requiredText("Phone number", 40),
+    addressLine1: requiredText("Address line 1", 180),
+    addressLine2: optionalText("Address line 2", 180),
+    city: requiredText("City", 128),
+    stateOrProvince: requiredText("State or province", 128),
+    postalCode: requiredText("Postal code", 32),
+    country: requiredText("Country", 64).default("US"),
   })
   .strict();
 

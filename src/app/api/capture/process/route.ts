@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { SupabaseInventoryRepository } from "@/features/inventory/supabase-repository";
 import { SupabasePhotoRepository } from "@/features/photos/supabase-repository";
-import { getEbayConfig } from "@/lib/config/server";
+import { getEbayAppConfig } from "@/lib/config/server";
 import { NotFoundError, errorMessage } from "@/lib/errors";
 import { captureProcessRequestSchema } from "@/lib/schemas";
 import { requireServerUser } from "@/lib/supabase/server";
@@ -24,10 +24,16 @@ function resolveCaptureProviders() {
   const ai = resolveAiProvider();
   const research = resolveResearchProvider();
   const listing = resolveListingProvider();
-  const ebayConfig = getEbayConfig();
-  const stockPhotos = ebayConfig.researchConfigured
-    ? new EbayStockPhotoProvider(ebayConfig)
-    : undefined;
+  const ebayConfig = getEbayAppConfig();
+  const stockPhotos =
+    ebayConfig.researchConfigured && ebayConfig.clientId && ebayConfig.clientSecret
+      ? new EbayStockPhotoProvider({
+          environment: ebayConfig.environment,
+          clientId: ebayConfig.clientId,
+          clientSecret: ebayConfig.clientSecret,
+          marketplaceId: ebayConfig.marketplaceId,
+        })
+      : undefined;
   return { ai, research, listing, stockPhotos };
 }
 

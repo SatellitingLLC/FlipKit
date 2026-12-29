@@ -1,20 +1,22 @@
 import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { EBAY_OAUTH_STATE_COOKIE } from "@/app/ebay/callback/callback-params";
-import { missingEbayAppEnvVars, type EbayAppConfig } from "@/lib/config/server";
-import { ProviderNotConfiguredError } from "@/lib/errors";
-import { jsonError } from "@/server/http";
+import {
+  getEbayAppConfig,
+  missingEbayAppEnvVars,
+  type EbayAppConfig,
+} from "@/lib/config/server";
+import { AppError, ProviderNotConfiguredError } from "@/lib/errors";
+import { requireServerUser } from "@/lib/supabase/server";
+import { logAuditEvent, resolveRequestId } from "@/server/audit";
+import { jsonError, jsonOk } from "@/server/http";
+import { resolveEbaySellerConfigForUser } from "@/server/providers";
 
 const OAUTH_STATE_COOKIE_PATH = "/ebay/callback";
 
-/** Extracts a safe audit result code without echoing arbitrary error details. */
 export function errorResult(error: unknown): string {
-  return typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as { code?: unknown }).code === "string"
-    ? (error as { code: string }).code
-    : "failed";
+  return error instanceof AppError ? error.code : "failed";
 }
 
 export function noStoreError(error: unknown): NextResponse {
@@ -29,54 +31,22 @@ export function noStoreRedirect(destination: string | URL, status = 303): NextRe
   return response;
 }
 
-export function isEbayOAuthConfigured(
-  appConfig: EbayAppConfig,
-): appConfig is EbayAppConfig & {
-  clientId: string;
-  clientSecret: string;
-  ruName: string;
-} {
-  return Boolean(
-    appConfig.oauthConfigured &&
-    appConfig.environmentConfigured &&
-    appConfig.clientId &&
-    appConfig.clientSecret &&
-    appConfig.ruName,
-  );
-}
-
-function secureCookieForRequest(request: Request): boolean {
-  try {
-    if (new URL(request.url).protocol === "https:") return true;
-  } catch {
-    // Fall through to the production check for malformed test requests.
-  }
-  return process.env.NODE_ENV === "production";
-}
-
 export function setEbayOAuthStateCookie(
   response: NextResponse,
   request: Request,
   value: string,
-  maxAge: number,
+  maxAge = 600,
 ): void {
   response.cookies.set(EBAY_OAUTH_STATE_COOKIE, value, {
     httpOnly: true,
     sameSite: "lax",
-    secure: secureCookieForRequest(request),
+    secure: process.env.NODE_ENV === "production" || request.url.startsWith("https://"),
     path: OAUTH_STATE_COOKIE_PATH,
     maxAge,
   });
 }
 
-export function clearEbayOAuthStateCookie(
-  response: NextResponse,
-  request: Request,
-): void {
-  setEbayOAuthStateCookie(response, request, "", 0);
-}
-
-export function requireEbayConnectionEnvironment(appConfig: EbayAppConfig): void {
+export function requireEbayEnvironment(appConfig: EbayAppConfig): void {
   if (!appConfig.environmentConfigured) {
     throw new ProviderNotConfiguredError(
       `eBay seller connection is not configured. ${appConfig.environmentIssue ?? "EBAY_API_ENV is required and must be sandbox or production."}`,
@@ -85,11 +55,56 @@ export function requireEbayConnectionEnvironment(appConfig: EbayAppConfig): void
 }
 
 export function requireEbayConnectionConfig(appConfig: EbayAppConfig): void {
-  requireEbayConnectionEnvironment(appConfig);
+  requireEbayEnvironment(appConfig);
   const missing = missingEbayAppEnvVars(appConfig);
   if (missing.length > 0) {
     throw new ProviderNotConfiguredError(
       `eBay seller connection is not configured for the ${appConfig.environment} environment. Add the missing server settings: ${missing.join(", ")}.`,
     );
   }
+}
+
+export async function runEbayConnectionAction<T>(
+  request: Request,
+  event: string,
+  action: (context: {
+    supabase: SupabaseClient;
+    userId: string;
+    appConfig: EbayAppConfig;
+  }) => Promise<T>,
+): Promise<NextResponse> {
+  const requestId = resolveRequestId(request);
+  let userId: string | undefined;
+  try {
+    const { supabase, user } = await requireServerUser();
+    userId = user.id;
+    const appConfig = getEbayAppConfig();
+    const data = await action({ supabase, userId, appConfig });
+    logAuditEvent(event, { requestId, userId, result: "success" });
+    return jsonOk(data);
+  } catch (error) {
+    logAuditEvent(event, {
+      requestId,
+      userId: userId ?? null,
+      result: errorResult(error),
+    });
+    return noStoreError(error);
+  }
+}
+
+export async function resolveEbaySellerContext() {
+  const auth = await requireServerUser();
+  const config = await resolveEbaySellerConfigForUser(auth.supabase, auth.user);
+  return { ...auth, config };
+}
+
+export function normalizeListingId(raw: string): string {
+  const id = raw.trim();
+  if (!/^\d{8,20}$/.test(id)) {
+    throw new AppError("Invalid eBay listing ID.", {
+      code: "EBAY_LISTING_ID_INVALID",
+      status: 400,
+    });
+  }
+  return id;
 }

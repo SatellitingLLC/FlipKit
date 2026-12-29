@@ -1,8 +1,7 @@
 "use client";
 
-import { Link2, RefreshCw, ShieldCheck, Store, Unlink } from "lucide-react";
+import { Link2, Store } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogActionButton,
@@ -22,240 +21,273 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Field, Input, Select } from "@/components/ui/input";
 import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
-import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/lib/errors";
-import { formatDate } from "@/lib/format";
 import {
   createEbayMerchantLocation,
   discoverEbayConnection,
   disconnectEbayConnection,
+  EBAY_BUSINESS_POLICIES_URL,
   EBAY_OAUTH_START_HREF,
   EbayConnectionRequestError,
   getEbayConnection,
   isEbayConnectionSetupComplete,
-  missingEbaySetupFields,
-  needsEbayConnectionSetupDiscovery,
   updateEbayConnection,
   type EbayConnectionInfo,
 } from "../connection-client";
 import type {
   EbayConnectionDiscoveryResult,
+  EbayConnectionSetupPatch,
   EbayConnectionSummary,
 } from "../connection-types";
-import { EbayCallbackNoticeBanner, useEbayCallbackNotice } from "./ebay-callback-notice";
-import {
-  buildEbaySetupPatch,
-  EbayConnectionSetupPanel,
-  EbayRecheckButton,
-  EMPTY_LOCATION_FORM,
-  EMPTY_SETUP_FORM,
-  formFromDiscovery,
-  formFromSummary,
-  locationDisplay,
-  policyDisplay,
-  type EbayLocationForm,
-  type EbaySetupForm,
-} from "./ebay-connection-setup";
 
-type ConnectionCardInfo = Pick<
-  EbayConnectionInfo,
-  "appConfigured" | "appIssue" | "missingEnvVars" | "legacy"
->;
+export type EbayCallbackNotice = {
+  tone: "info" | "success" | "warning" | "danger";
+  title: string;
+  message: string;
+};
 
-function connectionIdentity(connection: EbayConnectionSummary): string | null {
-  return connection.ebayUsername?.trim() || connection.ebayUserId?.trim() || null;
+const CALLBACK_NOTICES: Record<string, [EbayCallbackNotice["tone"], string, string]> = {
+  connected: ["success", "eBay connected", "Your eBay seller account is connected."],
+  setup: ["info", "eBay connected — finish setup below", "Choose your policies below."],
+  declined: ["danger", "eBay authorization was declined", "Try connecting again."],
+  config_missing: ["warning", "eBay app setup is incomplete", "Missing server settings."],
+};
+
+export function ebayCallbackNotice(code: string): EbayCallbackNotice {
+  const fallback: [EbayCallbackNotice["tone"], string, string] = [
+    "danger",
+    "eBay connection failed",
+    "Try connecting again.",
+  ];
+  const [tone, title, message] = CALLBACK_NOTICES[code] ?? fallback;
+  return { tone, title, message };
 }
 
-function connectionIdentityText(connection: EbayConnectionSummary): string {
-  return connectionIdentity(connection) ?? "eBay account";
+/** Reads the one-time OAuth outcome param after mount and clears it from the URL. */
+export function useEbayCallbackNotice(): EbayCallbackNotice | null {
+  const [notice, setNotice] = useState<EbayCallbackNotice | null>(null);
+
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("ebay")?.trim();
+    if (!code) return;
+    const url = window.location.pathname + window.location.hash;
+    window.history.replaceState(null, "", url);
+    // Read after hydration so the server-rendered shell stays stable.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotice(ebayCallbackNotice(code));
+  }, []);
+
+  return notice;
 }
 
-function lastConnectionSummary(connection: EbayConnectionSummary | null): string | null {
-  if (!connection) return null;
-  const identity = connectionIdentity(connection);
-  if (!identity && !connection.disconnectedAt) return null;
-  const parts: string[] = [];
-  if (identity) parts.push(`Last eBay account: ${identity}`);
-  if (connection.disconnectedAt) {
-    parts.push(`Disconnected ${formatDate(connection.disconnectedAt)}`);
+const SETUP_FIELDS = [
+  "fulfillmentPolicyId",
+  "freeShippingFulfillmentPolicyId",
+  "paymentPolicyId",
+  "returnPolicyId",
+  "merchantLocationKey",
+] as const;
+type SetupField = (typeof SETUP_FIELDS)[number];
+type SetupForm = Record<SetupField, string>;
+
+type LocationForm = {
+  name: string;
+  phone: string;
+  addressLine1: string;
+  city: string;
+  stateOrProvince: string;
+  postalCode: string;
+  country: string;
+};
+
+type PolicyOption = { id: string; name: string; freeShipping?: boolean };
+type LocationField = [keyof LocationForm, string, string, number];
+
+const LOCATION_FIELDS: LocationField[] = [
+  ["name", "Location name (optional)", "off", 256],
+  ["phone", "Phone", "tel", 40],
+  ["addressLine1", "Address line 1", "address-line1", 180],
+  ["city", "City", "address-level2", 128],
+  ["stateOrProvince", "State or province", "address-level1", 128],
+  ["postalCode", "Postal code", "postal-code", 32],
+  ["country", "Country", "country", 64],
+];
+
+const EMPTY_LOCATION = Object.fromEntries(
+  LOCATION_FIELDS.map(([key]) => [key, key === "country" ? "US" : ""]),
+) as LocationForm;
+
+function setupFormFrom(connection: EbayConnectionSummary | null): SetupForm {
+  return Object.fromEntries(
+    SETUP_FIELDS.map((field) => [field, connection?.[field] ?? ""]),
+  ) as SetupForm;
+}
+
+const EMPTY_SETUP = setupFormFrom(null);
+
+export function buildEbaySetupPatch(
+  form: SetupForm,
+  discovery: EbayConnectionDiscoveryResult | null,
+): EbayConnectionSetupPatch {
+  if (!discovery) return {};
+  const patch: EbayConnectionSetupPatch = {};
+  const fields = [
+    ["paymentPolicyId", discovery.paymentPolicies.length > 0],
+    ["returnPolicyId", discovery.returnPolicies.length > 0],
+    ["fulfillmentPolicyId", discovery.fulfillmentPolicies.length > 0],
+    [
+      "freeShippingFulfillmentPolicyId",
+      discovery.fulfillmentPolicies.some((option) => option.freeShipping) ||
+        Boolean(discovery.connection.freeShippingFulfillmentPolicyId),
+    ],
+    ["merchantLocationKey", discovery.locations.length > 0],
+  ] as const;
+  for (const [key, available] of fields) {
+    if (available) patch[key] = form[key] || null;
   }
-  return parts.join(" · ");
+  return patch;
 }
 
-function isReconnectRequiredRequestError(error: unknown): boolean {
+function connectionName(connection: EbayConnectionSummary): string {
+  const name = connection.ebayUsername?.trim() || connection.ebayUserId?.trim();
+  return name || "eBay account";
+}
+
+function policyOptions(options: PolicyOption[]) {
+  return options.map((option) => {
+    const name = option.name.trim() || option.id;
+    return {
+      value: option.id,
+      label: option.freeShipping ? `${name} (Free shipping)` : name,
+    };
+  });
+}
+
+function SelectField({
+  id,
+  label,
+  placeholder,
+  options,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  placeholder: string;
+  options: { value: string; label: string }[];
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
   return (
-    error instanceof EbayConnectionRequestError &&
-    error.code === "EBAY_RECONNECT_REQUIRED"
+    <Field label={label} htmlFor={id}>
+      <Select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+      >
+        <option value="">{placeholder}</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+        {value && !options.some((option) => option.value === value) ? (
+          <option value={value}>{value} (current)</option>
+        ) : null}
+      </Select>
+    </Field>
   );
 }
 
-function markConnectionReconnectRequired(
-  connection: EbayConnectionSummary | null,
-): EbayConnectionSummary | null {
-  return connection
-    ? { ...connection, status: "reconnect_required" as const }
-    : connection;
-}
-
-export function EbayConnectionIdentity({
-  connection,
-}: {
-  connection: EbayConnectionSummary;
-}) {
-  const environment = connection.environment;
-  const environmentLabel = environment === "production" ? "Production" : "Sandbox";
-  const environmentTone = environment === "production" ? "green" : "amber";
+function EbayConnectionIdentity({ connection }: { connection: EbayConnectionSummary }) {
+  const production = connection.environment === "production";
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
-      data-testid="ebay-identity"
-    >
-      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-ink">
-        <ShieldCheck className="size-4 text-forest" aria-hidden="true" />
-        Connected as {connectionIdentityText(connection)}
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-sm font-bold text-ink">
+        Connected as {connectionName(connection)}
       </span>
-      <Badge tone={environmentTone} data-testid="ebay-environment-badge">
-        {environmentLabel}
+      <Badge tone={production ? "green" : "amber"}>
+        {production ? "Production" : "Sandbox"}
       </Badge>
-      <span className="text-xs text-muted">
-        Connected {formatDate(connection.connectedAt ?? connection.createdAt)}
-      </span>
-    </div>
-  );
-}
-
-export function EbayConnectPrompt({
-  legacy,
-  lastConnection,
-}: {
-  legacy: boolean;
-  lastConnection: EbayConnectionSummary | null;
-}) {
-  const lastSummary = lastConnectionSummary(lastConnection);
-  return (
-    <div className="space-y-4" data-testid={legacy ? "ebay-legacy" : "ebay-connect"}>
-      {legacy ? (
-        <Notice tone="info" compact title="Connected via server environment (legacy)">
-          FlipKit is using the shared eBay seller credentials configured on the server.
-          Connect your own eBay account to manage your own policies and listings.
-        </Notice>
-      ) : (
-        <p className="text-sm leading-relaxed text-muted">
-          Sign in to eBay and approve access. FlipKit will find your policies and
-          warehouse location automatically.
-        </p>
-      )}
-      {lastSummary ? <p className="text-xs text-muted">{lastSummary}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <Button asChild variant="default">
-          <a href={EBAY_OAUTH_START_HREF}>
-            <Link2 className="size-4" />
-            {legacy ? "Connect your own eBay account" : "Connect eBay"}
-          </a>
-        </Button>
-      </div>
     </div>
   );
 }
 
 export function EbayEnvVarList({ envVars }: { envVars: string[] }) {
-  return (
-    <div className="mt-2 flex flex-wrap gap-1.5">
-      {envVars.map((name) => (
-        <code
-          key={name}
-          className="rounded-md border border-line bg-canvas px-2 py-1 text-[11px] font-semibold text-forest"
-        >
-          {name}
-        </code>
-      ))}
-    </div>
-  );
+  return <p className="mt-2 text-xs break-words text-muted">{envVars.join(", ")}</p>;
 }
 
-function SummaryItem({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-[10px] font-extrabold tracking-[0.14em] text-muted uppercase">
-        {label}
-      </dt>
-      <dd className="mt-1 text-[13px] leading-snug font-semibold break-words text-ink">
-        {value}
-      </dd>
-    </div>
-  );
+const reconnectError = (error: unknown) =>
+  error instanceof EbayConnectionRequestError && error.code === "EBAY_RECONNECT_REQUIRED";
+
+function updateInfo(
+  info: EbayConnectionInfo | null,
+  connection: EbayConnectionSummary | null,
+  setupComplete = isEbayConnectionSetupComplete(connection),
+) {
+  return info ? { ...info, connection, setupComplete } : info;
 }
+
+function withReconnect(info: EbayConnectionInfo | null) {
+  return info?.connection
+    ? updateInfo(info, { ...info.connection, status: "reconnect_required" })
+    : info;
+}
+
+type Pending = "discover" | "setup" | "location" | "disconnect";
 
 export function EbayConnectionCard() {
   const callbackNotice = useEbayCallbackNotice();
-  const [info, setInfo] = useState<ConnectionCardInfo | null>(null);
-  const [connection, setConnection] = useState<EbayConnectionSummary | null>(null);
+  const [info, setInfo] = useState<EbayConnectionInfo | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [discovery, setDiscovery] = useState<EbayConnectionDiscoveryResult | null>(null);
-  const [discovering, setDiscovering] = useState(false);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const [setupForm, setSetupForm] = useState<EbaySetupForm>(EMPTY_SETUP_FORM);
-  const [locationForm, setLocationForm] = useState<EbayLocationForm>(EMPTY_LOCATION_FORM);
-  const [saving, setSaving] = useState(false);
-  const [savingLocation, setSavingLocation] = useState(false);
-  const [locationError, setLocationError] = useState<string | null>(null);
-  const [disconnecting, setDisconnecting] = useState(false);
-  const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [setupForm, setSetupForm] = useState<SetupForm>(EMPTY_SETUP);
+  const [locationForm, setLocationForm] = useState<LocationForm>(EMPTY_LOCATION);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       setLoading(true);
-      setLoadError(null);
-      setDiscoveryError(null);
+      setError(null);
+      setDiscovery(null);
       try {
         const result = await getEbayConnection();
         if (cancelled) return;
-        setInfo({
-          appConfigured: result.appConfigured,
-          appIssue: result.appIssue,
-          missingEnvVars: result.missingEnvVars,
-          legacy: result.legacy,
-        });
-        setConnection(result.connection);
-        setDiscovery(null);
-        setSetupForm(formFromSummary(result.connection));
-        setLoading(false);
-
+        setInfo(result);
+        setSetupForm(setupFormFrom(result.connection));
+        const status = result.connection?.status;
         if (
-          result.appConfigured &&
-          needsEbayConnectionSetupDiscovery(result.connection)
+          !result.appConfigured ||
+          result.setupComplete ||
+          (status !== "connected" && status !== "needs_setup")
         ) {
-          setDiscovering(true);
-          try {
-            const found = await discoverEbayConnection();
-            if (cancelled) return;
-            setConnection(found.summary);
-            setDiscovery(found);
-            setSetupForm((previous) => formFromDiscovery(previous, found));
-          } catch (error) {
-            if (cancelled) return;
-            if (isReconnectRequiredRequestError(error)) {
-              setConnection(markConnectionReconnectRequired);
-              setDiscovery(null);
-              setDiscoveryError(null);
-            } else {
-              setDiscoveryError(errorMessage(error, "Could not check your eBay setup."));
-            }
-          } finally {
-            if (!cancelled) setDiscovering(false);
-          }
+          return;
         }
-      } catch (error) {
+        setPending("discover");
+        const found = await discoverEbayConnection();
         if (cancelled) return;
-        setLoadError(errorMessage(error, "Could not load your eBay connection."));
-        setLoading(false);
+        setInfo((current) => updateInfo(current, found.connection));
+        setDiscovery(found);
+        setSetupForm(setupFormFrom(found.connection));
+      } catch (loadError) {
+        if (!cancelled) {
+          if (reconnectError(loadError)) setInfo(withReconnect);
+          else setError(errorMessage(loadError, "Could not load your eBay connection."));
+        }
+      } finally {
+        if (!cancelled) {
+          setPending(null);
+          setLoading(false);
+        }
       }
     })();
     return () => {
@@ -263,205 +295,129 @@ export function EbayConnectionCard() {
     };
   }, [reloadKey]);
 
-  function updateSetupForm(patch: Partial<EbaySetupForm>) {
-    setSetupForm((current) => ({ ...current, ...patch }));
+  const connection = info?.connection ?? null;
+  const setupComplete = isEbayConnectionSetupComplete(connection);
+
+  function applyDiscovery(result: EbayConnectionDiscoveryResult) {
+    setInfo((current) => updateInfo(current, result.connection));
+    setDiscovery(result);
+    setSetupForm(setupFormFrom(result.connection));
   }
 
-  function updateLocationForm(patch: Partial<EbayLocationForm>) {
-    setLocationForm((current) => ({ ...current, ...patch }));
-  }
-
-  async function handleDiscover() {
-    if (discovering) return;
-    setDiscovering(true);
-    setDiscoveryError(null);
-    setActionError(null);
-    setSuccessMessage(null);
+  async function perform(kind: Pending, action: () => Promise<void>, fallback: string) {
+    if (pending) return;
+    setPending(kind);
+    setError(null);
     try {
-      const result = await discoverEbayConnection();
-      setConnection(result.summary);
-      setDiscovery(result);
-      setSetupForm((previous) => formFromDiscovery(previous, result));
-      setSuccessMessage(
-        isEbayConnectionSetupComplete(result.summary)
-          ? "eBay connection checked. Setup is complete."
-          : "eBay connection checked. Finish setup below.",
-      );
-      toast.success("eBay connection checked");
-    } catch (error) {
-      const message = errorMessage(error, "Could not check your eBay connection.");
-      if (isReconnectRequiredRequestError(error)) {
-        setConnection(markConnectionReconnectRequired);
+      await action();
+    } catch (actionError) {
+      if (kind === "discover" && reconnectError(actionError)) {
+        setInfo(withReconnect);
         setDiscovery(null);
-        setDiscoveryError(null);
-        toast.error("Reconnect required", { description: message });
-        return;
+      } else {
+        setError(errorMessage(actionError, fallback));
       }
-      setDiscoveryError(message);
-      toast.error("Could not re-check eBay", { description: message });
     } finally {
-      setDiscovering(false);
+      setPending(null);
     }
   }
 
-  async function handleSaveSetup() {
-    if (!connection || saving) return;
-    const patch = buildEbaySetupPatch(setupForm, discovery, connection);
+  function handleDiscover() {
+    void perform(
+      "discover",
+      async () => {
+        applyDiscovery(await discoverEbayConnection());
+      },
+      "Could not check your eBay connection.",
+    );
+  }
+
+  function handleSaveSetup() {
+    if (!discovery) return;
+    const patch = buildEbaySetupPatch(setupForm, discovery);
     if (Object.keys(patch).length === 0) {
-      setActionError(
+      setError(
         "Re-check eBay to load your policies and warehouse location before saving.",
       );
       return;
     }
-    setSaving(true);
-    setActionError(null);
-    setSuccessMessage(null);
-    try {
-      const result = await updateEbayConnection(patch);
-      setConnection(result.connection);
-      setDiscovery((current) =>
-        current
-          ? {
-              ...current,
-              summary: result.connection,
-              status: result.connection.status,
-              missingFields: missingEbaySetupFields(result.connection),
-            }
-          : current,
-      );
-      setSetupForm(formFromSummary(result.connection));
-      setSuccessMessage(
-        isEbayConnectionSetupComplete(result.connection)
-          ? "eBay setup saved. Your account is ready to publish."
-          : "eBay setup saved. Finish the remaining selections to complete setup.",
-      );
-      toast.success("eBay setup saved");
-    } catch (error) {
-      const message = errorMessage(error, "Could not save eBay setup.");
-      setActionError(message);
-      toast.error("Could not save eBay setup", { description: message });
-    } finally {
-      setSaving(false);
-    }
+    void perform(
+      "setup",
+      async () => {
+        const result = await updateEbayConnection(patch);
+        setInfo((current) =>
+          updateInfo(current, result.connection, result.setupComplete),
+        );
+        setDiscovery((current) =>
+          current ? { ...current, connection: result.connection } : current,
+        );
+        setSetupForm(setupFormFrom(result.connection));
+      },
+      "Could not save eBay setup.",
+    );
   }
 
-  async function handleLocationSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleLocationSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingLocation) return;
-    setSavingLocation(true);
-    setLocationError(null);
-    setActionError(null);
-    setSuccessMessage(null);
     const name = locationForm.name.trim();
-    try {
-      const result = await createEbayMerchantLocation({
-        ...(name ? { name } : {}),
-        phone: locationForm.phone.trim(),
-        addressLine1: locationForm.addressLine1.trim(),
-        city: locationForm.city.trim(),
-        stateOrProvince: locationForm.stateOrProvince.trim(),
-        postalCode: locationForm.postalCode.trim(),
-        country: locationForm.country.trim().toUpperCase(),
-      });
-      setConnection(result.summary);
-      setDiscovery(result);
-      setSetupForm((previous) => formFromDiscovery(previous, result));
-      setLocationForm(EMPTY_LOCATION_FORM);
-      setSuccessMessage("Warehouse location saved.");
-      toast.success("eBay warehouse location saved");
-    } catch (error) {
-      setLocationError(
-        errorMessage(error, "Could not save your eBay warehouse location."),
-      );
-    } finally {
-      setSavingLocation(false);
-    }
+    void perform(
+      "location",
+      async () => {
+        applyDiscovery(
+          await createEbayMerchantLocation({
+            ...locationForm,
+            name: name || undefined,
+            country: locationForm.country.trim().toUpperCase(),
+          }),
+        );
+        setLocationForm(EMPTY_LOCATION);
+      },
+      "Could not save your eBay warehouse location.",
+    );
   }
 
-  async function handleDisconnect() {
-    if (disconnecting) return;
-    setDisconnecting(true);
-    setActionError(null);
-    try {
-      const result = await disconnectEbayConnection();
-      setConnection(result.connection);
-      setDiscovery(null);
-      setDiscoveryError(null);
-      setLocationError(null);
-      setSetupForm(EMPTY_SETUP_FORM);
-      setLocationForm(EMPTY_LOCATION_FORM);
-      setSuccessMessage("eBay account disconnected.");
-      toast.success("eBay account disconnected");
-    } catch (error) {
-      const message = errorMessage(error, "Could not disconnect your eBay account.");
-      setActionError(message);
-      toast.error("Could not disconnect eBay", { description: message });
-    } finally {
-      setDisconnecting(false);
-      setDisconnectOpen(false);
-    }
+  function handleDisconnect() {
+    void perform(
+      "disconnect",
+      async () => {
+        await disconnectEbayConnection();
+        setInfo((current) => updateInfo(current, null, false));
+        setDiscovery(null);
+        setSetupForm(EMPTY_SETUP);
+        setLocationForm(EMPTY_LOCATION);
+      },
+      "Could not disconnect your eBay account.",
+    );
   }
 
   const disconnectDialog =
     connection && connection.status !== "disconnected" ? (
-      <AlertDialog
-        open={disconnectOpen}
-        onOpenChange={(open) => {
-          if (!disconnecting) setDisconnectOpen(open);
-        }}
-      >
+      <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button
-            variant="secondary"
-            disabled={disconnecting}
-            data-testid="ebay-disconnect-open"
-          >
-            <Unlink className="size-4" /> Disconnect
+          <Button variant="secondary" disabled={pending !== null}>
+            Disconnect
           </Button>
         </AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogTitle>Disconnect eBay account?</AlertDialogTitle>
           <AlertDialogDescription>
             FlipKit will stop syncing listings and publishing to{" "}
-            {connectionIdentityText(connection)}. You can reconnect at any time.
+            {connectionName(connection)}. You can reconnect at any time.
           </AlertDialogDescription>
           <AlertDialogFooter>
-            <AlertDialogCancelButton disabled={disconnecting}>
-              Cancel
-            </AlertDialogCancelButton>
-            <AlertDialogActionButton
-              destructive
-              disabled={disconnecting}
-              onClick={(event) => {
-                event.preventDefault();
-                void handleDisconnect();
-              }}
-              data-testid="ebay-disconnect-confirm"
-            >
-              {disconnecting ? "Disconnecting…" : "Disconnect eBay"}
+            <AlertDialogCancelButton>Cancel</AlertDialogCancelButton>
+            <AlertDialogActionButton destructive onClick={handleDisconnect}>
+              Disconnect eBay
             </AlertDialogActionButton>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     ) : null;
 
-  const setupComplete = isEbayConnectionSetupComplete(connection);
-  const connectPrompt = (
-    <EbayConnectPrompt legacy={Boolean(info?.legacy)} lastConnection={connection} />
-  );
-
   let body: ReactNode;
   if (loading) {
-    body = (
-      <div className="space-y-3">
-        <LoadingStatus label="Loading eBay connection" />
-        <div className="space-y-3" aria-hidden="true">
-          <Skeleton className="h-5 w-52" />
-          <Skeleton className="h-20 w-full" />
-        </div>
-      </div>
-    );
-  } else if (loadError) {
+    body = <LoadingStatus label="Loading eBay connection" />;
+  } else if (!info) {
     body = (
       <Notice
         tone="danger"
@@ -476,136 +432,225 @@ export function EbayConnectionCard() {
           </Button>
         }
       >
-        {loadError}
+        {error}
       </Notice>
     );
-  } else if (info && !info.appConfigured) {
+  } else if (!info.appConfigured) {
     body = (
-      <div className="space-y-3" data-testid="ebay-config-missing">
+      <div className="space-y-3">
         <Notice tone="warning" title="eBay app setup is incomplete on this deployment">
-          <p>
-            eBay app setup on this deployment is incomplete. Add the missing server
-            settings, then redeploy before connecting an eBay account.
-          </p>
-          {info.appIssue ? <p className="mt-1">{info.appIssue}</p> : null}
+          Add the missing server settings, then redeploy before connecting an eBay
+          account.
         </Notice>
         {info.missingEnvVars.length > 0 ? (
-          <div>
-            <p className="text-[11px] font-extrabold tracking-[0.14em] text-muted uppercase">
-              Missing server settings
-            </p>
-            <EbayEnvVarList envVars={info.missingEnvVars} />
-          </div>
+          <EbayEnvVarList envVars={info.missingEnvVars} />
         ) : null}
       </div>
     );
   } else if (!connection || connection.status === "disconnected") {
-    body = connectPrompt;
+    body = (
+      <div className="space-y-3">
+        <p className="text-sm text-muted">
+          Approve access on eBay to connect your seller account.
+        </p>
+        <Button asChild>
+          <a href={EBAY_OAUTH_START_HREF}>
+            <Link2 className="size-4" />
+            Connect eBay
+          </a>
+        </Button>
+      </div>
+    );
   } else if (connection.status === "reconnect_required") {
     body = (
-      <div className="space-y-4" data-testid="ebay-reconnect">
+      <div className="space-y-4">
         <EbayConnectionIdentity connection={connection} />
         <Notice tone="warning" title="Reconnect your eBay account">
-          eBay authorization expired or was revoked. Reconnect your eBay account to keep
-          syncing listings and publishing.
+          eBay authorization expired or was revoked. Reconnect to keep syncing listings
+          and publishing.
         </Notice>
         <div className="flex flex-wrap gap-2">
-          <Button asChild variant="default">
-            <a href={EBAY_OAUTH_START_HREF}>
-              <RefreshCw className="size-4" /> Reconnect eBay
-            </a>
+          <Button asChild>
+            <a href={EBAY_OAUTH_START_HREF}>Reconnect eBay</a>
           </Button>
           {disconnectDialog}
         </div>
       </div>
     );
-  } else if (
-    connection.status === "connected" ||
-    connection.status === "pending_opt_in" ||
-    connection.status === "needs_setup"
-  ) {
+  } else {
     const paymentPolicies = discovery?.paymentPolicies ?? [];
     const returnPolicies = discovery?.returnPolicies ?? [];
     const fulfillmentPolicies = discovery?.fulfillmentPolicies ?? [];
+    const freeShippingPolicies = fulfillmentPolicies.filter(
+      (option) => option.freeShipping,
+    );
     const locations = discovery?.locations ?? [];
+    const missingPolicyType =
+      paymentPolicies.length === 0 ||
+      returnPolicies.length === 0 ||
+      fulfillmentPolicies.length === 0;
+    const policyFields: [SetupField, string, string, PolicyOption[]][] = [
+      ["paymentPolicyId", "Payment policy", "Select a payment policy", paymentPolicies],
+      ["returnPolicyId", "Return policy", "Select a return policy", returnPolicies],
+      [
+        "fulfillmentPolicyId",
+        "Shipping policy (buyer-pays)",
+        "Select a shipping policy",
+        fulfillmentPolicies,
+      ],
+    ];
+    if (freeShippingPolicies.length > 0 || connection.freeShippingFulfillmentPolicyId) {
+      policyFields.push([
+        "freeShippingFulfillmentPolicyId",
+        "Free-shipping policy (optional)",
+        "No free-shipping policy",
+        freeShippingPolicies,
+      ]);
+    }
+
     body = (
-      <div className="space-y-4" data-testid="ebay-connected">
+      <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <EbayConnectionIdentity connection={connection} />
-          {setupComplete ? (
-            <Badge tone="green">Setup complete</Badge>
-          ) : connection.status === "pending_opt_in" ? (
-            <Badge tone="amber">Policies pending</Badge>
-          ) : (
-            <Badge tone="amber">Setup needed</Badge>
-          )}
+          <Badge tone={setupComplete ? "green" : "amber"}>
+            {setupComplete ? "Setup complete" : "Setup needed"}
+          </Badge>
         </div>
 
-        {discoveryError ? (
-          <Notice tone="danger" compact title="Could not check eBay setup">
-            {discoveryError}
-          </Notice>
-        ) : null}
+        {setupComplete ? null : (
+          <div className="space-y-4">
+            {discovery?.message ? (
+              <p className="text-xs text-muted">{discovery.message}</p>
+            ) : null}
+            {pending === "discover" ? (
+              <LoadingStatus label="Checking your eBay policies and locations" />
+            ) : null}
+            {discovery ? (
+              <>
+                <div className="space-y-4 rounded-2xl border border-line bg-canvas/40 p-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {policyFields.map(([key, label, placeholder, options]) => (
+                      <SelectField
+                        key={key}
+                        id={`ebay-${key}`}
+                        label={label}
+                        placeholder={placeholder}
+                        options={policyOptions(options)}
+                        value={setupForm[key]}
+                        onChange={(value) =>
+                          setSetupForm((form) => ({ ...form, [key]: value }))
+                        }
+                        disabled={pending !== null}
+                      />
+                    ))}
+                  </div>
+                  {missingPolicyType ? (
+                    <p className="text-xs text-muted">
+                      Missing a policy? Manage them in{" "}
+                      <a
+                        href={EBAY_BUSINESS_POLICIES_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-forest underline underline-offset-4"
+                      >
+                        eBay Seller Hub → Business policies
+                      </a>
+                      , then re-check.
+                    </p>
+                  ) : null}
+                </div>
 
-        {setupComplete ? (
-          <div className="space-y-4" data-testid="ebay-connected-complete">
-            <dl className="grid gap-3 rounded-2xl border border-line bg-canvas/40 p-4 sm:grid-cols-2">
-              <SummaryItem
-                label="Payment policy"
-                value={policyDisplay(paymentPolicies, connection.paymentPolicyId)}
-              />
-              <SummaryItem
-                label="Return policy"
-                value={policyDisplay(returnPolicies, connection.returnPolicyId)}
-              />
-              <SummaryItem
-                label="Shipping policy"
-                value={policyDisplay(fulfillmentPolicies, connection.fulfillmentPolicyId)}
-              />
-              {connection.freeShippingFulfillmentPolicyId ? (
-                <SummaryItem
-                  label="Free-shipping policy"
-                  value={policyDisplay(
-                    fulfillmentPolicies,
-                    connection.freeShippingFulfillmentPolicyId,
+                <div className="space-y-4 rounded-2xl border border-line bg-canvas/40 p-4">
+                  {locations.length > 0 ? (
+                    <SelectField
+                      id="ebay-merchant-location"
+                      label="Merchant location"
+                      placeholder="Select a warehouse location"
+                      options={locations.map((location) => ({
+                        value: location.key,
+                        label: location.name || location.key,
+                      }))}
+                      value={setupForm.merchantLocationKey}
+                      onChange={(merchantLocationKey) =>
+                        setSetupForm((form) => ({ ...form, merchantLocationKey }))
+                      }
+                      disabled={pending !== null}
+                    />
+                  ) : connection.merchantLocationKey ? (
+                    <p className="text-xs text-muted">
+                      Using saved location:{" "}
+                      {connection.merchantLocationName || connection.merchantLocationKey}
+                    </p>
+                  ) : (
+                    <form className="space-y-4" onSubmit={handleLocationSubmit}>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {LOCATION_FIELDS.map(([key, label, autoComplete, maxLength]) => (
+                          <Field
+                            key={key}
+                            label={label}
+                            htmlFor={`ebay-location-${key}`}
+                            className={
+                              key === "addressLine1" ? "sm:col-span-2" : undefined
+                            }
+                          >
+                            <Input
+                              id={`ebay-location-${key}`}
+                              type={key === "phone" ? "tel" : undefined}
+                              value={locationForm[key]}
+                              onChange={(event) =>
+                                setLocationForm((form) => ({
+                                  ...form,
+                                  [key]: event.target.value,
+                                }))
+                              }
+                              autoComplete={autoComplete}
+                              required={key !== "name"}
+                              maxLength={maxLength}
+                              placeholder={
+                                key === "name" ? "FlipKit Warehouse" : undefined
+                              }
+                              disabled={pending === "location"}
+                            />
+                          </Field>
+                        ))}
+                      </div>
+                      <Button
+                        type="submit"
+                        loading={pending === "location"}
+                        disabled={pending !== null}
+                      >
+                        Save warehouse location
+                      </Button>
+                    </form>
                   )}
-                />
-              ) : null}
-              <SummaryItem
-                label="Warehouse location"
-                value={locationDisplay(connection, locations)}
-              />
-            </dl>
-            <div className="flex flex-wrap gap-2">
-              <EbayRecheckButton
-                discovering={discovering}
-                onRecheck={() => void handleDiscover()}
-              />
-              {disconnectDialog}
-            </div>
+                </div>
+              </>
+            ) : null}
           </div>
-        ) : (
-          <EbayConnectionSetupPanel
-            connection={connection}
-            discovery={discovery}
-            setupForm={setupForm}
-            locationForm={locationForm}
-            discovering={discovering}
-            saving={saving}
-            savingLocation={savingLocation}
-            locationError={locationError}
-            onSetupFormChange={updateSetupForm}
-            onLocationFormChange={updateLocationForm}
-            onDiscover={() => void handleDiscover()}
-            onSaveSetup={() => void handleSaveSetup()}
-            onLocationSubmit={(event) => void handleLocationSubmit(event)}
-            disconnectAction={disconnectDialog}
-          />
         )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            onClick={handleDiscover}
+            loading={pending === "discover"}
+            disabled={pending !== null}
+          >
+            Re-check eBay
+          </Button>
+          {setupComplete ? null : (
+            <Button
+              variant="default"
+              onClick={handleSaveSetup}
+              loading={pending === "setup"}
+              disabled={pending !== null || !discovery}
+            >
+              Save setup
+            </Button>
+          )}
+          {disconnectDialog}
+        </div>
       </div>
     );
-  } else {
-    body = connectPrompt;
   }
 
   return (
@@ -624,20 +669,15 @@ export function EbayConnectionCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {callbackNotice ? <EbayCallbackNoticeBanner notice={callbackNotice} /> : null}
-        {successMessage ? (
-          <div data-testid="ebay-success-notice">
-            <Notice tone="success" compact role="status">
-              {successMessage}
-            </Notice>
-          </div>
+        {callbackNotice ? (
+          <Notice tone={callbackNotice.tone} compact title={callbackNotice.title}>
+            {callbackNotice.message}
+          </Notice>
         ) : null}
-        {actionError ? (
-          <div data-testid="ebay-action-error">
-            <Notice tone="danger" compact role="alert">
-              {actionError}
-            </Notice>
-          </div>
+        {error && info ? (
+          <Notice tone="danger" compact title="eBay request failed">
+            {error}
+          </Notice>
         ) : null}
         {body}
       </CardContent>

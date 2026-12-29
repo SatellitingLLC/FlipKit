@@ -18,15 +18,15 @@ export type CapturePhotoInput = {
   fileName: string;
 };
 
-export const MAX_INITIAL_TITLE_LENGTH = MAX_INVENTORY_TITLE_LENGTH;
+const MAX_INITIAL_TITLE_LENGTH = MAX_INVENTORY_TITLE_LENGTH;
 /** Matches the capture_hint DB/schema limit. */
 export const MAX_CAPTURE_HINT_LENGTH = 240;
 
-export function clampCaptureHint(hint: string): string {
+function clampCaptureHint(hint: string): string {
   return hint.trim().slice(0, MAX_CAPTURE_HINT_LENGTH);
 }
 
-export function initialItemTitle(hint: string): string {
+function initialItemTitle(hint: string): string {
   const trimmed = hint.trim();
   if (!trimmed) return "Untitled item";
   const clamped = trimmed.slice(0, MAX_INITIAL_TITLE_LENGTH).trim();

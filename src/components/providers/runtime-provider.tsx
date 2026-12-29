@@ -117,7 +117,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function RuntimeSplash() {
+function RuntimeSplash() {
   return (
     <main className="flex min-h-dvh items-center justify-center bg-forest text-paper">
       <div className="flex flex-col items-center gap-4">

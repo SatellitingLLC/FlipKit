@@ -46,6 +46,10 @@ beforeEach(() => {
   });
 });
 
+function post(name: string, body = "{}"): Request {
+  return new Request(`https://app.example/api/${name}`, { method: "POST", body });
+}
+
 describe("paid/external route rate limiting", () => {
   for (const [name, handler, bucket] of routes) {
     it(`${name} returns 429 with Retry-After when the per-user quota is exhausted`, async () => {
@@ -53,12 +57,7 @@ describe("paid/external route rate limiting", () => {
         data: [{ allowed: false, retry_after_seconds: 120, remaining: 0 }],
         error: null,
       });
-      const response = await handler(
-        new Request(`https://app.example/api/${name}`, {
-          method: "POST",
-          body: "{}",
-        }),
-      );
+      const response = await handler(post(name));
       expect(response.status).toBe(429);
       expect(response.headers.get("retry-after")).toBe("120");
       expect(await response.json()).toEqual({
@@ -79,12 +78,7 @@ describe("paid/external route rate limiting", () => {
         data: null,
         error: { message: "rpc unavailable" },
       });
-      const response = await handler(
-        new Request(`https://app.example/api/${name}`, {
-          method: "POST",
-          body: "{}",
-        }),
-      );
+      const response = await handler(post(name));
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({
         error: { code: "RATE_LIMIT_UNAVAILABLE" },
@@ -96,12 +90,7 @@ describe("paid/external route rate limiting", () => {
         data: [{ allowed: true, retry_after_seconds: 0, remaining: 19 }],
         error: null,
       });
-      const response = await handler(
-        new Request(`https://app.example/api/${name}`, {
-          method: "POST",
-          body: "not-json",
-        }),
-      );
+      const response = await handler(post(name, "not-json"));
       expect(response.status).toBe(400);
       expect(mocks.rpc).toHaveBeenCalledTimes(1);
     });

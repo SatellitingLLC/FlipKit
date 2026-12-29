@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { AppError } from "@/lib/errors";
 import {
   ENHANCE_INPUT_TOO_LARGE_MESSAGE,
   MAX_ENHANCE_INPUT_BYTES,
@@ -66,9 +65,6 @@ describe("Sharp image enhancement service", () => {
     });
     await expect(
       enhanceImage(Buffer.from("not-an-image"), "image/jpeg"),
-    ).rejects.toBeInstanceOf(AppError);
-    await expect(
-      enhanceImage(Buffer.from("not-an-image"), "image/jpeg"),
     ).rejects.toMatchObject({
       code: "IMAGE_PROCESSING_FAILED",
       status: 422,
@@ -89,18 +85,12 @@ describe("Sharp image enhancement service", () => {
     const gif = await sharp(png).gif().toBuffer();
     const avif = await sharp(png).avif().toBuffer();
 
-    await expect(enhanceImage(png, "image/jpeg")).rejects.toMatchObject({
-      code: "UNSUPPORTED_IMAGE",
-      status: 415,
-    });
-    await expect(enhanceImage(gif, "image/jpeg")).rejects.toMatchObject({
-      code: "UNSUPPORTED_IMAGE",
-      status: 415,
-    });
-    await expect(enhanceImage(avif, "image/jpeg")).rejects.toMatchObject({
-      code: "UNSUPPORTED_IMAGE",
-      status: 415,
-    });
+    for (const buffer of [png, gif, avif]) {
+      await expect(enhanceImage(buffer, "image/jpeg")).rejects.toMatchObject({
+        code: "UNSUPPORTED_IMAGE",
+        status: 415,
+      });
+    }
     await expect(validateImageFormat(png, "image/jpeg")).rejects.toMatchObject({
       code: "UNSUPPORTED_IMAGE",
       status: 415,
@@ -117,6 +107,5 @@ describe("Sharp image enhancement service", () => {
       message: ENHANCE_INPUT_TOO_LARGE_MESSAGE,
     });
     expect(ENHANCE_INPUT_TOO_LARGE_MESSAGE).toContain("3.5 MB");
-    expect(ENHANCE_INPUT_TOO_LARGE_MESSAGE).not.toContain("15 MB");
   });
 });

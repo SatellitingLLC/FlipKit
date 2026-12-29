@@ -5,9 +5,8 @@ import type {
   StockPhotoProvider,
   StockPhotoRequest,
 } from "@/features/capture/stock-photos";
-import { getEbayConfig } from "@/lib/config/server";
 import { ProviderRequestError } from "@/lib/errors";
-import type { EbayServerConfig } from "./client";
+import type { EbayResearchConfig } from "./client";
 import { EbayRateLimitError, ebayErrorMessage, ebayFetch } from "./client";
 
 const MAX_QUERY_LENGTH = 100;
@@ -213,7 +212,7 @@ export class EbayStockPhotoProvider implements StockPhotoProvider {
   readonly id = "ebay_stock_photos";
   readonly label = "eBay product photos";
 
-  constructor(private readonly config: EbayServerConfig = getEbayConfig()) {}
+  constructor(private readonly config: EbayResearchConfig) {}
 
   async fetchStockPhotos(input: StockPhotoRequest): Promise<StockPhotoCandidate[]> {
     if (!Number.isFinite(input.limit)) return [];
@@ -246,7 +245,7 @@ export class EbayStockPhotoProvider implements StockPhotoProvider {
         );
       }
       throw new ProviderRequestError(
-        `eBay product photo search failed (${status}): ${ebayErrorMessage(data, "unexpected response", [this.config.clientSecret, this.config.refreshToken])}`,
+        `eBay product photo search failed (${status}): ${ebayErrorMessage(data, "unexpected response", [this.config.clientSecret])}`,
         502,
       );
     }

@@ -6,7 +6,7 @@ import type {
   MarketResearchProvider,
   ResearchInput,
 } from "@/features/research/types";
-import type { EbayServerConfig } from "./client";
+import type { EbayResearchConfig } from "./client";
 import { EbayRateLimitError, ebayErrorMessage, ebayFetch } from "./client";
 import { ProviderRequestError } from "@/lib/errors";
 
@@ -33,7 +33,7 @@ export class EbayBrowseResearchProvider implements MarketResearchProvider {
   readonly id = "ebay_browse";
   readonly label = "eBay Browse API";
 
-  constructor(private readonly config: EbayServerConfig) {}
+  constructor(private readonly config: EbayResearchConfig) {}
 
   async research(input: ResearchInput): Promise<MarketResearch> {
     // Keep queries concise; eBay search works best with brand + model + key nouns.
@@ -64,7 +64,7 @@ export class EbayBrowseResearchProvider implements MarketResearchProvider {
         );
       }
       throw new ProviderRequestError(
-        `eBay Browse research failed (${status}): ${ebayErrorMessage(data, "unexpected response", [this.config.clientSecret, this.config.refreshToken])}`,
+        `eBay Browse research failed (${status}): ${ebayErrorMessage(data, "unexpected response", [this.config.clientSecret])}`,
         502,
       );
     }

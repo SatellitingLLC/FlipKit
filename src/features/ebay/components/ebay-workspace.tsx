@@ -29,8 +29,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { EbayListingsResult, EbayListingSummary } from "../types";
-import { EbayCallbackNoticeBanner, useEbayCallbackNotice } from "./ebay-callback-notice";
-import { EbayConnectionCard, EbayEnvVarList } from "./ebay-connection-card";
+import {
+  EbayConnectionCard,
+  EbayEnvVarList,
+  useEbayCallbackNotice,
+} from "./ebay-connection-card";
 import { EbayListingDialog } from "./ebay-listing-dialog";
 
 type OriginFilter = "all" | "external" | "flipkit";
@@ -263,7 +266,14 @@ export function EbayWorkspace() {
       </div>
 
       {callbackNotice ? (
-        <EbayCallbackNoticeBanner notice={callbackNotice} className="mt-4" />
+        <Notice
+          tone={callbackNotice.tone}
+          compact
+          title={callbackNotice.title}
+          className="mt-4"
+        >
+          {callbackNotice.message}
+        </Notice>
       ) : null}
 
       {connectionIssueCode ? (

@@ -51,6 +51,12 @@ import { proxy } from "@/proxy";
 
 const ORIGIN = "https://app.flipkit.example";
 const PUBLIC_SHARE_TOKEN = "123e4567-e89b-42d3-a456-426614174000";
+const PUBLIC_PAGES = ["/login", "/privacy", "/ebay/callback?code=abc"];
+const PUBLIC_APIS = [
+  `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
+  `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
+  "/api/ebay/account-deletion",
+];
 
 beforeEach(() => {
   state.supabaseConfig = {
@@ -119,54 +125,34 @@ describe("proxy always-deployed Supabase auth gate", () => {
       error: { code: "UNAUTHORIZED" },
     });
 
-    for (const path of ["/ebay/callback?code=abc", "/privacy"]) {
-      const publicPage = new NextRequest(`${ORIGIN}${path}`);
-      const publicResponse = await proxy(publicPage);
-      expect(publicResponse.status).toBe(200);
+    for (const path of PUBLIC_PAGES) {
+      const publicPage = await proxy(new NextRequest(`${ORIGIN}${path}`));
+      expect(publicPage.status).toBe(200);
     }
-
-    for (const path of [
-      `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
-      `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
-      "/api/ebay/account-deletion",
-    ]) {
-      const publicApiRequest = new NextRequest(`${ORIGIN}${path}`);
-      const publicApiResponse = await proxy(publicApiRequest);
+    for (const path of PUBLIC_APIS) {
+      const publicApiResponse = await proxy(new NextRequest(`${ORIGIN}${path}`));
       expect(publicApiResponse.status).toBe(200);
     }
   });
 
   it("fails closed for API routes when Supabase configuration is missing while allowing public paths", async () => {
     state.supabaseConfig = null;
-    const apiRequest = new NextRequest(`${ORIGIN}/api/ebay/listings`);
-    const apiResponse = await proxy(apiRequest);
+    const apiResponse = await proxy(new NextRequest(`${ORIGIN}/api/ebay/listings`));
     expect(apiResponse.status).toBe(503);
     await expect(apiResponse.json()).resolves.toMatchObject({
       error: { code: "SUPABASE_NOT_CONFIGURED" },
     });
 
-    const publicRequest = new NextRequest(`${ORIGIN}/login`);
-    const publicResponse = await proxy(publicRequest);
-    expect(publicResponse.status).toBe(200);
-
-    for (const path of ["/ebay/callback", "/privacy"]) {
-      const callbackRequest = new NextRequest(`${ORIGIN}${path}`);
-      const callbackResponse = await proxy(callbackRequest);
-      expect(callbackResponse.status).toBe(200);
+    for (const path of PUBLIC_PAGES) {
+      const publicResponse = await proxy(new NextRequest(`${ORIGIN}${path}`));
+      expect(publicResponse.status).toBe(200);
     }
-
-    for (const path of [
-      `/api/public/share/${PUBLIC_SHARE_TOKEN}/ebay`,
-      `/api/public/share/${PUBLIC_SHARE_TOKEN}/facebook/photos/photo-1`,
-      "/api/ebay/account-deletion",
-    ]) {
-      const publicApiRequest = new NextRequest(`${ORIGIN}${path}`);
-      const publicApiResponse = await proxy(publicApiRequest);
+    for (const path of PUBLIC_APIS) {
+      const publicApiResponse = await proxy(new NextRequest(`${ORIGIN}${path}`));
       expect(publicApiResponse.status).toBe(200);
     }
 
-    const pageRequest = new NextRequest(`${ORIGIN}/inventory`);
-    const pageResponse = await proxy(pageRequest);
+    const pageResponse = await proxy(new NextRequest(`${ORIGIN}/inventory`));
     expect(pageResponse.status).toBe(307);
     expect(pageResponse.headers.get("location")).toBe(`${ORIGIN}/login?error=config`);
   });

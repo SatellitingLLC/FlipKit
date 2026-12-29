@@ -29,7 +29,7 @@ import {
   conditionGrades,
   type ConditionGrade,
 } from "@/features/condition/types";
-import { formatMoney, parseMoneyToCents } from "@/lib/format";
+import { centsToInput, formatMoney, parseMoneyToCents } from "@/lib/format";
 import { itemDetailsPatchSchema, type ItemDetailsPatch } from "@/lib/schemas";
 import {
   inventoryStatusMeta,
@@ -68,7 +68,7 @@ function formFromItem(item: InventoryItem): FormState {
     conditionSummary: item.conditionSummary,
     conditionNotes: item.conditionNotes,
     defects: [...item.defects],
-    costBasis: (item.costBasisCents / 100).toFixed(2),
+    costBasis: centsToInput(item.costBasisCents),
     status: item.status,
   };
 }

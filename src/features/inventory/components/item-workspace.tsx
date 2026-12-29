@@ -88,7 +88,7 @@ const PROCESSING_STAGE_LABELS: Record<string, string> = {
 };
 
 /** Turns a stored processing stage identifier into a readable pending-view label. */
-export function describeProcessingStage(stage: string | null): string | null {
+function describeProcessingStage(stage: string | null): string | null {
   if (!stage) return null;
   const normalized = stage.trim();
   if (!normalized) return null;

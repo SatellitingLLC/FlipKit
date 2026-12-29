@@ -1,7 +1,7 @@
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-export const MAX_IMAGE_DIMENSION = 1800;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 1800;
 /** Kept below the 4.5 MB platform request-body limit for the enhancement upload. */
-export const MAX_ENHANCE_UPLOAD_BYTES = Math.floor(3.5 * 1024 * 1024);
+const MAX_ENHANCE_UPLOAD_BYTES = Math.floor(3.5 * 1024 * 1024);
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 export type PreparedImage = {
@@ -12,7 +12,7 @@ export type PreparedImage = {
   mimeType: string;
 };
 
-export type EnhancedPhoto = {
+type EnhancedPhoto = {
   blob: Blob;
   width: number;
   height: number;

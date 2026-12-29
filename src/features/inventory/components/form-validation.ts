@@ -6,7 +6,7 @@ import {
 } from "@/features/listings/generation";
 import type { ListingDraft, ListingReadinessCheck } from "@/features/listings/types";
 import { hasShippingMeasurements } from "@/features/shipping/service";
-import { parseMoneyToCents } from "@/lib/format";
+import { centsToInput, parseMoneyToCents } from "@/lib/format";
 import { listingDraftSchema } from "@/lib/schemas";
 import type { InventoryItem } from "../types";
 
@@ -41,8 +41,8 @@ export function validatePricingInputs(
   };
 }
 
-export const MAX_PACKAGE_WEIGHT_OZ = 1120;
-export const MAX_PACKAGE_DIMENSION_IN = 108;
+const MAX_PACKAGE_WEIGHT_OZ = 1120;
+const MAX_PACKAGE_DIMENSION_IN = 108;
 
 // Re-export the single shared shipping-measurement guard so UI validation and the
 // shipping/pipeline/listing services cannot drift (preserves fragile=false semantics).
@@ -130,7 +130,7 @@ export function listingFormFromListing(listing: ListingDraft | null): ListingFor
   }
   return {
     title: listing.title,
-    price: (listing.priceCents / 100).toFixed(2),
+    price: centsToInput(listing.priceCents),
     conditionDescription: listing.conditionDescription,
     categoryPath: listing.categoryPath,
     categoryId: listing.categoryId,

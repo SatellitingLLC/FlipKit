@@ -180,9 +180,9 @@ describe("SupabasePhotoRepository save cleanup", () => {
       { ...saveInput, fileName: "vacation-original-private-name.jpg" },
       blob,
     );
+    expect(JSON.stringify(calls.upserts)).not.toContain("vacation-original");
     expect(saved.fileName).toBe("photo-1.jpg");
     expect(saved.storagePath).toBe("user-1/item-1/photo-1.jpg");
-    expect(JSON.stringify(calls.upserts)).not.toContain("vacation-original");
     expect(calls.upserts[0]).toMatchObject({
       file_name: "photo-1.jpg",
       storage_path: "user-1/item-1/photo-1.jpg",
@@ -225,33 +225,28 @@ describe("SupabasePhotoRepository metadata-only sort order updates", () => {
       storage_path: "user-1/item-1/photo-1.jpg",
       created_at: "2026-12-18T12:00:00.000Z",
     };
+    const chain = (): Record<string, unknown> => ({
+      eq(column: string, value: unknown) {
+        calls.push(`eq:${column}=${String(value)}`);
+        return chain();
+      },
+      select() {
+        calls.push("select");
+        return {
+          async maybeSingle() {
+            calls.push("maybeSingle");
+            return { data: row, error: null };
+          },
+        };
+      },
+    });
     const client = {
       from(table: string) {
         if (table !== "photos") throw new Error(`Unexpected table ${table}`);
         return {
           update(patch: unknown) {
             calls.push(`update:${JSON.stringify(patch)}`);
-            return {
-              eq(column: string, value: unknown) {
-                calls.push(`eq:${column}=${String(value)}`);
-                return {
-                  eq(nextColumn: string, nextValue: unknown) {
-                    calls.push(`eq:${nextColumn}=${String(nextValue)}`);
-                    return {
-                      select() {
-                        calls.push("select");
-                        return {
-                          async maybeSingle() {
-                            calls.push("maybeSingle");
-                            return { data: row, error: null };
-                          },
-                        };
-                      },
-                    };
-                  },
-                };
-              },
-            };
+            return chain();
           },
         };
       },

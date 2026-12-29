@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { withEbayReconnectMarking } from "@/app/api/ebay/_seller-route";
 import { SupabaseInventoryRepository } from "@/features/inventory/supabase-repository";
 import { SupabasePhotoRepository } from "@/features/photos/supabase-repository";
 import { groupPhotoSlots } from "@/features/photos/types";
@@ -23,25 +22,27 @@ export const SIGNED_URL_TTL_SECONDS = 15 * 60;
 
 function publishInProgressError(): AppError {
   return new AppError(
-    "A publish attempt is already in progress for this item. Wait for it to finish, then refresh and try again.",
-    { code: "EBAY_PUBLISH_IN_PROGRESS", status: 409 },
+    "A publish attempt is already in progress for this item. Try again shortly.",
+    {
+      code: "EBAY_PUBLISH_IN_PROGRESS",
+      status: 409,
+    },
   );
 }
 
 export async function POST(request: Request) {
   let supabase: SupabaseClient | null = null;
-  let claim: MarketplacePublication | null = null;
-  let claimUserId: string | null = null;
-  let claimItemId: string | null = null;
-  let previousPublication: MarketplacePublication | null = null;
+  let pendingClaim: {
+    claim: MarketplacePublication;
+    userId: string;
+    itemId: string;
+    previous: MarketplacePublication | null;
+  } | null = null;
   let imageUrls: string[] = [];
   try {
-    // Publishing always requires a server-verified user.
     const server = await requireServerUser();
     supabase = server.supabase;
     const { user } = server;
-    // Live eBay publishing uses the signed-in user's connected seller account
-    // (or the legacy allowlisted fallback) and fails closed when unavailable.
     const adapter = await resolveMarketplaceAdapterForUser(supabase, user);
     const body = await parseJsonBody(request, publishRequestSchema);
 
@@ -50,8 +51,6 @@ export async function POST(request: Request) {
     if (!item) throw new NotFoundError("Inventory item not found.");
 
     if (hasRecordedLivePublication(item.publication)) {
-      // Return authoritative persisted state instead of leaving the UI stuck on an
-      // already-recorded conflict; direct adapter republish remains a 409 guard.
       return jsonOk({
         publication: item.publication,
         item,
@@ -64,19 +63,20 @@ export async function POST(request: Request) {
       throw publishInProgressError();
     }
     const nextClaim = createPublishClaim(now);
-    const claimed = await claimItemForPublish(supabase, user.id, item, nextClaim, now);
-    if (!claimed) {
+    if (!(await claimItemForPublish(supabase, user.id, item, nextClaim, now))) {
       throw publishInProgressError();
     }
-    claim = nextClaim;
-    claimUserId = user.id;
-    claimItemId = item.id;
-    previousPublication = item.publication ?? null;
+    pendingClaim = {
+      claim: nextClaim,
+      userId: user.id,
+      itemId: item.id,
+      previous: item.publication ?? null,
+    };
 
     const photosRepo = new SupabasePhotoRepository(supabase, PHOTO_BUCKET);
     const photos = await photosRepo.listByItem(user.id, item.id);
-    const slots = groupPhotoSlots(photos).slice(0, 24);
-    const paths = slots
+    const paths = groupPhotoSlots(photos)
+      .slice(0, 24)
       .map((slot) => slot.display.storagePath)
       .filter((path): path is string => Boolean(path));
 
@@ -99,36 +99,31 @@ export async function POST(request: Request) {
         .filter((url): url is string => Boolean(url));
     }
 
-    const publication = await withEbayReconnectMarking(server, () =>
-      adapter.publish({
-        item: { ...item, listing: body.listing },
-        listing: body.listing,
-        imageUrls,
-      }),
-    );
+    const publication = await adapter.publish({
+      item: { ...item, listing: body.listing },
+      listing: body.listing,
+      imageUrls,
+    });
     // Drop the short-lived signed URLs immediately once the adapter has finished.
     imageUrls = [];
 
-    // The route is the sole persistence owner: persist authoritative publication and
-    // listed state on the server before responding.
     const lockedStatus = item.status === "sold" || item.status === "archived";
-    const nextStatus = lockedStatus ? item.status : "listed";
     const updated = await inventory.update(user.id, item.id, {
       publication,
       listing: { ...body.listing, status: "ready" },
       listingPriceCents: body.listing.priceCents,
-      status: nextStatus,
+      status: lockedStatus ? item.status : "listed",
     });
-    claim = null;
+    pendingClaim = null;
     return jsonOk({ publication, item: updated });
   } catch (error) {
-    if (claim && supabase && claimUserId && claimItemId) {
+    if (pendingClaim && supabase) {
       await releasePublishClaim(
         supabase,
-        claimUserId,
-        claimItemId,
-        claim,
-        previousPublication,
+        pendingClaim.userId,
+        pendingClaim.itemId,
+        pendingClaim.claim,
+        pendingClaim.previous,
       );
     }
     return jsonError(error);

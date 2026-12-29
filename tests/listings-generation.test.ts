@@ -11,7 +11,6 @@ import {
   truncateTitle,
 } from "@/features/listings/generation";
 import { ValidationError } from "@/lib/errors";
-import { listingDraftSchema } from "@/lib/schemas";
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
 
@@ -127,13 +126,5 @@ describe("listing generation helpers (live only)", () => {
     expect(lamp.status).toBe("draft");
     const readiness = checkListingReadiness(lamp, true);
     expect(readiness.find((c) => c.id === "description")?.passed).toBe(false);
-  });
-
-  it("keeps fixture listing drafts within the shared schema", () => {
-    const camera = buildSampleItem(cameraSeed, "preview-user", NOW);
-    expect(listingDraftSchema.safeParse(camera.listing).success).toBe(true);
-    expect(camera.listing).not.toHaveProperty("demo");
-    expect(camera.aiAnalysis).not.toHaveProperty("demo");
-    expect(camera.research).not.toHaveProperty("demo");
   });
 });

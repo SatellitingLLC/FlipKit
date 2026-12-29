@@ -10,7 +10,7 @@ export const conditionPreferences = ["auto", "new", "used"] as const;
 export type ConditionPreference = (typeof conditionPreferences)[number];
 
 /** Maximum stock/product photos added for the new-in-box flow. */
-export const MAX_STOCK_PHOTOS = 8;
+const MAX_STOCK_PHOTOS = 8;
 
 /** Maximum seller photos accepted by capture creation and background processing. */
 export const MAX_CAPTURE_PHOTOS = 12;
@@ -39,7 +39,7 @@ export function resolvedConditionPreference(
  * - stock_photos flow always treats the item as new in box.
  * - photo_only flow respects an explicit new/used preference; auto keeps AI's grade.
  */
-export type CaptureConditionContext = {
+type CaptureConditionContext = {
   stockPhotosEnabled?: boolean;
 };
 

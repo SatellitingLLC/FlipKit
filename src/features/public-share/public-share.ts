@@ -25,16 +25,14 @@ export function parsePublicSharePlatform(value: unknown): PublicSharePlatform | 
     : null;
 }
 
-export const publicSharePhotoRoleSchema = z.enum(photoRoles);
-
-export type PublicSharePhotoRole = z.infer<typeof publicSharePhotoRoleSchema>;
+const publicSharePhotoRoleSchema = z.enum(photoRoles);
 
 /**
  * Gallery-selected photo row returned by `get_public_item_share`. Photos are
  * already selected and ordered in SQL (stock first, then seller, capped at 10)
  * and never include storage paths. Unknown keys are stripped.
  */
-export const publicSharePhotoRowSchema = z.object({
+const publicSharePhotoRowSchema = z.object({
   id: z.string().min(1),
   role: publicSharePhotoRoleSchema,
   kind: z.enum(["stock", "user"]),
@@ -58,7 +56,7 @@ const legacyStringArraySchema = z.preprocess(
  */
 const publicShareListingSchema = listingDraftSchema.omit({ source: true });
 
-export const publicShareItemSchema = z.object({
+const publicShareItemSchema = z.object({
   title: z.string().min(1),
   sku: z.string(),
   brand: z.string(),
@@ -81,7 +79,7 @@ export const publicShareItemSchema = z.object({
   updatedAt: z.string().min(1),
 });
 
-export const publicShareRpcPayloadSchema = z.object({
+const publicShareRpcPayloadSchema = z.object({
   item: publicShareItemSchema,
   photos: z.array(publicSharePhotoRowSchema).max(10),
 });

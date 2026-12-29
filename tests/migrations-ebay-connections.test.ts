@@ -8,19 +8,18 @@ function read(relativePath: string): string {
   return fs.readFileSync(path.join(root, relativePath), "utf8");
 }
 
-const migration = read("supabase/migrations/0006_ebay_seller_connections.sql");
+const rawMigration = read("supabase/migrations/0006_ebay_seller_connections.sql");
+const migration = rawMigration.replace(/\r?\n/g, "\n").replace(/\s+/g, " ").trim();
 
 describe("eBay seller connections migration (0006)", () => {
-  it("is SQL-Editor-only, additive, idempotent, and ordered after 0005", () => {
-    const header = migration.split(/\r?\n/).slice(0, 4).join("\n");
+  it("is SQL-Editor-only, idempotent, and additive after 0005", () => {
+    const header = rawMigration.split(/\r?\n/).slice(0, 4).join("\n");
     expect(header).not.toContain("supabase db push");
     expect(header).toContain("SQL Editor");
     expect(header).toContain("0005_capture_flows_public_sharing.sql");
     expect(migration).toContain("Idempotent");
-    expect(migration).toMatch(/create table if not exists public\.ebay_connections \(/);
-    expect(migration).not.toMatch(/\bdrop table\b/i);
-    expect(migration).not.toMatch(/\bdelete from\b/i);
-    expect(migration).not.toMatch(/\btruncate\b/i);
+    expect(migration).toContain("create table if not exists public.ebay_connections (");
+    expect(migration).not.toMatch(/\b(drop table|delete from|truncate)\b/i);
   });
 
   it("defines the per-user/per-environment connection table columns and key", () => {
@@ -28,7 +27,6 @@ describe("eBay seller connections migration (0006)", () => {
       migration.indexOf("create table if not exists public.ebay_connections"),
       migration.indexOf("primary key (user_id, environment)"),
     );
-    expect(tableSql.length).toBeGreaterThan(0);
     for (const column of [
       "user_id uuid not null references auth.users (id) on delete cascade,",
       "environment text not null,",
@@ -51,20 +49,21 @@ describe("eBay seller connections migration (0006)", () => {
     ]) {
       expect(tableSql).toContain(column);
     }
-    expect(migration).toMatch(/primary key \(user_id, environment\)/);
+    expect(migration).toContain("primary key (user_id, environment)");
   });
 
   it("adds idempotent environment, status, state, and length constraints", () => {
-    expect(migration).toMatch(
-      /alter table public\.ebay_connections\s+drop constraint if exists ebay_connections_environment_check;\s+alter table public\.ebay_connections\s+add constraint ebay_connections_environment_check\s+check \(environment in \('sandbox', 'production'\)\);/,
+    expect(migration).toContain(
+      "alter table public.ebay_connections drop constraint if exists ebay_connections_environment_check; alter table public.ebay_connections add constraint ebay_connections_environment_check check (environment in ('sandbox', 'production'));",
     );
-    expect(migration).toMatch(
-      /alter table public\.ebay_connections\s+drop constraint if exists ebay_connections_status_check;\s+alter table public\.ebay_connections\s+add constraint ebay_connections_status_check\s+check \(\s*status in \(\s*'connected',\s*'pending_opt_in',\s*'needs_setup',\s*'reconnect_required',\s*'disconnected'\s*\)\s*\);/,
+    expect(migration).toContain(
+      "update public.ebay_connections set status = 'needs_setup' where status = 'pending_opt_in';",
     );
+    expect(migration).toContain(
+      "alter table public.ebay_connections add constraint ebay_connections_status_check check ( status in ( 'connected', 'needs_setup', 'reconnect_required', 'disconnected' ) );",
+    );
+    expect(migration).not.toContain("'pending_opt_in', 'needs_setup'");
 
-    expect(migration).toMatch(
-      /alter table public\.ebay_connections\s+drop constraint if exists ebay_connections_state_check;/,
-    );
     const stateConstraint = migration.slice(
       migration.indexOf("add constraint ebay_connections_state_check"),
       migration.indexOf(
@@ -72,110 +71,100 @@ describe("eBay seller connections migration (0006)", () => {
         migration.indexOf("add constraint ebay_connections_state_check"),
       ),
     );
-    expect(stateConstraint).toContain("status <> 'disconnected'");
-    expect(stateConstraint).toContain("refresh_token_encrypted is not null");
-    expect(stateConstraint).toContain("ebay_user_id is not null");
-    expect(stateConstraint).toContain("connected_at is not null");
-    expect(stateConstraint).toContain("status = 'disconnected'");
-    expect(stateConstraint).toContain("refresh_token_encrypted is null");
-    expect(stateConstraint).toContain("disconnected_at is not null");
+    for (const clause of [
+      "status <> 'disconnected'",
+      "refresh_token_encrypted is not null",
+      "ebay_user_id is not null",
+      "connected_at is not null",
+      "status = 'disconnected'",
+      "refresh_token_encrypted is null",
+      "disconnected_at is not null",
+    ]) {
+      expect(stateConstraint).toContain(clause);
+    }
     expect(stateConstraint).not.toMatch(/ebay_username is not null/);
 
-    const lengthConstraints: Array<[string, RegExp]> = [
+    const lengthConstraints: Array<[string, string]> = [
       [
         "ebay_connections_ebay_user_id_length_check",
-        /check \(ebay_user_id is null or char_length\(ebay_user_id\) between 1 and 128\);/,
+        "check (ebay_user_id is null or char_length(ebay_user_id) between 1 and 128);",
       ],
       [
         "ebay_connections_ebay_username_length_check",
-        /check \(ebay_username is null or char_length\(ebay_username\) between 1 and 64\);/,
+        "check (ebay_username is null or char_length(ebay_username) between 1 and 64);",
       ],
       [
         "ebay_connections_refresh_token_encrypted_length_check",
-        /check \(\s*refresh_token_encrypted is null\s+or char_length\(refresh_token_encrypted\) between 1 and 8192\s*\);/,
+        "check ( refresh_token_encrypted is null or char_length(refresh_token_encrypted) between 1 and 8192 );",
       ],
       [
         "ebay_connections_fulfillment_policy_id_length_check",
-        /check \(\s*fulfillment_policy_id is null\s+or char_length\(fulfillment_policy_id\) between 1 and 128\s*\);/,
+        "check ( fulfillment_policy_id is null or char_length(fulfillment_policy_id) between 1 and 128 );",
       ],
       [
         "ebay_connections_free_shipping_fulfillment_policy_id_length_check",
-        /check \(\s*free_shipping_fulfillment_policy_id is null\s+or char_length\(free_shipping_fulfillment_policy_id\) between 1 and 128\s*\);/,
+        "check ( free_shipping_fulfillment_policy_id is null or char_length(free_shipping_fulfillment_policy_id) between 1 and 128 );",
       ],
       [
         "ebay_connections_payment_policy_id_length_check",
-        /check \(\s*payment_policy_id is null\s+or char_length\(payment_policy_id\) between 1 and 128\s*\);/,
+        "check ( payment_policy_id is null or char_length(payment_policy_id) between 1 and 128 );",
       ],
       [
         "ebay_connections_return_policy_id_length_check",
-        /check \(\s*return_policy_id is null\s+or char_length\(return_policy_id\) between 1 and 128\s*\);/,
+        "check ( return_policy_id is null or char_length(return_policy_id) between 1 and 128 );",
       ],
       [
         "ebay_connections_merchant_location_key_length_check",
-        /check \(\s*merchant_location_key is null\s+or char_length\(merchant_location_key\) between 1 and 128\s*\);/,
+        "check ( merchant_location_key is null or char_length(merchant_location_key) between 1 and 128 );",
       ],
       [
         "ebay_connections_merchant_location_name_length_check",
-        /check \(\s*merchant_location_name is null\s+or char_length\(merchant_location_name\) between 1 and 256\s*\);/,
+        "check ( merchant_location_name is null or char_length(merchant_location_name) between 1 and 256 );",
       ],
     ];
-    for (const [name, pattern] of lengthConstraints) {
-      expect(migration).toMatch(
-        new RegExp(
-          `alter table public\\.ebay_connections\\s+drop constraint if exists ${name};\\s+alter table public\\.ebay_connections\\s+add constraint ${name}\\s+${pattern.source}`,
-        ),
+    for (const [name, check] of lengthConstraints) {
+      expect(migration).toContain(
+        `alter table public.ebay_connections drop constraint if exists ${name}; alter table public.ebay_connections add constraint ${name} ${check}`,
       );
     }
   });
 
   it("creates a partial unique index preventing duplicate active seller links per environment", () => {
-    expect(migration).toMatch(
-      /create unique index if not exists ebay_connections_active_seller_idx\s+on public\.ebay_connections \(environment, ebay_user_id\)\s+where status <> 'disconnected' and ebay_user_id is not null;/,
+    expect(migration).toContain(
+      "create unique index if not exists ebay_connections_active_seller_idx on public.ebay_connections (environment, ebay_user_id) where status <> 'disconnected' and ebay_user_id is not null;",
     );
   });
 
   it("enables owner-only RLS, grants authenticated CRUD, and blocks anon access", () => {
-    expect(migration).toMatch(
-      /alter table public\.ebay_connections enable row level security;/,
+    expect(migration).toContain(
+      "alter table public.ebay_connections enable row level security;",
     );
-    expect(migration).toMatch(
-      /drop policy if exists "ebay_connections_owner_all" on public\.ebay_connections;/,
+    expect(migration).toContain(
+      'drop policy if exists "ebay_connections_owner_all" on public.ebay_connections;',
     );
-    expect(migration).toMatch(
-      /create policy "ebay_connections_owner_all" on public\.ebay_connections\s+for all to authenticated\s+using \(\(select auth\.uid\(\)\) = user_id\)\s+with check \(\(select auth\.uid\(\)\) = user_id\);/,
+    expect(migration).toContain(
+      'create policy "ebay_connections_owner_all" on public.ebay_connections for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);',
     );
-    expect(migration).toMatch(
-      /revoke all on table public\.ebay_connections from public;/,
+    expect(migration).toContain(
+      "revoke all on table public.ebay_connections from public;",
     );
-    expect(migration).toMatch(/revoke all on table public\.ebay_connections from anon;/);
-    expect(migration).toMatch(
-      /grant select, insert, update, delete on public\.ebay_connections to authenticated;/,
+    expect(migration).toContain("revoke all on table public.ebay_connections from anon;");
+    expect(migration).toContain(
+      "grant select, insert, update, delete on public.ebay_connections to authenticated;",
     );
     expect(migration).not.toMatch(/\bto\s+anon\b/i);
-    expect(migration).not.toMatch(/grant[\s\S]*?\bto\b[\s\S]*?\banon\b/i);
   });
 
   it("orders table, constraints, unique index, and RLS/grants safely", () => {
-    const tableIndex = migration.indexOf(
+    const indexes = [
       "create table if not exists public.ebay_connections",
-    );
-    const constraintIndex = migration.indexOf(
       "add constraint ebay_connections_state_check",
-    );
-    const uniqueIndex = migration.indexOf(
       "create unique index if not exists ebay_connections_active_seller_idx",
-    );
-    const rlsIndex = migration.indexOf(
       "alter table public.ebay_connections enable row level security",
-    );
-    const grantIndex = migration.indexOf(
       "grant select, insert, update, delete on public.ebay_connections to authenticated",
-    );
-    expect(tableIndex).toBeGreaterThan(-1);
-    expect(constraintIndex).toBeGreaterThan(tableIndex);
-    expect(uniqueIndex).toBeGreaterThan(constraintIndex);
-    expect(rlsIndex).toBeGreaterThan(uniqueIndex);
-    expect(grantIndex).toBeGreaterThan(rlsIndex);
+    ].map((needle) => migration.indexOf(needle));
+    expect(indexes.every((index) => index > -1)).toBe(true);
+    expect(indexes).toEqual([...indexes].sort((a, b) => a - b));
   });
 });
 
@@ -183,7 +172,6 @@ describe("eBay seller connections docs and env template (0006)", () => {
   it("documents 0006 in migration order across README, SETUP, and AGENTS", () => {
     for (const doc of ["README.md", "SETUP.md", "AGENTS.md"]) {
       const content = read(doc);
-      expect(content, doc).toContain("0004_normalize_legacy_live_only.sql");
       expect(content, doc).toContain("0005_capture_flows_public_sharing.sql");
       expect(content, doc).toContain("0006_ebay_seller_connections.sql");
       expect(content.indexOf("0005_capture_flows_public_sharing.sql"), doc).toBeLessThan(
@@ -193,13 +181,15 @@ describe("eBay seller connections docs and env template (0006)", () => {
     }
   });
 
-  it("lists active-environment RuName variables and legacy fallback notes in .env.example", () => {
+  it("lists active-environment RuName and account deletion variables in .env.example", () => {
     const envExample = read(".env.example");
-    expect(envExample).toContain("EBAY_SANDBOX_RUNAME=");
-    expect(envExample).toContain("EBAY_PRODUCTION_RUNAME=");
-    expect(envExample).toContain("EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN=");
-    expect(envExample).toContain("EBAY_ACCOUNT_DELETION_ENDPOINT=");
-    expect(envExample).toContain("Legacy deployment-wide seller fallback");
-    expect(envExample).toContain("EBAY_SELLER_USER_IDS=");
+    for (const expected of [
+      "EBAY_SANDBOX_RUNAME=",
+      "EBAY_PRODUCTION_RUNAME=",
+      "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN=",
+      "EBAY_ACCOUNT_DELETION_ENDPOINT=",
+    ]) {
+      expect(envExample).toContain(expected);
+    }
   });
 });

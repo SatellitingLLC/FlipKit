@@ -1,30 +1,45 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { ebayEnvVarName, type EbayConfig } from "@/lib/config/server";
+import { ebayEnvVarName, type EbayEnvironment } from "@/lib/config/server";
 import { EbayReconnectRequiredError, ProviderRequestError } from "@/lib/errors";
 
-export type EbayServerConfig = EbayConfig;
+/** Runtime seller config built from a user's eBay connection row. */
+export type EbayServerConfig = {
+  environment: EbayEnvironment;
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+  fulfillmentPolicyId: string | null;
+  freeShippingFulfillmentPolicyId: string | null;
+  paymentPolicyId: string | null;
+  returnPolicyId: string | null;
+  merchantLocationKey: string | null;
+  marketplaceId: string;
+  tradingCompatibilityLevel: string;
+};
 
-export type EbayOAuthCredentialsConfig = Pick<
-  EbayConfig,
-  "environment" | "clientId" | "clientSecret"
->;
+export type EbayCredentials = {
+  environment: EbayEnvironment;
+  clientId: string | null;
+  clientSecret: string | null;
+};
 
-/** Scopes requested for the in-app seller OAuth connection. */
+export type EbayResearchConfig = EbayCredentials & { marketplaceId: string };
+
+export type EbayFetchConfig = EbayResearchConfig & { refreshToken?: string | null };
+
+export type EbayApiTarget = Pick<EbayServerConfig, "environment" | "marketplaceId">;
+
 export const EBAY_OAUTH_SCOPES = [
   "https://api.ebay.com/oauth/api_scope",
   "https://api.ebay.com/oauth/api_scope/sell.inventory",
   "https://api.ebay.com/oauth/api_scope/sell.account",
 ] as const;
 
-type CachedToken = {
-  token: string;
-  expiresAt: number;
-};
-
+type CachedToken = { token: string; expiresAt: number };
 const tokenCache = new Map<string, CachedToken>();
 
-function ebayHosts(environment: "production" | "sandbox") {
+export function ebayHosts(environment: EbayEnvironment) {
   const api =
     environment === "sandbox" ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
   return {
@@ -38,7 +53,7 @@ function ebayHosts(environment: "production" | "sandbox") {
   };
 }
 
-function requireOAuthCredentials(config: EbayOAuthCredentialsConfig): {
+function requireOAuthCredentials(config: EbayCredentials): {
   clientId: string;
   clientSecret: string;
 } {
@@ -51,28 +66,11 @@ function requireOAuthCredentials(config: EbayOAuthCredentialsConfig): {
   return { clientId: config.clientId, clientSecret: config.clientSecret };
 }
 
-function refreshTokenFingerprint(refreshToken: string): string {
-  return createHash("sha256").update(refreshToken, "utf8").digest("hex");
-}
-
-function userTokenCacheKey(
-  config: EbayOAuthCredentialsConfig,
-  refreshToken: string,
-): string {
-  return `user:${config.environment}:${config.clientId ?? ""}:${refreshTokenFingerprint(refreshToken)}`;
-}
-
-type EbayOAuthTokenHttpResult = {
-  response: Response;
-  parsed: Record<string, unknown>;
-  parsedOk: boolean;
-};
-
 export async function postEbayOAuthTokenRequest(
-  config: EbayOAuthCredentialsConfig,
+  config: EbayCredentials,
   body: URLSearchParams,
   networkErrorMessage: string,
-): Promise<EbayOAuthTokenHttpResult> {
+): Promise<{ response: Response; parsed: Record<string, unknown> }> {
   const { clientId, clientSecret } = requireOAuthCredentials(config);
   const basic = Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64");
   let response: Response;
@@ -90,22 +88,19 @@ export async function postEbayOAuthTokenRequest(
   } catch (error) {
     throw new ProviderRequestError(networkErrorMessage, 502, error);
   }
-
   const text = await response.text();
   let parsed: Record<string, unknown> = {};
-  let parsedOk = false;
   if (text.trim().length > 0) {
     try {
       const candidate = JSON.parse(text) as unknown;
       if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
         parsed = candidate as Record<string, unknown>;
-        parsedOk = true;
       }
     } catch {
       parsed = {};
     }
   }
-  return { response, parsed, parsedOk };
+  return { response, parsed };
 }
 
 function isInvalidRefreshGrant(parsed: Record<string, unknown>): boolean {
@@ -123,7 +118,7 @@ function isInvalidRefreshGrant(parsed: Record<string, unknown>): boolean {
 }
 
 async function requestToken(
-  config: EbayOAuthCredentialsConfig,
+  config: EbayCredentials,
   cacheKey: string,
   body: URLSearchParams,
   options: { forceRefresh?: boolean; grantType: "client_credentials" | "refresh_token" },
@@ -173,27 +168,26 @@ type EbayTokenOptions = { forceRefresh?: boolean };
 
 /** Application token for Buy/Browse API (client credentials grant). */
 export async function getEbayApplicationToken(
-  config: EbayServerConfig,
+  config: EbayCredentials,
   options?: EbayTokenOptions,
 ): Promise<string> {
-  const cacheKey = `app:${config.environment}:${config.clientId ?? ""}`;
-  const body = new URLSearchParams({
-    grant_type: "client_credentials",
-    scope: "https://api.ebay.com/oauth/api_scope",
-  });
-  return requestToken(config, cacheKey, body, {
-    forceRefresh: options?.forceRefresh,
-    grantType: "client_credentials",
-  });
+  return requestToken(
+    config,
+    `app:${config.environment}:${config.clientId ?? ""}`,
+    new URLSearchParams({
+      grant_type: "client_credentials",
+      scope: "https://api.ebay.com/oauth/api_scope",
+    }),
+    { forceRefresh: options?.forceRefresh, grantType: "client_credentials" },
+  );
 }
 
 /**
  * Requests a user access token from an explicit refresh token. Cache entries are
- * keyed by environment, client ID, and a SHA-256 fingerprint of the refresh token,
- * so reconnecting or switching sellers never reuses a stale token.
+ * keyed by environment, client ID, and a SHA-256 fingerprint of the refresh token.
  */
 export async function getEbayUserAccessToken(
-  config: EbayOAuthCredentialsConfig,
+  config: EbayCredentials,
   refreshToken: string,
   options?: EbayTokenOptions,
 ): Promise<string> {
@@ -203,25 +197,23 @@ export async function getEbayUserAccessToken(
       503,
     );
   }
-  const cacheKey = userTokenCacheKey(config, refreshToken);
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-  });
-  return requestToken(config, cacheKey, body, {
-    forceRefresh: options?.forceRefresh,
-    grantType: "refresh_token",
-  });
+  const fingerprint = createHash("sha256").update(refreshToken, "utf8").digest("hex");
+  return requestToken(
+    config,
+    `user:${config.environment}:${config.clientId ?? ""}:${fingerprint}`,
+    new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }),
+    { forceRefresh: options?.forceRefresh, grantType: "refresh_token" },
+  );
 }
 
-/** User token for Sell APIs, refreshed from the configured long-lived refresh token. */
+/** User token for Sell APIs, refreshed from the connection's refresh token. */
 export async function getEbayUserToken(
   config: EbayServerConfig,
   options?: EbayTokenOptions,
 ): Promise<string> {
   if (!config.refreshToken) {
     throw new ProviderRequestError(
-      `${ebayEnvVarName(config.environment, "REFRESH_TOKEN")} is not configured on the server.`,
+      "eBay seller refresh token is missing. Reconnect your eBay account in Settings.",
       503,
     );
   }
@@ -251,7 +243,7 @@ type EbayApiResponse = {
 };
 
 async function fetchEbayApiOnce(
-  config: Pick<EbayConfig, "environment" | "marketplaceId">,
+  config: EbayApiTarget,
   options: EbayApiRequestOptions,
   token: string,
 ): Promise<EbayApiResponse> {
@@ -278,7 +270,6 @@ async function fetchEbayApiOnce(
       error,
     );
   }
-
   const text = await response.text();
   let data: unknown = null;
   if (text.length > 0) {
@@ -302,7 +293,7 @@ export function requireEbayAccessToken(token: unknown): asserts token is string 
 
 /** Calls a Sell API endpoint with an explicitly supplied user access token. */
 export async function ebayFetchWithToken(
-  config: Pick<EbayConfig, "environment" | "marketplaceId">,
+  config: EbayApiTarget,
   token: string,
   options: EbayApiRequestOptions,
 ): Promise<EbayApiResponse> {
@@ -311,27 +302,23 @@ export async function ebayFetchWithToken(
 }
 
 export async function ebayFetch(
-  config: EbayServerConfig,
-  options: {
-    method: "GET" | "POST" | "PUT" | "DELETE";
-    path: string;
-    tokenKind: "app" | "user";
-    body?: unknown;
-  },
+  config: EbayFetchConfig,
+  options: EbayApiRequestOptions & { tokenKind: "app" | "user" },
 ): Promise<EbayApiResponse> {
   const token =
     options.tokenKind === "app"
       ? await getEbayApplicationToken(config)
-      : await getEbayUserToken(config);
+      : await getEbayUserAccessToken(config, config.refreshToken ?? "");
   const first = await fetchEbayApiOnce(config, options, token);
   if (first.status !== 401) return first;
 
   // A cached token can expire or be revoked server-side before its local expiry.
-  // Invalidate it, fetch a fresh token once, and retry the request once.
   const freshToken =
     options.tokenKind === "app"
       ? await getEbayApplicationToken(config, { forceRefresh: true })
-      : await getEbayUserToken(config, { forceRefresh: true });
+      : await getEbayUserAccessToken(config, config.refreshToken ?? "", {
+          forceRefresh: true,
+        });
   return fetchEbayApiOnce(config, options, freshToken);
 }
 
@@ -415,5 +402,3 @@ export function ebayApiError(
     502,
   );
 }
-
-export { ebayHosts };

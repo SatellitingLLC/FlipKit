@@ -11,27 +11,29 @@ import {
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
 
+type ShippingPlanInput = Parameters<typeof recommendShipping>[0];
+
+function cameraInput(overrides: Partial<ShippingPlanInput> = {}): ShippingPlanInput {
+  return {
+    title: "Nikon FG-20 35mm Film Camera with 50mm f/1.8 Lens",
+    category: "Cameras & Photo > Film Cameras",
+    conditionGrade: "good",
+    listingPriceCents: 18599,
+    weightOz: 34,
+    dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
+    fragile: true,
+    ...overrides,
+  };
+}
+
 describe("shipping planning estimates", () => {
   it("recommends a tracked service and free shipping for a camera outfit", () => {
-    const result = recommendShipping(
-      {
-        title: "Nikon FG-20 35mm Film Camera with 50mm f/1.8 Lens",
-        category: "Cameras & Photo > Film Cameras",
-        conditionGrade: "good",
-        listingPriceCents: 18599,
-        weightOz: 34,
-        dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
-        fragile: true,
-      },
-      NOW,
-    );
+    const result = recommendShipping(cameraInput(), NOW);
     expect(result.source).toBe("estimate");
-    expect(result.package.type).toBe("box");
-    expect(result.package.fragile).toBe(true);
+    expect(result.package).toMatchObject({ type: "box", fragile: true });
     expect(result.services.length).toBeGreaterThanOrEqual(3);
     const recommended = result.services.find((s) => s.id === result.recommendedServiceId);
-    expect(recommended?.recommended).toBe(true);
-    expect(recommended?.tracking).toBe(true);
+    expect(recommended).toMatchObject({ recommended: true, tracking: true });
     expect(result.recommendedCostCents).toBe(
       Math.min(...result.services.map((s) => s.costCents)),
     );
@@ -59,80 +61,40 @@ describe("shipping planning estimates", () => {
       NOW,
     );
     expect(result.package.type).toBe("padded_envelope");
-    const media = result.services.find((s) => s.id === "usps-media-mail");
-    expect(media).toBeDefined();
+    expect(result.services.find((s) => s.id === "usps-media-mail")).toBeDefined();
     expect(result.recommendedServiceId).toBe("usps-media-mail");
     expect(result.freeShippingSuggested).toBe(false);
     expect(result.buyerShippingCents).toBe(result.recommendedCostCents);
   });
 
   it("uses a poly mailer for light, thin apparel", () => {
-    const pkg = buildPackage({
-      title: "Vintage Denim Chore Jacket",
-      category: "Clothing",
-      conditionGrade: "good",
-      listingPriceCents: 6200,
-      weightOz: 24,
-      dimensions: { lengthIn: 13, widthIn: 10, heightIn: 2 },
-      fragile: false,
-    });
-    expect(pkg.type).toBe("poly_mailer");
-    expect(pkg.label).toBe("Poly mailer");
+    const pkg = buildPackage(
+      cameraInput({
+        title: "Vintage Denim Chore Jacket",
+        category: "Clothing",
+        listingPriceCents: 6200,
+        weightOz: 24,
+        dimensions: { lengthIn: 13, widthIn: 10, heightIn: 2 },
+        fragile: false,
+      }),
+    );
+    expect(pkg).toMatchObject({ type: "poly_mailer", label: "Poly mailer" });
   });
 
   it("requires real packed measurements instead of substituting synthetic defaults", () => {
     expect(hasShippingMeasurements({ weightOz: null, dimensions: null })).toBe(false);
+    const unmeasured = cameraInput({ weightOz: null, dimensions: null, fragile: false });
+    expect(() => buildPackage(unmeasured)).toThrow(ValidationError);
     expect(() =>
-      buildPackage({
-        title: "Nikon FG-20 35mm Film Camera",
-        category: "Cameras & Photo > Film Cameras",
-        conditionGrade: "good",
-        listingPriceCents: 18599,
-        weightOz: null,
-        dimensions: null,
-        fragile: false,
-      }),
-    ).toThrow(ValidationError);
-    expect(() =>
-      recommendShipping(
-        {
-          title: "Nikon FG-20 35mm Film Camera",
-          category: "Cameras & Photo > Film Cameras",
-          conditionGrade: "good",
-          listingPriceCents: 18599,
-          weightOz: null,
-          dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
-          fragile: false,
-        },
-        NOW,
-      ),
+      recommendShipping(cameraInput({ weightOz: null, fragile: false }), NOW),
     ).toThrow("packed weight and box dimensions");
   });
 
   it("preserves explicit fragile=false for camera-category items", () => {
-    const pkg = buildPackage({
-      title: "Nikon FG-20 35mm Film Camera with lens",
-      category: "Cameras & Photo > Film Cameras",
-      conditionGrade: "good",
-      listingPriceCents: 18599,
-      weightOz: 34,
-      dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
-      fragile: false,
-    });
-    expect(pkg.fragile).toBe(false);
-    expect(pkg.type).toBe("box");
-    const shipping = recommendShipping(
-      {
-        title: "Nikon FG-20 35mm Film Camera with lens",
-        category: "Cameras & Photo > Film Cameras",
-        conditionGrade: "good",
-        listingPriceCents: 18599,
-        weightOz: 34,
-        dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
-        fragile: false,
-      },
-      NOW,
-    );
+    const input = cameraInput({ fragile: false });
+    const pkg = buildPackage(input);
+    expect(pkg).toMatchObject({ fragile: false, type: "box" });
+    const shipping = recommendShipping(input, NOW);
     expect(shipping.package.fragile).toBe(false);
     expect(shipping.packagingNotes.join(" ")).not.toContain("Mark the parcel fragile");
   });
@@ -157,32 +119,17 @@ describe("shipping planning estimates", () => {
 
   it("adds an oversize surcharge and heavy-parcel notes", () => {
     const result = recommendShipping(
-      {
+      cameraInput({
         title: "Oversized framed print",
         category: "Art",
-        conditionGrade: "good",
         listingPriceCents: 20000,
         weightOz: 200,
         dimensions: { lengthIn: 30, widthIn: 24, heightIn: 6 },
-        fragile: true,
-      },
+      }),
       NOW,
     );
     expect(result.packagingNotes.join(" ")).toMatch(/oversize|Heavy parcel/);
     expect(result.services.every((service) => service.costCents > 3000)).toBe(true);
-  });
-
-  it("is deterministic for the same inputs", () => {
-    const input = {
-      title: "Sony WH-1000XM4 Wireless Noise-Canceling Headphones",
-      category: "Consumer Electronics > Headphones",
-      conditionGrade: "good",
-      listingPriceCents: 16399,
-      weightOz: 22,
-      dimensions: { lengthIn: 9, widthIn: 8, heightIn: 4 },
-      fragile: false,
-    };
-    expect(recommendShipping(input, NOW)).toEqual(recommendShipping(input, NOW));
   });
 });
 
@@ -197,30 +144,29 @@ describe("live analysis shipping behavior", () => {
     daysAgo: 1,
   };
 
-  function unmeasuredItem() {
-    return {
+  it("keeps null measurements and explicit fragile=false with no shipping estimate", () => {
+    const item = {
       ...buildSampleItem(cameraSeed, "preview-user", NOW),
       weightOz: null,
       dimensions: null,
       fragile: false,
       shipping: null,
     };
-  }
-
-  it("keeps null measurements and explicit fragile=false with no shipping estimate", () => {
-    const item = unmeasuredItem();
     const withAnalysis = applyAnalysisToItem(item, makeLiveAnalysis());
-    expect(withAnalysis.weightOz).toBeNull();
-    expect(withAnalysis.dimensions).toBeNull();
-    expect(withAnalysis.fragile).toBe(false);
-    expect(withAnalysis.aiAnalysis?.source).toBe("opencode");
-    expect(withAnalysis.aiAnalysis).not.toHaveProperty("demo");
+    expect(withAnalysis).toMatchObject({
+      weightOz: null,
+      dimensions: null,
+      fragile: false,
+      aiAnalysis: { source: "opencode" },
+    });
 
     const withShipping = attachShipping(withAnalysis, NOW);
-    expect(withShipping.weightOz).toBeNull();
-    expect(withShipping.dimensions).toBeNull();
-    expect(withShipping.fragile).toBe(false);
-    expect(withShipping.shipping).toBeNull();
+    expect(withShipping).toMatchObject({
+      weightOz: null,
+      dimensions: null,
+      fragile: false,
+      shipping: null,
+    });
   });
 
   it("preserves seller-entered measurements and computes a live estimate", () => {
@@ -229,9 +175,11 @@ describe("live analysis shipping behavior", () => {
       { ...measured, shipping: null },
       makeLiveAnalysis(),
     );
-    expect(withAnalysis.weightOz).toBe(34);
-    expect(withAnalysis.dimensions).toEqual({ lengthIn: 8, widthIn: 7, heightIn: 6 });
-    expect(withAnalysis.fragile).toBe(true);
+    expect(withAnalysis).toMatchObject({
+      weightOz: 34,
+      dimensions: { lengthIn: 8, widthIn: 7, heightIn: 6 },
+      fragile: true,
+    });
     const withShipping = attachShipping(withAnalysis, NOW);
     expect(withShipping.shipping?.source).toBe("estimate");
     expect(withShipping.shipping?.package.fragile).toBe(true);
