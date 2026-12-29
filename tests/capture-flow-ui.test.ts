@@ -38,8 +38,6 @@ describe("capture flow UI", () => {
   it("offers both capture flows, stock-photo toggle, and condition choices", () => {
     const page = source("src/app/(app)/inventory/new/page.tsx");
     expect(page).toContain("createPendingCapture");
-    expect(page).not.toContain("captureNewItem");
-    expect(page).not.toContain("CaptureProgress");
     expect(page).toContain('data-testid="capture-flow-stock_photos"');
     expect(page).toContain('data-testid="capture-flow-photo_only"');
     expect(page).toContain('aria-pressed={captureFlow === "stock_photos"}');

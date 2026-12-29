@@ -61,6 +61,37 @@ export class RateLimitError extends AppError {
   }
 }
 
+export const EBAY_NOT_CONNECTED_SETTINGS_MESSAGE =
+  "Connect an eBay seller account in Settings to continue.";
+export const EBAY_RECONNECT_REQUIRED_SETTINGS_MESSAGE =
+  "Reconnect your eBay seller account in Settings to continue.";
+
+export class EbayNotConnectedError extends AppError {
+  constructor(message = "Connect an eBay seller account to continue.") {
+    super(message, { code: "EBAY_NOT_CONNECTED", status: 409 });
+  }
+}
+
+export class EbaySetupIncompleteError extends AppError {
+  constructor(message = "Finish eBay seller setup to continue.") {
+    super(message, { code: "EBAY_SETUP_INCOMPLETE", status: 409 });
+  }
+}
+
+export class EbayReconnectRequiredError extends AppError {
+  constructor(message = "Reconnect your eBay seller account to continue.") {
+    super(message, { code: "EBAY_RECONNECT_REQUIRED", status: 409 });
+  }
+}
+
+export class EbayAccountAlreadyLinkedError extends AppError {
+  constructor(
+    message = "This eBay seller account is already linked to another FlipKit account.",
+  ) {
+    super(message, { code: "EBAY_ACCOUNT_ALREADY_LINKED", status: 409 });
+  }
+}
+
 export function errorMessage(error: unknown, fallback = "Something went wrong."): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "string" && error.trim()) return error;

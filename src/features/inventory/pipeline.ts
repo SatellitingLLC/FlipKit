@@ -11,7 +11,6 @@ import {
   type ConditionPreference,
 } from "@/features/capture/capture-flow";
 import type { StockPhotoProvider } from "@/features/capture/stock-photos";
-import { conditionGradeMeta } from "@/features/condition/types";
 import type { ListingGenerationProvider } from "@/features/listings/types";
 import type { PhotoRecord, PhotoRepository } from "@/features/photos/types";
 import { calculatePricing } from "@/features/research/pricing";
@@ -377,32 +376,4 @@ export async function runItemAnalysisPipeline(
   });
 
   return { item, warnings };
-}
-
-export function describePipelineStage(stage: PipelineStage): string {
-  const map: Record<PipelineStage, string> = {
-    analyzing: "Identifying the item and assessing condition",
-    researching: "Gathering comparable listings",
-    pricing: "Calculating a pricing recommendation",
-    shipping: "Planning packaging and shipping",
-    drafting: "Writing your listing draft",
-    finalizing: "Saving everything to your workspace",
-  };
-  return map[stage];
-}
-
-export function pipelineStageProgress(stage: PipelineStage): number {
-  const order: PipelineStage[] = [
-    "analyzing",
-    "researching",
-    "pricing",
-    "shipping",
-    "drafting",
-    "finalizing",
-  ];
-  return Math.round(((order.indexOf(stage) + 1) / (order.length + 1)) * 100);
-}
-
-export function fallbackConditionScore(grade: InventoryItem["conditionGrade"]): number {
-  return conditionGradeMeta[grade].defaultScore;
 }

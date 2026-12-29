@@ -8,6 +8,7 @@ import {
   ebayRetryAfter,
   getEbayUserToken,
   redactEbaySensitiveText,
+  requireEbayAccessToken,
 } from "./client";
 
 const parser = new XMLParser({
@@ -82,50 +83,57 @@ function collectTradingErrors(root: Record<string, unknown>): TradingError[] {
   return errors;
 }
 
-/**
- * Low-level Trading API XML call. Uses OAuth via X-EBAY-API-IAF-TOKEN (never the legacy
- * Auth'n'Auth token) and is used to list ALL active seller listings, including ones
- * created outside FlipKit.
- */
-export async function ebayTradingCall<T = Record<string, unknown>>(
-  config: EbayServerConfig,
-  callName: string,
-  innerXml: string,
-): Promise<T> {
-  const hosts = ebayHosts(config.environment);
-  const body = `<?xml version="1.0" encoding="utf-8"?><${callName}Request xmlns="urn:ebay:apis:eBLBaseComponents">${innerXml}</${callName}Request>`;
-  const post = async (token: string): Promise<Response> => {
-    try {
-      return await fetch(`${hosts.api}/ws/api.dll`, {
-        method: "POST",
-        headers: {
-          "X-EBAY-API-CALL-NAME": callName,
-          "X-EBAY-API-SITEID": String(ebaySiteId(config.marketplaceId)),
-          "X-EBAY-API-COMPATIBILITY-LEVEL": config.tradingCompatibilityLevel,
-          "X-EBAY-API-IAF-TOKEN": token,
-          "Content-Type": "text/xml; charset=utf-8",
-        },
-        body,
-        signal: AbortSignal.timeout(35_000),
-        cache: "no-store",
-      });
-    } catch (error) {
-      throw new ProviderRequestError(
-        "Could not reach the eBay Trading API. Check network access and try again.",
-        502,
-        error,
-      );
-    }
-  };
+type EbayTradingConfig = Pick<
+  EbayServerConfig,
+  "environment" | "marketplaceId" | "tradingCompatibilityLevel"
+> & {
+  clientSecret?: string | null;
+  refreshToken?: string | null;
+};
 
-  let response = await post(await getEbayUserToken(config));
-  if (response.status === 401) {
-    // Cached OAuth token may have been revoked/expired early; refresh once and retry.
-    response = await post(await getEbayUserToken(config, { forceRefresh: true }));
+function buildTradingRequestBody(callName: string, innerXml: string): string {
+  return `<?xml version="1.0" encoding="utf-8"?><${callName}Request xmlns="urn:ebay:apis:eBLBaseComponents">${innerXml}</${callName}Request>`;
+}
+
+async function postTradingXml(
+  config: EbayTradingConfig,
+  callName: string,
+  body: string,
+  token: string,
+): Promise<Response> {
+  const hosts = ebayHosts(config.environment);
+  try {
+    return await fetch(`${hosts.api}/ws/api.dll`, {
+      method: "POST",
+      headers: {
+        "X-EBAY-API-CALL-NAME": callName,
+        "X-EBAY-API-SITEID": String(ebaySiteId(config.marketplaceId)),
+        "X-EBAY-API-COMPATIBILITY-LEVEL": config.tradingCompatibilityLevel,
+        "X-EBAY-API-IAF-TOKEN": token,
+        "Content-Type": "text/xml; charset=utf-8",
+      },
+      body,
+      signal: AbortSignal.timeout(35_000),
+      cache: "no-store",
+    });
+  } catch (error) {
+    throw new ProviderRequestError(
+      "Could not reach the eBay Trading API. Check network access and try again.",
+      502,
+      error,
+    );
   }
-  const retryAfter = ebayRetryAfter(response.headers);
-  const text = await response.text();
+}
+
+function parseTradingResponse<T>(
+  config: EbayTradingConfig,
+  callName: string,
+  response: Response,
+  text: string,
+  secrets: Array<string | null | undefined>,
+): T {
   if (response.status === 429) {
+    const retryAfter = ebayRetryAfter(response.headers);
     const suffix = retryAfter ? ` Retry-After: ${retryAfter}.` : "";
     throw new EbayRateLimitError(
       `eBay Trading API ${callName} failed (429): rate limited.${suffix}`,
@@ -167,11 +175,100 @@ export async function ebayTradingCall<T = Record<string, unknown>>(
       `eBay ${callName} failed: ${redactEbaySensitiveText(message, [
         config.clientSecret,
         config.refreshToken,
+        ...secrets,
       ])}`,
       502,
     );
   }
   return root as T;
+}
+
+/**
+ * Low-level Trading API XML call with an explicitly supplied OAuth access token
+ * via X-EBAY-API-IAF-TOKEN. Used during OAuth onboarding before the seller's
+ * refresh token is persisted.
+ */
+export async function ebayTradingCallWithToken<T = Record<string, unknown>>(
+  config: EbayTradingConfig,
+  callName: string,
+  innerXml: string,
+  accessToken: string,
+): Promise<T> {
+  requireEbayAccessToken(accessToken);
+  const body = buildTradingRequestBody(callName, innerXml);
+  const response = await postTradingXml(config, callName, body, accessToken);
+  const text = await response.text();
+  return parseTradingResponse<T>(config, callName, response, text, [accessToken]);
+}
+
+/**
+ * Low-level Trading API XML call. Uses OAuth via X-EBAY-API-IAF-TOKEN (never the legacy
+ * Auth'n'Auth token) and is used to list ALL active seller listings, including ones
+ * created outside FlipKit.
+ */
+export async function ebayTradingCall<T = Record<string, unknown>>(
+  config: EbayServerConfig,
+  callName: string,
+  innerXml: string,
+): Promise<T> {
+  const body = buildTradingRequestBody(callName, innerXml);
+  let response = await postTradingXml(
+    config,
+    callName,
+    body,
+    await getEbayUserToken(config),
+  );
+  if (response.status === 401) {
+    // Cached OAuth token may have been revoked/expired early; refresh once and retry.
+    response = await postTradingXml(
+      config,
+      callName,
+      body,
+      await getEbayUserToken(config, { forceRefresh: true }),
+    );
+  }
+  const text = await response.text();
+  return parseTradingResponse<T>(config, callName, response, text, [config.refreshToken]);
+}
+
+export type EbaySellerIdentity = {
+  ebayUserId: string;
+  ebayUsername: string | null;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function optionalText(value: unknown): string | null {
+  const text = asText(value);
+  return text.length > 0 ? text : null;
+}
+
+/**
+ * Resolves the seller's eBay UserID using a freshly exchanged OAuth access
+ * token. Never exposes raw XML errors or tokens.
+ */
+export async function getEbayUserIdentity(
+  config: EbayTradingConfig,
+  accessToken: string,
+): Promise<EbaySellerIdentity> {
+  const root = await ebayTradingCallWithToken<Record<string, unknown>>(
+    config,
+    "GetUser",
+    "<DetailLevel>ReturnAll</DetailLevel>",
+    accessToken,
+  );
+  const userCandidate = asArray(root.User)[0];
+  const user = isRecord(userCandidate) ? userCandidate : root;
+  const ebayUserId = optionalText(user.UserID) ?? optionalText(root.UserID);
+  if (!ebayUserId) {
+    throw new ProviderRequestError(
+      "eBay did not return your seller account ID. Try connecting your account again.",
+      502,
+    );
+  }
+  return { ebayUserId, ebayUsername: ebayUserId };
 }
 
 export function asText(value: unknown): string {

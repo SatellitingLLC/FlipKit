@@ -106,4 +106,20 @@ describe("eBay workspace and dialog accessibility contracts", () => {
     expect(dialogSource).toContain("are sent to eBay");
     expect(dialogSource).not.toContain("connected mode");
   });
+
+  it("routes connection errors to the in-app card and keeps app-setup copy for missing credentials", () => {
+    expect(workspaceSource).toContain("EBAY_NOT_CONNECTED");
+    expect(workspaceSource).toContain("EBAY_RECONNECT_REQUIRED");
+    expect(workspaceSource).toContain("EBAY_SETUP_INCOMPLETE");
+    expect(workspaceSource).toContain("PROVIDER_NOT_CONFIGURED");
+    expect(workspaceSource).toContain('href="/settings#ebay"');
+    expect(workspaceSource).toContain("Connect your eBay account in Settings");
+    expect(workspaceSource).toContain("Reconnect eBay in Settings");
+    expect(workspaceSource).toContain("Finish eBay setup in Settings");
+    expect(workspaceSource).toContain("<EbayConnectionCard");
+    expect(workspaceSource).toContain("useEbayCallbackNotice");
+    expect(workspaceSource).toContain("eBay app setup is incomplete on this deployment");
+    expect(workspaceSource).toContain("client ID, client secret, and RuName");
+    expect(workspaceSource).not.toContain("Ensure your eBay refresh token includes");
+  });
 });

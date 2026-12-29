@@ -6,7 +6,12 @@ import type { PhotoRecord } from "@/features/photos/types";
 import { SupabaseSettingsRepository } from "@/features/settings/supabase-repository";
 import type { AppSettings } from "@/features/settings/types";
 import type { InventoryItem } from "@/features/inventory/types";
+import type { EbayConnectionSummary } from "@/features/ebay/connection-types";
 import { AppError } from "@/lib/errors";
+import {
+  getEbayConnection,
+  toEbayConnectionSummary,
+} from "@/server/ebay/connection-store";
 
 export const ACCOUNT_PHOTO_BUCKET = "item-photos";
 const REMOVE_BATCH_SIZE = 100;
@@ -88,6 +93,8 @@ export type AccountExport = {
   settings: AppSettings;
   items: InventoryItem[];
   photos: Array<PhotoRecord & { signedUrlExpiresInSeconds: number }>;
+  /** Client-safe connection metadata only; never includes tokens or ciphertext. */
+  ebayConnections: EbayConnectionSummary[];
 };
 
 /** Exports only the authenticated user's own data with short-lived signed photo links. */
@@ -99,9 +106,11 @@ export async function exportAccountData(
   const photosRepo = new SupabasePhotoRepository(supabase);
   const settingsRepo = new SupabaseSettingsRepository(supabase);
 
-  const [settings, items] = await Promise.all([
+  const [settings, items, sandboxConnection, productionConnection] = await Promise.all([
     settingsRepo.get(user.id),
     inventory.list(user.id),
+    getEbayConnection(supabase, user.id, "sandbox"),
+    getEbayConnection(supabase, user.id, "production"),
   ]);
   const photos: AccountExport["photos"] = [];
   for (const item of items) {
@@ -113,6 +122,10 @@ export async function exportAccountData(
       });
     }
   }
+  const ebayConnections: EbayConnectionSummary[] = [
+    sandboxConnection,
+    productionConnection,
+  ].flatMap((record) => (record ? [toEbayConnectionSummary(record)] : []));
   return {
     formatVersion: 1,
     exportedAt: new Date().toISOString(),
@@ -120,6 +133,7 @@ export async function exportAccountData(
     settings,
     items,
     photos,
+    ebayConnections,
   };
 }
 
@@ -134,7 +148,7 @@ class RowStepError extends Error {
 
 async function deleteOwnRows(
   supabase: SupabaseClient,
-  table: "photos" | "items" | "app_settings",
+  table: "photos" | "items" | "app_settings" | "ebay_connections",
   userId: string,
 ): Promise<void> {
   const { error } = await supabase.from(table).delete().eq("user_id", userId);
@@ -145,14 +159,19 @@ async function deleteOwnRows(
 
 export type AccountErasureResult = {
   storageObjectsRemoved: number;
-  rowsDeleted: { photos: true; items: true; settings: true };
+  rowsDeleted: {
+    photos: true;
+    items: true;
+    settings: true;
+    ebayConnections: true;
+  };
   authUserDeleted: true;
 };
 
 /**
  * Full account erasure:
  * 1) enumerate and delete all Storage blobs + verify removal (abort on failure),
- * 2) delete photos, items, and settings rows for the authenticated user,
+ * 2) delete photos, items, settings, and eBay connection rows for the authenticated user,
  * 3) delete the Supabase Auth user using the server-only service-role admin client.
  */
 export async function eraseAccountData(args: {
@@ -183,6 +202,7 @@ export async function eraseAccountData(args: {
     await deleteOwnRows(supabase, "photos", user.id);
     await deleteOwnRows(supabase, "items", user.id);
     await deleteOwnRows(supabase, "app_settings", user.id);
+    await deleteOwnRows(supabase, "ebay_connections", user.id);
   } catch (error) {
     const step = error instanceof RowStepError ? error.causeError : error;
     throw accountError(
@@ -203,7 +223,12 @@ export async function eraseAccountData(args: {
 
   return {
     storageObjectsRemoved,
-    rowsDeleted: { photos: true, items: true, settings: true },
+    rowsDeleted: {
+      photos: true,
+      items: true,
+      settings: true,
+      ebayConnections: true,
+    },
     authUserDeleted: true,
   };
 }

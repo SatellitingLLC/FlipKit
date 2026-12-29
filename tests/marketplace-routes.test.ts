@@ -1,19 +1,16 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
 import type { EbayListingDetail } from "@/features/ebay/types";
 import type { InventoryItem } from "@/features/inventory/types";
 import type { MarketplacePublication } from "@/features/listings/types";
 import type { PhotoRecord } from "@/features/photos/types";
-import { ProviderRequestError, UnauthorizedError } from "@/lib/errors";
+import {
+  EbayNotConnectedError,
+  EbayReconnectRequiredError,
+  ProviderNotConfiguredError,
+  ProviderRequestError,
+  UnauthorizedError,
+} from "@/lib/errors";
 import {
   POST as publishPOST,
   SIGNED_URL_TTL_SECONDS,
@@ -33,9 +30,10 @@ const mocks = vi.hoisted(() => ({
   inventoryUpdate: vi.fn(),
   photoListByItem: vi.fn(),
   createSignedUrls: vi.fn(),
-  resolveMarketplaceAdapter: vi.fn(),
+  resolveMarketplaceAdapterForUser: vi.fn(),
   adapterPublish: vi.fn(),
-  resolveEbayListingConfig: vi.fn(),
+  resolveEbaySellerConfigForUser: vi.fn(),
+  markEbayReconnectRequiredIfNeeded: vi.fn(),
   listAllActiveListings: vi.fn(),
   getEbayListingDetail: vi.fn(),
   reviseEbayListing: vi.fn(),
@@ -80,10 +78,12 @@ vi.mock("@/features/photos/supabase-repository", () => ({
 }));
 
 vi.mock("@/server/providers", () => ({
-  resolveMarketplaceAdapter: (...args: unknown[]) =>
-    mocks.resolveMarketplaceAdapter(...args),
-  resolveEbayListingConfig: (...args: unknown[]) =>
-    mocks.resolveEbayListingConfig(...args),
+  resolveMarketplaceAdapterForUser: (...args: unknown[]) =>
+    mocks.resolveMarketplaceAdapterForUser(...args),
+  resolveEbaySellerConfigForUser: (...args: unknown[]) =>
+    mocks.resolveEbaySellerConfigForUser(...args),
+  markEbayReconnectRequiredIfNeeded: (...args: unknown[]) =>
+    mocks.markEbayReconnectRequiredIfNeeded(...args),
   resolveListingRevisionProvider: (...args: unknown[]) =>
     mocks.resolveListingRevisionProvider(...args),
   resolveResearchProvider: (...args: unknown[]) => mocks.resolveResearchProvider(...args),
@@ -102,12 +102,8 @@ vi.mock("@/server/ebay/ai-edit-service", () => ({
 }));
 
 const OWNER_ID = "seller-owner-user";
-const OTHER_ID = "other-user";
 const LISTING_ID = "1234567890";
 const NOW = new Date("2026-12-18T12:00:00.000Z");
-
-const ENV_KEYS = ["EBAY_SELLER_USER_IDS"] as const;
-const saved = new Map<string, string | undefined>();
 
 const cameraSeed: SampleSeed = {
   key: "camera",
@@ -283,13 +279,8 @@ function listingContext() {
   return { params: Promise.resolve({ listingId: LISTING_ID }) };
 }
 
-beforeAll(() => {
-  for (const key of ENV_KEYS) saved.set(key, process.env[key]);
-});
-
 beforeEach(() => {
   vi.resetAllMocks();
-  for (const key of ENV_KEYS) delete process.env[key];
   vi.stubEnv("NODE_ENV", "test");
 
   currentItem = sampleItem();
@@ -309,16 +300,21 @@ beforeEach(() => {
   mocks.photoListByItem.mockResolvedValue([]);
   mocks.createSignedUrls.mockResolvedValue({ data: [], error: null });
   mocks.adapterPublish.mockResolvedValue(livePublication);
-  mocks.resolveMarketplaceAdapter.mockReturnValue({
+  mocks.resolveMarketplaceAdapterForUser.mockResolvedValue({
     id: "ebay",
     label: "eBay Sell API",
     configured: true,
     publish: mocks.adapterPublish,
   });
-  mocks.resolveEbayListingConfig.mockReturnValue({
-    environment: "sandbox",
-    marketplaceId: "EBAY_US",
+  mocks.resolveEbaySellerConfigForUser.mockResolvedValue({
+    config: {
+      environment: "sandbox",
+      marketplaceId: "EBAY_US",
+    },
+    connection: null,
+    source: "connection",
   });
+  mocks.markEbayReconnectRequiredIfNeeded.mockResolvedValue(undefined);
   mocks.listAllActiveListings.mockResolvedValue({ listings: [listingDetail], total: 1 });
   mocks.getEbayListingDetail.mockResolvedValue(listingDetail);
   mocks.reviseEbayListing.mockResolvedValue({ ...listingDetail, title: "Revised title" });
@@ -340,31 +336,27 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  for (const key of ENV_KEYS) {
-    const value = saved.get(key);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-});
-
-afterAll(() => {
-  for (const key of ENV_KEYS) {
-    const value = saved.get(key);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
 });
 
 const sellerRouteCases = [
   {
     name: "POST /api/marketplace/publish",
     invoke: () => publishPOST(makeRequest(publishBody())),
-    blockedSpies: [mocks.inventoryGet, mocks.adapterPublish, mocks.inventoryUpdate],
+    resolverMock: mocks.resolveMarketplaceAdapterForUser,
+    actionMock: mocks.adapterPublish,
+    blockedSpies: [
+      mocks.resolveMarketplaceAdapterForUser,
+      mocks.inventoryGet,
+      mocks.adapterPublish,
+      mocks.inventoryUpdate,
+    ],
   },
   {
     name: "GET /api/ebay/listings",
     invoke: () => listingsGET(),
-    blockedSpies: [mocks.resolveEbayListingConfig, mocks.listAllActiveListings],
+    resolverMock: mocks.resolveEbaySellerConfigForUser,
+    actionMock: mocks.listAllActiveListings,
+    blockedSpies: [mocks.resolveEbaySellerConfigForUser, mocks.listAllActiveListings],
   },
   {
     name: "GET /api/ebay/listings/[listingId]",
@@ -373,7 +365,9 @@ const sellerRouteCases = [
         new Request(`http://localhost/api/ebay/listings/${LISTING_ID}`),
         listingContext(),
       ),
-    blockedSpies: [mocks.resolveEbayListingConfig, mocks.getEbayListingDetail],
+    resolverMock: mocks.resolveEbaySellerConfigForUser,
+    actionMock: mocks.getEbayListingDetail,
+    blockedSpies: [mocks.resolveEbaySellerConfigForUser, mocks.getEbayListingDetail],
   },
   {
     name: "PATCH /api/ebay/listings/[listingId]",
@@ -382,7 +376,9 @@ const sellerRouteCases = [
         makeRequest({ patch: { title: "Updated title" } }, "PATCH"),
         listingContext(),
       ),
-    blockedSpies: [mocks.resolveEbayListingConfig, mocks.reviseEbayListing],
+    resolverMock: mocks.resolveEbaySellerConfigForUser,
+    actionMock: mocks.reviseEbayListing,
+    blockedSpies: [mocks.resolveEbaySellerConfigForUser, mocks.reviseEbayListing],
   },
   {
     name: "DELETE /api/ebay/listings/[listingId]",
@@ -393,13 +389,17 @@ const sellerRouteCases = [
         }),
         listingContext(),
       ),
-    blockedSpies: [mocks.resolveEbayListingConfig, mocks.endEbayListing],
+    resolverMock: mocks.resolveEbaySellerConfigForUser,
+    actionMock: mocks.endEbayListing,
+    blockedSpies: [mocks.resolveEbaySellerConfigForUser, mocks.endEbayListing],
   },
   {
     name: "POST /api/ebay/listings/[listingId]/ai-edit",
     invoke: () => aiEditPOST(makeRequest({}), listingContext()),
+    resolverMock: mocks.resolveEbaySellerConfigForUser,
+    actionMock: mocks.getEbayListingDetail,
     blockedSpies: [
-      mocks.resolveEbayListingConfig,
+      mocks.resolveEbaySellerConfigForUser,
       mocks.getEbayListingDetail,
       mocks.resolveListingRevisionProvider,
       mocks.generateEbayListingEditDraft,
@@ -407,11 +407,10 @@ const sellerRouteCases = [
   },
 ];
 
-describe("seller-owner authorization on seller-scoped routes", () => {
+describe("per-user eBay seller resolution on seller-scoped routes", () => {
   for (const routeCase of sellerRouteCases) {
     describe(routeCase.name, () => {
-      it("requires a server-verified user before seller authorization", async () => {
-        process.env.EBAY_SELLER_USER_IDS = OWNER_ID;
+      it("requires a server-verified user before resolving the seller account", async () => {
         mocks.requireServerUser.mockRejectedValueOnce(new UnauthorizedError());
 
         const res = await routeCase.invoke();
@@ -420,45 +419,65 @@ describe("seller-owner authorization on seller-scoped routes", () => {
         for (const spy of routeCase.blockedSpies) expect(spy).not.toHaveBeenCalled();
       });
 
-      it("fails closed with 503 when EBAY_SELLER_USER_IDS is missing", async () => {
+      it("fails closed with 503 when eBay app configuration is missing", async () => {
+        routeCase.resolverMock.mockRejectedValueOnce(
+          new ProviderNotConfiguredError(
+            "Live eBay selling is not configured. Add EBAY_SANDBOX_CLIENT_ID.",
+          ),
+        );
+
         const res = await routeCase.invoke();
         expect(res.status).toBe(503);
         const body = await res.json();
         expect(body.error.code).toBe("PROVIDER_NOT_CONFIGURED");
-        expect(body.error.message).toContain("EBAY_SELLER_USER_IDS");
-        for (const spy of routeCase.blockedSpies) expect(spy).not.toHaveBeenCalled();
+        for (const spy of routeCase.blockedSpies) {
+          if (spy === routeCase.resolverMock) continue;
+          expect(spy).not.toHaveBeenCalled();
+        }
+        expect(routeCase.resolverMock).toHaveBeenCalledTimes(1);
       });
 
-      it("returns 403 for an authenticated user who is not on the allowlist", async () => {
-        process.env.EBAY_SELLER_USER_IDS = OWNER_ID;
-        mocks.requireServerUser.mockImplementation(async () => ({
-          supabase: makeSupabase(),
-          user: { id: OTHER_ID },
-        }));
+      it("returns 409 EBAY_NOT_CONNECTED when the user has no connected seller account", async () => {
+        routeCase.resolverMock.mockRejectedValueOnce(new EbayNotConnectedError());
 
         const res = await routeCase.invoke();
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(409);
         const body = await res.json();
-        expect(body.error.code).toBe("FORBIDDEN");
-        expect(body.error.message).not.toContain(OWNER_ID);
-        for (const spy of routeCase.blockedSpies) expect(spy).not.toHaveBeenCalled();
+        expect(body.error.code).toBe("EBAY_NOT_CONNECTED");
+        expect(body.error.message).toBe("Connect an eBay seller account to continue.");
+        for (const spy of routeCase.blockedSpies) {
+          if (spy === routeCase.resolverMock) continue;
+          expect(spy).not.toHaveBeenCalled();
+        }
       });
 
-      it("allows an allowlisted seller user", async () => {
-        process.env.EBAY_SELLER_USER_IDS = `teammate-id, ${OWNER_ID} `;
-
+      it("resolves the seller account for the authenticated user", async () => {
         const res = await routeCase.invoke();
         expect(res.status).toBe(200);
+        expect(routeCase.resolverMock).toHaveBeenCalledTimes(1);
+        const [passedSupabase, passedUser] = routeCase.resolverMock.mock.calls[0]!;
+        expect(passedSupabase).toBeTruthy();
+        expect(passedUser).toMatchObject({ id: OWNER_ID });
+      });
+
+      it("marks the connection reconnect-required when a live eBay call rejects the grant", async () => {
+        const reconnectError = new EbayReconnectRequiredError();
+        routeCase.actionMock.mockRejectedValueOnce(reconnectError);
+
+        const res = await routeCase.invoke();
+        expect(res.status).toBe(409);
+        expect((await res.json()).error.code).toBe("EBAY_RECONNECT_REQUIRED");
+        expect(mocks.markEbayReconnectRequiredIfNeeded).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ id: OWNER_ID }),
+          reconnectError,
+        );
       });
     });
   }
 });
 
 describe("POST /api/marketplace/publish server-side persistence", () => {
-  beforeEach(() => {
-    process.env.EBAY_SELLER_USER_IDS = OWNER_ID;
-  });
-
   it("persists publication, listing state, price, and listed status before returning", async () => {
     const item = sampleItem();
     currentItem = item;
@@ -720,10 +739,6 @@ describe("POST /api/marketplace/publish server-side persistence", () => {
 });
 
 describe("listing lifecycle: publish -> end -> republish reconciliation", () => {
-  beforeEach(() => {
-    process.env.EBAY_SELLER_USER_IDS = OWNER_ID;
-  });
-
   it("reconciles inventory on end and allows intentional republish", async () => {
     let saved = sampleItem();
     const listingId = "1234567890";

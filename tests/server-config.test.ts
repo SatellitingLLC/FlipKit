@@ -12,6 +12,7 @@ import {
   defaultAiProviderForEnvironment,
   ebayEnvVarName,
   getAiGatewayConfig,
+  getEbayAppConfig,
   getEbayConfig,
   getPublicConfig,
   getSupabaseServiceRoleConfigStatus,
@@ -22,6 +23,7 @@ import {
 const EBAY_SCOPED_KEYS = [
   "CLIENT_ID",
   "CLIENT_SECRET",
+  "RUNAME",
   "REFRESH_TOKEN",
   "FULFILLMENT_POLICY_ID",
   "FREE_SHIPPING_FULFILLMENT_POLICY_ID",
@@ -104,6 +106,7 @@ function configureEbay(
   const prefix = environment === "sandbox" ? "EBAY_SANDBOX_" : "EBAY_PRODUCTION_";
   process.env[`${prefix}CLIENT_ID`] = `${label}-client-id-value`;
   process.env[`${prefix}CLIENT_SECRET`] = `${label}-super-secret-client-secret`;
+  process.env[`${prefix}RUNAME`] = `${label}-seller-runame`;
   process.env[`${prefix}REFRESH_TOKEN`] = `${label}-super-secret-refresh-token`;
   process.env[`${prefix}FULFILLMENT_POLICY_ID`] = `${label}-fulfillment-1`;
   process.env[`${prefix}PAYMENT_POLICY_ID`] = `${label}-payment-1`;
@@ -455,9 +458,72 @@ describe("strict configuration and AI routing", () => {
 describe("eBay live configuration status", () => {
   it("maps environment-specific eBay variable names without unsuffixed fallback", () => {
     expect(ebayEnvVarName("sandbox", "CLIENT_ID")).toBe("EBAY_SANDBOX_CLIENT_ID");
+    expect(ebayEnvVarName("sandbox", "RUNAME")).toBe("EBAY_SANDBOX_RUNAME");
+    expect(ebayEnvVarName("production", "RUNAME")).toBe("EBAY_PRODUCTION_RUNAME");
     expect(ebayEnvVarName("production", "FREE_SHIPPING_FULFILLMENT_POLICY_ID")).toBe(
       "EBAY_PRODUCTION_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
     );
+  });
+
+  it("reports app-level OAuth readiness from client credentials and RuName without legacy seller vars", () => {
+    configureProviderEnums();
+    configureSupabase();
+    process.env.EBAY_SANDBOX_CLIENT_ID = "sandbox-client-id";
+    process.env.EBAY_SANDBOX_CLIENT_SECRET = "sandbox-client-secret";
+    let app = getEbayAppConfig();
+    expect(app).toMatchObject({
+      environment: "sandbox",
+      environmentConfigured: true,
+      environmentIssue: null,
+      clientId: "sandbox-client-id",
+      clientSecret: "sandbox-client-secret",
+      ruName: null,
+      marketplaceId: "EBAY_US",
+      tradingCompatibilityLevel: "1323",
+      researchConfigured: true,
+      oauthConfigured: false,
+    });
+    expect(getEbayConfig()).toMatchObject({
+      listingManagementConfigured: false,
+      publishConfigured: false,
+    });
+    let config = getPublicConfig();
+    expect(config.providers.research.configured).toBe(true);
+    expect(config.providers.marketplace.configured).toBe(false);
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_RUNAME");
+    expect(config.providers.marketplace.envVars).toEqual([
+      "EBAY_API_ENV",
+      "EBAY_SANDBOX_CLIENT_ID",
+      "EBAY_SANDBOX_CLIENT_SECRET",
+      "EBAY_SANDBOX_RUNAME",
+      "EBAY_MARKETPLACE_ID",
+      "EBAY_TRADING_COMPATIBILITY_LEVEL",
+    ]);
+
+    process.env.EBAY_SANDBOX_RUNAME = "seller-runame-value";
+    app = getEbayAppConfig();
+    expect(app).toMatchObject({
+      ruName: "seller-runame-value",
+      researchConfigured: true,
+      oauthConfigured: true,
+    });
+    config = getPublicConfig();
+    expect(config.providers.marketplace.configured).toBe(true);
+    expect(config.providers.marketplace.note).toContain(
+      "eBay sandbox app configured. Connect your seller account in Settings.",
+    );
+    const serialized = JSON.stringify(config);
+    expect(serialized).not.toContain("sandbox-client-secret");
+    expect(serialized).not.toContain("seller-runame-value");
+
+    process.env.EBAY_API_ENV = "staging";
+    app = getEbayAppConfig();
+    expect(app).toMatchObject({
+      environmentConfigured: false,
+      researchConfigured: false,
+      oauthConfigured: false,
+    });
+    expect(app.environmentIssue).toContain("EBAY_API_ENV");
   });
 
   it("requires valid EBAY_API_ENV and reports the active suffix in status and errors", () => {
@@ -470,14 +536,18 @@ describe("eBay live configuration status", () => {
       configured: true,
     });
     expect(config.providers.marketplace).toMatchObject({ id: "ebay", configured: true });
-    expect(config.providers.marketplace.note).toContain("sandbox");
     expect(config.providers.marketplace.note).toContain(
-      "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
+      "eBay sandbox app configured. Connect your seller account in Settings.",
     );
     expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_CLIENT_ID");
+    expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_RUNAME");
     expect(config.providers.marketplace.envVars).not.toContain(
       "EBAY_PRODUCTION_CLIENT_ID",
     );
+    expect(config.providers.marketplace.envVars).not.toContain(
+      "EBAY_SANDBOX_REFRESH_TOKEN",
+    );
+    expect(config.providers.marketplace.envVars).not.toContain("EBAY_SELLER_USER_IDS");
 
     process.env.EBAY_API_ENV = "staging";
     expect(getEbayConfig().environmentConfigured).toBe(false);
@@ -514,12 +584,16 @@ describe("eBay live configuration status", () => {
     expect(config.providers.marketplace).toMatchObject({ id: "ebay", configured: false });
     expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_ID");
     expect(config.providers.research.note).toContain("EBAY_SANDBOX_CLIENT_SECRET");
-    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_REFRESH_TOKEN");
-    expect(config.providers.marketplace.note).toContain(
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_CLIENT_ID");
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_CLIENT_SECRET");
+    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_RUNAME");
+    expect(config.providers.marketplace.note).not.toContain("EBAY_SANDBOX_REFRESH_TOKEN");
+    expect(config.providers.marketplace.note).not.toContain(
       "EBAY_SANDBOX_MERCHANT_LOCATION_KEY",
     );
-    expect(config.providers.marketplace.note).toContain("EBAY_SELLER_USER_IDS");
-    expect(config.providers.marketplace.envVars).toContain(
+    expect(config.providers.marketplace.note).not.toContain("EBAY_SELLER_USER_IDS");
+    expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_RUNAME");
+    expect(config.providers.marketplace.envVars).not.toContain(
       "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
     );
     expect(config.providers.marketplace.envVars).toContain(
@@ -529,19 +603,19 @@ describe("eBay live configuration status", () => {
     expect(getEbayConfig().listingManagementConfigured).toBe(false);
   });
 
-  it("requires an explicit authorized seller user before enabling live eBay actions", () => {
+  it("keeps legacy allowlist gating for legacy seller actions while app status stays configured", () => {
     configureProviderEnums();
     configureSupabase();
     configureEbay({ EBAY_SELLER_USER_IDS: "" });
     const config = getPublicConfig();
     expect(config.providers.research.configured).toBe(true);
-    expect(config.providers.marketplace.configured).toBe(false);
-    expect(config.providers.marketplace.note).toContain("EBAY_SELLER_USER_IDS");
+    expect(config.providers.marketplace.configured).toBe(true);
+    expect(config.providers.marketplace.note).toContain("Settings");
     expect(getEbayConfig().listingManagementConfigured).toBe(false);
     expect(getEbayConfig().publishConfigured).toBe(false);
   });
 
-  it("exposes configured eBay listing management without leaking any secret values", () => {
+  it("exposes configured eBay app status without leaking any secret values", () => {
     configureProviderEnums();
     configureSupabase();
     process.env.OPENCODE_API_KEY = "oc_sk_connected_dev";
@@ -550,11 +624,12 @@ describe("eBay live configuration status", () => {
     const config = getPublicConfig();
     expect(config.providers.marketplace.configured).toBe(true);
     expect(config.providers.marketplace.note).toContain("sandbox");
-    expect(config.providers.marketplace.note).toContain("Not verified");
+    expect(config.providers.marketplace.note).toContain("Settings");
     expect(config.providers.marketplace.envVars).toContain(
       "EBAY_TRADING_COMPATIBILITY_LEVEL",
     );
     expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_CLIENT_ID");
+    expect(config.providers.marketplace.envVars).toContain("EBAY_SANDBOX_RUNAME");
     expect(getEbayConfig().listingManagementConfigured).toBe(true);
     expect(getEbayConfig().tradingCompatibilityLevel).toBe("1400");
     const serialized = JSON.stringify(config);
@@ -562,18 +637,20 @@ describe("eBay live configuration status", () => {
     expect(serialized).not.toContain("sk-or-v1-connected_prod_secret");
     expect(serialized).not.toContain("sandbox-super-secret-client-secret");
     expect(serialized).not.toContain("sandbox-super-secret-refresh-token");
+    expect(serialized).not.toContain("sandbox-seller-runame");
     expect(serialized).toContain("sb_publishable_public_key");
   });
 
-  it("requires complete eBay Sell policies before marking the marketplace configured", () => {
+  it("keeps legacy publishConfigured policy gating for legacy env fallback", () => {
     configureProviderEnums();
     configureSupabase();
     configureEbay({ EBAY_SANDBOX_RETURN_POLICY_ID: "" });
     const config = getPublicConfig();
     expect(config.providers.research.configured).toBe(true);
     expect(getEbayConfig().listingManagementConfigured).toBe(true);
-    expect(config.providers.marketplace.configured).toBe(false);
-    expect(config.providers.marketplace.note).toContain("EBAY_SANDBOX_RETURN_POLICY_ID");
+    expect(getEbayConfig().publishConfigured).toBe(false);
+    expect(config.providers.marketplace.configured).toBe(true);
+    expect(config.providers.marketplace.note).toContain("Settings");
   });
 
   it("supports an optional environment-scoped free-shipping fulfillment policy", () => {
@@ -582,7 +659,7 @@ describe("eBay live configuration status", () => {
     configureEbay();
     let config = getPublicConfig();
     expect(config.providers.marketplace.configured).toBe(true);
-    expect(config.providers.marketplace.envVars).toContain(
+    expect(config.providers.marketplace.envVars).not.toContain(
       "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
     );
     expect(getEbayConfig().freeShippingFulfillmentPolicyId).toBeNull();
@@ -639,7 +716,9 @@ describe("eBay live configuration status", () => {
     let config = getPublicConfig();
     expect(config.providers.marketplace.configured).toBe(true);
     expect(config.providers.marketplace.note).toContain("production");
+    expect(config.providers.marketplace.note).toContain("Settings");
     expect(config.providers.marketplace.envVars).toContain("EBAY_PRODUCTION_CLIENT_ID");
+    expect(config.providers.marketplace.envVars).toContain("EBAY_PRODUCTION_RUNAME");
     expect(config.providers.marketplace.envVars).not.toContain("EBAY_SANDBOX_CLIENT_ID");
 
     delete process.env.EBAY_PRODUCTION_CLIENT_SECRET;
@@ -650,7 +729,22 @@ describe("eBay live configuration status", () => {
     expect(config.providers.research.configured).toBe(false);
     expect(config.providers.research.note).toContain("EBAY_PRODUCTION_CLIENT_SECRET");
     expect(config.providers.marketplace.note).toContain("EBAY_PRODUCTION_CLIENT_SECRET");
+    expect(config.providers.marketplace.configured).toBe(false);
 
+    // RuName is required for OAuth readiness but not for research.
+    process.env.EBAY_PRODUCTION_CLIENT_SECRET = "production-super-secret-client-secret";
+    delete process.env.EBAY_PRODUCTION_RUNAME;
+    ebay = getEbayConfig();
+    expect(ebay.researchConfigured).toBe(true);
+    expect(getEbayAppConfig().ruName).toBeNull();
+    expect(getEbayAppConfig().oauthConfigured).toBe(false);
+    config = getPublicConfig();
+    expect(config.providers.research.configured).toBe(true);
+    expect(config.providers.marketplace.configured).toBe(false);
+    expect(config.providers.marketplace.note).toContain("EBAY_PRODUCTION_RUNAME");
+
+    process.env.EBAY_PRODUCTION_RUNAME = "production-seller-runame";
+    expect(getEbayAppConfig().oauthConfigured).toBe(true);
     process.env.EBAY_API_ENV = "sandbox";
     expect(getEbayConfig().publishConfigured).toBe(true);
   });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildSampleItem, SAMPLE_ITEM_IDS, type SampleSeed } from "./helpers/sample-item";
-import { AppError, ProviderRequestError } from "@/lib/errors";
+import { AppError, EbaySetupIncompleteError } from "@/lib/errors";
 import {
   EbayRateLimitError,
   ebayFetch,
@@ -556,8 +556,13 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     );
     expect(unconfigured.configured).toBe(false);
     await expect(unconfigured.publish(cameraPublicationRequest())).rejects.toBeInstanceOf(
-      ProviderRequestError,
+      EbaySetupIncompleteError,
     );
+    await expect(unconfigured.publish(cameraPublicationRequest())).rejects.toMatchObject({
+      code: "EBAY_SETUP_INCOMPLETE",
+      status: 409,
+      message: expect.stringContaining("Finish eBay setup in Settings"),
+    });
   });
 
   it("uses the configured free-shipping fulfillment policy for free_shipping drafts", async () => {
@@ -593,9 +598,7 @@ describe("eBay Sell publishing adapter (mocked HTTP, no live credentials)", () =
     await expect(failure).rejects.toMatchObject({
       code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED",
       status: 409,
-      message: expect.stringContaining(
-        "EBAY_SANDBOX_FREE_SHIPPING_FULFILLMENT_POLICY_ID",
-      ),
+      message: expect.stringContaining("Settings"),
     });
     await expect(failure).rejects.toThrow("buyer-pays");
     expect(fn).not.toHaveBeenCalled();

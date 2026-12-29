@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { withEbayReconnectMarking } from "@/app/api/ebay/_seller-route";
 import { SupabaseInventoryRepository } from "@/features/inventory/supabase-repository";
 import { SupabasePhotoRepository } from "@/features/photos/supabase-repository";
 import { groupPhotoSlots } from "@/features/photos/types";
@@ -6,7 +7,6 @@ import type { MarketplacePublication } from "@/features/listings/types";
 import { publishRequestSchema } from "@/lib/schemas";
 import { AppError, NotFoundError, ProviderRequestError } from "@/lib/errors";
 import { jsonError, jsonOk, parseJsonBody } from "@/server/http";
-import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
 import {
   claimItemForPublish,
   createPublishClaim,
@@ -14,12 +14,19 @@ import {
   isActivePublishClaim,
   releasePublishClaim,
 } from "@/server/ebay/publish-claim";
-import { resolveMarketplaceAdapter } from "@/server/providers";
+import { resolveMarketplaceAdapterForUser } from "@/server/providers";
 import { requireServerUser } from "@/lib/supabase/server";
 
 const PHOTO_BUCKET = "item-photos";
 /** Short-lived signed URLs give eBay only a brief fetch window for image download. */
 export const SIGNED_URL_TTL_SECONDS = 15 * 60;
+
+function publishInProgressError(): AppError {
+  return new AppError(
+    "A publish attempt is already in progress for this item. Wait for it to finish, then refresh and try again.",
+    { code: "EBAY_PUBLISH_IN_PROGRESS", status: 409 },
+  );
+}
 
 export async function POST(request: Request) {
   let supabase: SupabaseClient | null = null;
@@ -33,9 +40,9 @@ export async function POST(request: Request) {
     const server = await requireServerUser();
     supabase = server.supabase;
     const { user } = server;
-    // Live eBay publishing is restricted to the seller allowlist and fails closed.
-    const adapter = resolveMarketplaceAdapter();
-    assertAuthorizedEbaySeller(user);
+    // Live eBay publishing uses the signed-in user's connected seller account
+    // (or the legacy allowlisted fallback) and fails closed when unavailable.
+    const adapter = await resolveMarketplaceAdapterForUser(supabase, user);
     const body = await parseJsonBody(request, publishRequestSchema);
 
     const inventory = new SupabaseInventoryRepository(supabase);
@@ -54,18 +61,12 @@ export async function POST(request: Request) {
 
     const now = new Date();
     if (isActivePublishClaim(item.publication, now)) {
-      throw new AppError(
-        "A publish attempt is already in progress for this item. Wait for it to finish, then refresh and try again.",
-        { code: "EBAY_PUBLISH_IN_PROGRESS", status: 409 },
-      );
+      throw publishInProgressError();
     }
     const nextClaim = createPublishClaim(now);
     const claimed = await claimItemForPublish(supabase, user.id, item, nextClaim, now);
     if (!claimed) {
-      throw new AppError(
-        "A publish attempt is already in progress for this item. Wait for it to finish, then refresh and try again.",
-        { code: "EBAY_PUBLISH_IN_PROGRESS", status: 409 },
-      );
+      throw publishInProgressError();
     }
     claim = nextClaim;
     claimUserId = user.id;
@@ -98,11 +99,13 @@ export async function POST(request: Request) {
         .filter((url): url is string => Boolean(url));
     }
 
-    const publication = await adapter.publish({
-      item: { ...item, listing: body.listing },
-      listing: body.listing,
-      imageUrls,
-    });
+    const publication = await withEbayReconnectMarking(server, () =>
+      adapter.publish({
+        item: { ...item, listing: body.listing },
+        listing: body.listing,
+        imageUrls,
+      }),
+    );
     // Drop the short-lived signed URLs immediately once the adapter has finished.
     imageUrls = [];
 

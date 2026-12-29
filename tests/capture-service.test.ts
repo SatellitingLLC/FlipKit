@@ -1,13 +1,9 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import sharp from "sharp";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiAnalysisProvider, AnalysisInput } from "@/features/analysis/types";
 import {
-  captureNewItem,
   createPendingCapture,
   MAX_CAPTURE_HINT_LENGTH,
-  type CaptureDeps,
   type CapturePhotoInput,
-  type CaptureStage,
 } from "@/features/capture/capture-service";
 import { runItemAnalysisPipeline } from "@/features/inventory/pipeline";
 import type {
@@ -247,28 +243,10 @@ class InMemoryPhotoRepository implements PhotoRepository {
 
 let inventory: InMemoryInventoryRepository;
 let photos: InMemoryPhotoRepository;
-let jpegBytes: Buffer;
-let jpegPhoto: CapturePhotoInput = {
+const jpegPhoto: CapturePhotoInput = {
   blob: new Blob(["pending-image"], { type: "image/jpeg" }),
   fileName: "camera.jpg",
 };
-
-beforeAll(async () => {
-  jpegBytes = await sharp({
-    create: {
-      width: 16,
-      height: 16,
-      channels: 3,
-      background: { r: 90, g: 120, b: 60 },
-    },
-  })
-    .jpeg({ quality: 80 })
-    .toBuffer();
-  jpegPhoto = {
-    blob: new Blob([new Uint8Array(jpegBytes)], { type: "image/jpeg" }),
-    fileName: "camera.jpg",
-  };
-});
 
 beforeEach(() => {
   inventory = new InMemoryInventoryRepository();
@@ -314,331 +292,91 @@ function liveListingStub(): ListingGenerationProvider {
   };
 }
 
-function makeDeps(overrides: Partial<CaptureDeps> = {}): CaptureDeps {
-  return {
-    inventory,
-    photos,
-    ai: liveAnalysisProvider(),
-    research: liveResearchProvider(),
-    listing: liveListingStub(),
-    enhancePhoto: vi.fn(async () => ({
-      blob: new Blob(["enhanced-image"], { type: "image/jpeg" }),
-      width: 1000,
-      height: 1000,
-      mimeType: "image/jpeg",
-    })),
-    now: () => NOW,
-    ...overrides,
-  };
-}
-
-describe("capture flow and analysis pipeline", () => {
-  it("creates an item, stores photos, enhances them, and completes the full pipeline", async () => {
-    const stages: CaptureStage[] = [];
-    const deps = makeDeps({ onProgress: (stage) => stages.push(stage) });
-    const result = await captureNewItem(deps, {
+describe("runItemAnalysisPipeline", () => {
+  it("keeps missing measurements and explicit fragile=false for live analysis with no shipping estimate", async () => {
+    const created = await inventory.create({
+      id: "missing-measurements-1",
       userId: USER,
-      hint: "Nikon FG-20 35mm film camera with 50mm lens",
-      photos: [jpegPhoto],
-      autoEnhance: true,
-    });
-
-    expect(result.analysisFailed).toBe(false);
-    expect(stages).toEqual([
-      "saving",
-      "enhancing",
-      "analyzing",
-      "researching",
-      "pricing",
-      "shipping",
-      "drafting",
-      "finalizing",
-    ]);
-    expect(result.warnings.join(" ")).toContain("Shipping measurements are missing");
-    expect(result.warnings.join(" ")).toContain("Listing draft could not be generated");
-
-    const item = result.item;
-    expect(item.status).toBe("ready");
-    expect(item.title).toContain("Nikon FG-20");
-    expect(item.brand).toBe("Nikon");
-    expect(item.conditionGrade).toBe("good");
-    expect(item.aiAnalysis).not.toHaveProperty("demo");
-    expect(item.aiAnalysis?.source).toBe("opencode");
-    expect(item.research).not.toHaveProperty("demo");
-    expect(item.research?.source).toBe("ebay_browse");
-    expect(item.research?.comps).toHaveLength(6);
-    expect(item.pricing?.recommendedCents).toBeGreaterThan(0);
-    expect(item.listingPriceCents).toBe(item.pricing?.recommendedCents);
-    expect(item.shipping).toBeNull();
-    expect(item.listing).toBeNull();
-    expect(item.publication).toBeNull();
-    expect(item.weightOz).toBeNull();
-    expect(item.dimensions).toBeNull();
-    expect(item.fragile).toBe(false);
-    expect(item.createdAt).toBe(NOW.toISOString());
-
-    const stored = await inventory.get(USER, item.id);
-    expect(stored?.listing).toBeNull();
-    expect(stored?.shipping).toBeNull();
-    expect(stored?.research?.comps).toHaveLength(6);
-
-    const storedPhotos = await photos.listByItem(USER, item.id);
-    expect(storedPhotos).toHaveLength(2);
-    const original = storedPhotos.find((photo) => photo.role === "original");
-    const enhanced = storedPhotos.find((photo) => photo.role === "enhanced");
-    expect(original).toBeDefined();
-    expect(enhanced?.parentId).toBe(original?.id);
-    const originalBlob = await photos.getBlob(original!);
-    expect(Buffer.from(await originalBlob!.arrayBuffer()).equals(jpegBytes)).toBe(true);
-    expect(await (await photos.getBlob(enhanced!))?.text()).toBe("enhanced-image");
-    expect(deps.enhancePhoto).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps originals only when auto-enhance is disabled", async () => {
-    const deps = makeDeps();
-    const result = await captureNewItem(deps, {
-      userId: USER,
-      hint: "Sony wireless headphones",
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-    expect(result.analysisFailed).toBe(false);
-    expect(deps.enhancePhoto).not.toHaveBeenCalled();
-    const storedPhotos = await photos.listByItem(USER, result.item.id);
-    expect(storedPhotos).toHaveLength(1);
-    expect(storedPhotos[0]?.role).toBe("original");
-  });
-
-  it("keeps the original photo when enhancement fails and records a warning", async () => {
-    const deps = makeDeps({
-      enhancePhoto: vi.fn(async () => {
-        throw new Error("Sharp unavailable");
-      }),
-    });
-    const result = await captureNewItem(deps, {
-      userId: USER,
+      title: "Nikon FG-20 camera",
       hint: "Nikon FG-20 camera",
-      photos: [jpegPhoto],
-      autoEnhance: true,
+      status: "ready",
+      fragile: false,
     });
-    expect(result.analysisFailed).toBe(false);
-    expect(
-      result.warnings.some((warning) => warning.includes("could not be enhanced")),
-    ).toBe(true);
-    const storedPhotos = await photos.listByItem(USER, result.item.id);
-    expect(storedPhotos).toHaveLength(1);
-    expect(storedPhotos[0]?.role).toBe("original");
-  });
-
-  it("saves the item and photos even when AI analysis fails, leaving it as a draft", async () => {
-    const failingAi: AiAnalysisProvider = {
-      id: "failing",
-      label: "Failing provider",
-      analyze: vi.fn(async () => {
-        throw new Error("Provider offline");
-      }),
-    };
-    const deps = makeDeps({ ai: failingAi });
-    const result = await captureNewItem(deps, {
-      userId: USER,
-      hint: "Nikon camera",
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-    expect(result.analysisFailed).toBe(true);
-    expect(result.item.status).toBe("draft");
-    expect(result.warnings.some((warning) => warning.includes("Provider offline"))).toBe(
-      true,
-    );
-    expect(result.item.aiAnalysis).toBeNull();
-    expect(await photos.listByItem(USER, result.item.id)).toHaveLength(1);
-    const stored = await inventory.get(USER, result.item.id);
-    expect(stored?.status).toBe("draft");
-  });
-
-  it("persists draft when legacy capture fails before the pipeline can restore the status", async () => {
-    const originalUpdate = inventory.update.bind(inventory);
-    let failed = false;
-    vi.spyOn(inventory, "update").mockImplementation(async (userId, id, patch) => {
-      if (!failed && patch.status === "analyzing") {
-        failed = true;
-        throw new Error("Temporary status update failure");
-      }
-      return originalUpdate(userId, id, patch);
-    });
-    const deps = makeDeps({
-      ai: liveAnalysisProvider(async () => makeLiveAnalysis()),
-    });
-    const result = await captureNewItem(deps, {
-      userId: USER,
-      hint: "Nikon camera",
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-    expect(failed).toBe(true);
-    expect(result.analysisFailed).toBe(true);
-    expect(result.item.status).toBe("draft");
-    const stored = await inventory.get(USER, result.item.id);
-    expect(stored?.status).toBe("draft");
-  });
-
-  it("rolls back the partial item and saved photos when photo persistence fails", async () => {
-    const originalSave = photos.save.bind(photos);
-    let saveAttempts = 0;
-    vi.spyOn(photos, "save").mockImplementation(async (userId, photo, blob) => {
-      saveAttempts += 1;
-      if (saveAttempts === 2) throw new Error("Photo storage upload failed");
-      return originalSave(userId, photo, blob);
-    });
-    const deleteByItem = vi.spyOn(photos, "deleteByItem");
-
-    const failure = captureNewItem(makeDeps(), {
-      userId: USER,
-      hint: "Nikon camera",
-      photos: [jpegPhoto, { ...jpegPhoto, fileName: "second.jpg" }],
-      autoEnhance: false,
-    });
-    await expect(failure).rejects.toThrow("Could not save the item's photos");
-    await expect(failure).rejects.toThrow("rolled back");
-
-    expect(saveAttempts).toBe(2);
-    expect(deleteByItem).toHaveBeenCalledTimes(1);
-    expect(await inventory.list(USER)).toEqual([]);
-    expect(photos.count()).toBe(0);
-  });
-
-  it("clamps a 240-character hint to a <=200-character title while preserving the full hint", async () => {
-    const hint = `${"Vintage camera note ".repeat(11)}Vintage camera note!`;
-    expect(hint).toHaveLength(240);
-    const analyze = vi.fn(async (_input: AnalysisInput) => makeLiveAnalysis());
-    const ai: AiAnalysisProvider = {
-      id: "opencode",
-      label: "Preview AI",
-      analyze,
-    };
-    const createSpy = vi.spyOn(inventory, "create");
-    const result = await captureNewItem(makeDeps({ ai }), {
-      userId: USER,
-      hint,
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-
-    expect(result.analysisFailed).toBe(false);
-    const createInput = createSpy.mock.calls[0]![0];
-    expect(createInput.hint).toBe(hint);
-    expect(createInput.title?.length).toBeGreaterThan(0);
-    expect(createInput.title!.length).toBeLessThanOrEqual(200);
-    expect(result.item.title.length).toBeLessThanOrEqual(200);
-    const stored = await inventory.get(USER, result.item.id);
-    expect(stored?.title.length).toBeLessThanOrEqual(200);
-    expect(analyze).toHaveBeenCalledTimes(1);
-    expect((analyze.mock.calls[0]![0] as AnalysisInput).hint).toBe(hint);
-  });
-
-  it("clamps hints longer than 240 characters for both capture entry points", async () => {
-    const longHint = `  ${"Vintage camera note ".repeat(16)}  `;
-    expect(longHint.trim().length).toBeGreaterThan(MAX_CAPTURE_HINT_LENGTH);
-    const expected = longHint.trim().slice(0, MAX_CAPTURE_HINT_LENGTH);
-    const createSpy = vi.spyOn(inventory, "create");
-    const analyze = vi.fn(async (_input: AnalysisInput) => makeLiveAnalysis());
-
-    const pending = await createPendingCapture(
-      { inventory, photos, now: () => NOW },
+    const result = await runItemAnalysisPipeline(
       {
-        userId: USER,
-        hint: longHint,
-        photos: [jpegPhoto],
-        captureFlow: "photo_only",
-        conditionPreference: "auto",
-        stockPhotosEnabled: false,
-        autoEnhance: false,
+        inventory,
+        ai: liveAnalysisProvider(),
+        research: liveResearchProvider(),
+        listing: liveListingStub(),
+        now: () => NOW,
+      },
+      {
+        item: created,
+        hint: "Nikon FG-20 camera",
+        photoCount: 1,
+        photoIds: [],
       },
     );
-    expect(pending.item.captureHint).toBe(expected);
-    expect(pending.item.captureHint.length).toBe(MAX_CAPTURE_HINT_LENGTH);
-    expect(createSpy.mock.calls[0]![0].hint).toBe(expected);
-    expect(createSpy.mock.calls[0]![0].title!.length).toBeLessThanOrEqual(200);
-
-    const legacy = await captureNewItem(makeDeps({ ai: liveAnalysisProvider(analyze) }), {
-      userId: USER,
-      hint: longHint,
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-    expect(legacy.analysisFailed).toBe(false);
-    expect(createSpy.mock.calls[1]![0].hint).toBe(expected);
-    expect(createSpy.mock.calls[1]![0].captureHint).toBe(expected);
-    expect(createSpy.mock.calls[1]![0].title!.length).toBeLessThanOrEqual(200);
-    expect((analyze.mock.calls[0]![0] as AnalysisInput).hint).toBe(expected);
+    expect(result.item.weightOz).toBeNull();
+    expect(result.item.dimensions).toBeNull();
+    expect(result.item.fragile).toBe(false);
+    expect(result.item.shipping).toBeNull();
+    expect(result.item.listing).toBeNull();
+    expect(result.warnings.join(" ")).toMatch(
+      /Shipping estimate skipped: Shipping measurements are missing/,
+    );
+    expect(result.item.aiAnalysis).not.toHaveProperty("demo");
+    expect(result.item.research).not.toHaveProperty("demo");
   });
 
   it("passes persisted photo ids to the AI provider instead of base64 image data", async () => {
+    const created = await inventory.create({
+      id: "photo-ids-1",
+      userId: USER,
+      title: "Nikon FG-20 camera",
+      hint: "Nikon FG-20 camera",
+      status: "ready",
+    });
+    const photo = await photos.save(
+      USER,
+      {
+        itemId: created.id,
+        parentId: null,
+        role: "original",
+        fileName: "camera.jpg",
+        sortOrder: 0,
+        storagePath: null,
+      },
+      jpegPhoto.blob,
+    );
     const analyze = vi.fn(async (_input: AnalysisInput) => makeLiveAnalysis());
     const ai: AiAnalysisProvider = {
       id: "opencode",
       label: "Preview AI",
       analyze,
     };
-    const result = await captureNewItem(makeDeps({ ai }), {
-      userId: USER,
-      hint: "Nikon FG-20 camera",
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-    expect(result.analysisFailed).toBe(false);
-    const storedPhotos = await photos.listByItem(USER, result.item.id);
-    const originalIds = storedPhotos
-      .filter((photo) => photo.role === "original")
-      .map((photo) => photo.id);
-    expect(analyze).toHaveBeenCalledTimes(1);
-    const input = analyze.mock.calls[0]![0];
-    expect(input.itemId).toBe(result.item.id);
-    expect(input.photoIds).toEqual(originalIds);
-    expect(input.images).toEqual([]);
-    expect(JSON.stringify(input)).not.toContain("base64");
-  });
-
-  it("keeps missing measurements and explicit fragile=false for live analysis with no shipping estimate", async () => {
-    const results = await captureNewItem(makeDeps(), {
-      userId: USER,
-      hint: "Nikon FG-20 camera",
-      photos: [jpegPhoto],
-      autoEnhance: false,
-    });
-    expect(results.analysisFailed).toBe(false);
-    expect(results.item.weightOz).toBeNull();
-    expect(results.item.dimensions).toBeNull();
-    expect(results.item.fragile).toBe(false);
-    expect(results.item.shipping).toBeNull();
-    expect(results.item.listing).toBeNull();
-    expect(results.warnings.join(" ")).toMatch(
-      /Shipping estimate skipped: Shipping measurements are missing/,
-    );
-    expect(results.item.aiAnalysis).not.toHaveProperty("demo");
-    expect(results.item.research).not.toHaveProperty("demo");
-  });
-
-  it("fails closed during capture when the AI provider is not configured", async () => {
-    const analyze = vi.fn(async () => {
-      throw new Error("OPENCODE_API_KEY is required");
-    });
-    const result = await captureNewItem(
-      makeDeps({
-        ai: liveAnalysisProvider(analyze),
-        research: liveResearchProvider(async () => makeLiveResearch()),
-      }),
+    const result = await runItemAnalysisPipeline(
       {
-        userId: USER,
-        hint: "Nikon camera",
-        photos: [jpegPhoto],
-        autoEnhance: false,
+        inventory,
+        ai,
+        research: liveResearchProvider(),
+        listing: liveListingStub(),
+        now: () => NOW,
+      },
+      {
+        item: created,
+        hint: "Nikon FG-20 camera",
+        photoCount: 1,
+        photoIds: [photo.id],
       },
     );
-    expect(result.analysisFailed).toBe(true);
-    expect(result.item.status).toBe("draft");
-    expect(result.warnings.join(" ")).toContain("OPENCODE_API_KEY is required");
-    expect(result.item.aiAnalysis).toBeNull();
+    expect(result.item.status).toBe("ready");
+    expect(analyze).toHaveBeenCalledTimes(1);
+    const input = analyze.mock.calls[0]![0];
+    expect(input.itemId).toBe(created.id);
+    expect(input.photoIds).toEqual([photo.id]);
+    expect(input.images).toEqual([]);
+    expect(JSON.stringify(input)).not.toContain("base64");
   });
 
   it("completes the live pipeline with shipping and listing success when measurements exist", async () => {
@@ -818,29 +556,57 @@ describe("capture flow and analysis pipeline", () => {
       "New condition as selected during capture.",
     );
   });
+});
 
-  it("rejects capture without photos or with too many photos", async () => {
-    const deps = makeDeps();
-    await expect(
-      captureNewItem(deps, {
+describe("capture hint clamping", () => {
+  it("clamps a 240-character hint to a <=200-character title while preserving the full hint", async () => {
+    const hint = `${"Vintage camera note ".repeat(11)}Vintage camera note!`;
+    expect(hint).toHaveLength(240);
+    const createSpy = vi.spyOn(inventory, "create");
+    const { item } = await createPendingCapture(
+      { inventory, photos, now: () => NOW },
+      {
         userId: USER,
-        hint: "Nothing",
-        photos: [],
+        hint,
+        photos: [jpegPhoto],
+        captureFlow: "photo_only",
+        conditionPreference: "auto",
+        stockPhotosEnabled: false,
         autoEnhance: false,
-      }),
-    ).rejects.toThrow("Add at least one photo");
-    await expect(
-      captureNewItem(deps, {
+      },
+    );
+
+    const createInput = createSpy.mock.calls[0]![0];
+    expect(createInput.hint).toBe(hint);
+    expect(createInput.title?.length).toBeGreaterThan(0);
+    expect(createInput.title!.length).toBeLessThanOrEqual(200);
+    expect(item.title.length).toBeLessThanOrEqual(200);
+    expect(item.captureHint).toBe(hint);
+    const stored = await inventory.get(USER, item.id);
+    expect(stored?.title.length).toBeLessThanOrEqual(200);
+  });
+
+  it("clamps hints longer than 240 characters", async () => {
+    const longHint = `  ${"Vintage camera note ".repeat(16)}  `;
+    expect(longHint.trim().length).toBeGreaterThan(MAX_CAPTURE_HINT_LENGTH);
+    const expected = longHint.trim().slice(0, MAX_CAPTURE_HINT_LENGTH);
+    const createSpy = vi.spyOn(inventory, "create");
+    const { item } = await createPendingCapture(
+      { inventory, photos, now: () => NOW },
+      {
         userId: USER,
-        hint: "Too many",
-        photos: Array.from({ length: 13 }, (_, index) => ({
-          ...jpegPhoto,
-          fileName: `${index}.jpg`,
-        })),
+        hint: longHint,
+        photos: [jpegPhoto],
+        captureFlow: "photo_only",
+        conditionPreference: "auto",
+        stockPhotosEnabled: false,
         autoEnhance: false,
-      }),
-    ).rejects.toThrow("up to 12 photos");
-    expect(await inventory.list(USER)).toEqual([]);
+      },
+    );
+    expect(item.captureHint).toBe(expected);
+    expect(item.captureHint.length).toBe(MAX_CAPTURE_HINT_LENGTH);
+    expect(createSpy.mock.calls[0]![0].hint).toBe(expected);
+    expect(createSpy.mock.calls[0]![0].title!.length).toBeLessThanOrEqual(200);
   });
 });
 

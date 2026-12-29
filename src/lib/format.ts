@@ -60,28 +60,8 @@ export function formatRelativeDate(iso: string | null | undefined): string {
   return formatDate(iso);
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function formatPercent(value: number, digits = 0): string {
   return `${(value * 100).toFixed(digits)}%`;
-}
-
-export function titleCase(input: string): string {
-  return input
-    .trim()
-    .split(/\s+/)
-    .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
-    .join(" ");
-}
-
-export function truncate(input: string, max: number): string {
-  if (input.length <= max) return input;
-  if (max <= 1) return input.slice(0, max);
-  return `${input.slice(0, max - 1).trimEnd()}…`;
 }
 
 export function pluralize(

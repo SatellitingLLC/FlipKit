@@ -8,20 +8,32 @@ import {
   it,
   vi,
 } from "vitest";
-import { ForbiddenError, ProviderNotConfiguredError } from "@/lib/errors";
-import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  EbayNotConnectedError,
+  EbayReconnectRequiredError,
+  EbaySetupIncompleteError,
+  ForbiddenError,
+  ProviderNotConfiguredError,
+} from "@/lib/errors";
+import { assertAuthorizedEbaySeller } from "@/server/ebay/authorization";
+import { encryptEbayRefreshToken } from "@/server/ebay/connection-crypto";
+import {
+  markEbayReconnectRequiredIfNeeded,
   resolveAiProvider,
   resolveEbayListingConfig,
+  resolveEbaySellerConfigForUser,
   resolveListingProvider,
   resolveListingRevisionProvider,
   resolveMarketplaceAdapter,
+  resolveMarketplaceAdapterForUser,
   resolveResearchProvider,
 } from "@/server/providers";
 
 const EBAY_SCOPED_KEYS = [
   "CLIENT_ID",
   "CLIENT_SECRET",
+  "RUNAME",
   "REFRESH_TOKEN",
   "FULFILLMENT_POLICY_ID",
   "FREE_SHIPPING_FULFILLMENT_POLICY_ID",
@@ -231,6 +243,336 @@ describe("live eBay listing-management config resolution", () => {
       clientSecret: "sandbox-secret",
       refreshToken: "sandbox-refresh",
     });
+  });
+});
+
+type FakeFilter = { op: "eq" | "neq"; column: string; value: unknown };
+
+function makeConnectionSupabase(initialRow: Record<string, unknown> | null) {
+  let row = initialRow ? { ...initialRow } : null;
+  const calls: Array<{
+    action: string;
+    payload?: Record<string, unknown>;
+    filters: FakeFilter[];
+  }> = [];
+
+  const matches = (filters: FakeFilter[]): boolean => {
+    if (!row) return false;
+    return filters.every((filter) =>
+      filter.op === "eq"
+        ? row![filter.column] === filter.value
+        : row![filter.column] !== filter.value,
+    );
+  };
+
+  const client = {
+    from(table: string) {
+      if (table !== "ebay_connections") {
+        throw new Error(`Unexpected table ${table}`);
+      }
+      let action: "select" | "update" | "upsert" = "select";
+      let payload: Record<string, unknown> = {};
+      const filters: FakeFilter[] = [];
+      const builder = {
+        select() {
+          return builder;
+        },
+        eq(column: string, value: unknown) {
+          filters.push({ op: "eq", column, value });
+          return builder;
+        },
+        neq(column: string, value: unknown) {
+          filters.push({ op: "neq", column, value });
+          return builder;
+        },
+        update(next: Record<string, unknown>) {
+          action = "update";
+          payload = next;
+          return builder;
+        },
+        upsert(next: Record<string, unknown>) {
+          action = "upsert";
+          payload = next;
+          return builder;
+        },
+        async maybeSingle() {
+          calls.push({ action, payload, filters: [...filters] });
+          if (action === "select") {
+            return { data: matches(filters) ? { ...row } : null, error: null };
+          }
+          if (!matches(filters)) return { data: null, error: null };
+          row = { ...row!, ...payload };
+          return { data: { ...row }, error: null };
+        },
+        async single() {
+          calls.push({ action, payload, filters: [...filters] });
+          if (action === "upsert") {
+            row = { ...(row ?? {}), ...payload };
+            return { data: { ...row }, error: null };
+          }
+          return { data: matches(filters) ? { ...row } : null, error: null };
+        },
+      };
+      return builder;
+    },
+  };
+  return {
+    client: client as unknown as SupabaseClient,
+    calls,
+    getRow: () => row,
+  };
+}
+
+const USER_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_USER_ID = "22222222-2222-4222-8222-222222222222";
+const TEST_CLIENT_SECRET = "sandbox-super-secret";
+
+function configureResolvableEbayApp() {
+  process.env.EBAY_API_ENV = "sandbox";
+  process.env.EBAY_SANDBOX_CLIENT_ID = "sandbox-client-id";
+  process.env.EBAY_SANDBOX_CLIENT_SECRET = TEST_CLIENT_SECRET;
+  process.env.EBAY_SANDBOX_RUNAME = "sandbox-ru-name";
+}
+
+function makeConnectionRow(overrides: Record<string, unknown> = {}) {
+  return {
+    user_id: USER_ID,
+    environment: "sandbox",
+    status: "connected",
+    ebay_user_id: "ebay-seller-1",
+    ebay_username: "seller_one",
+    refresh_token_encrypted: encryptEbayRefreshToken("seller-refresh-token", {
+      userId: USER_ID,
+      environment: "sandbox",
+      clientSecret: TEST_CLIENT_SECRET,
+    }),
+    refresh_token_expires_at: "2027-01-01T00:00:00.000Z",
+    scopes: ["https://api.ebay.com/oauth/api_scope"],
+    fulfillment_policy_id: "ful-1",
+    free_shipping_fulfillment_policy_id: null,
+    payment_policy_id: "pay-1",
+    return_policy_id: "ret-1",
+    merchant_location_key: "loc-1",
+    merchant_location_name: "Main shelf",
+    connected_at: "2026-12-28T00:00:00.000Z",
+    disconnected_at: null,
+    created_at: "2026-12-28T00:00:00.000Z",
+    updated_at: "2026-12-28T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("per-user eBay seller resolver", () => {
+  it("fails closed with 503 when eBay app credentials or environment are missing", async () => {
+    const fake = makeConnectionSupabase(null);
+    await expect(
+      resolveEbaySellerConfigForUser(fake.client, { id: USER_ID }),
+    ).rejects.toBeInstanceOf(ProviderNotConfiguredError);
+    await expect(resolveEbaySellerConfigForUser(fake.client, USER_ID)).rejects.toThrow(
+      "EBAY_SANDBOX_CLIENT_ID",
+    );
+    expect(fake.calls).toHaveLength(0);
+
+    process.env.EBAY_SANDBOX_CLIENT_ID = "sandbox-client-id";
+    await expect(resolveEbaySellerConfigForUser(fake.client, USER_ID)).rejects.toThrow(
+      "EBAY_SANDBOX_CLIENT_SECRET",
+    );
+
+    process.env.EBAY_SANDBOX_CLIENT_SECRET = TEST_CLIENT_SECRET;
+    process.env.EBAY_API_ENV = "staging";
+    await expect(resolveEbaySellerConfigForUser(fake.client, USER_ID)).rejects.toThrow(
+      "EBAY_API_ENV",
+    );
+  });
+
+  it("prefers a per-user connection row and decrypts the stored refresh token", async () => {
+    configureResolvableEbayApp();
+    const fake = makeConnectionSupabase(makeConnectionRow());
+    const resolved = await resolveEbaySellerConfigForUser(fake.client, {
+      id: USER_ID,
+    });
+    expect(resolved.source).toBe("connection");
+    expect(resolved.config).toMatchObject({
+      environment: "sandbox",
+      clientId: "sandbox-client-id",
+      clientSecret: TEST_CLIENT_SECRET,
+      refreshToken: "seller-refresh-token",
+      fulfillmentPolicyId: "ful-1",
+      paymentPolicyId: "pay-1",
+      returnPolicyId: "ret-1",
+      merchantLocationKey: "loc-1",
+      listingManagementConfigured: true,
+      publishConfigured: true,
+    });
+
+    const incompleteFake = makeConnectionSupabase(
+      makeConnectionRow({ return_policy_id: null }),
+    );
+    const incomplete = await resolveEbaySellerConfigForUser(
+      incompleteFake.client,
+      USER_ID,
+    );
+    expect(incomplete.source).toBe("connection");
+    expect(incomplete.config.publishConfigured).toBe(false);
+    expect(incomplete.config.listingManagementConfigured).toBe(true);
+  });
+
+  it("maps disconnected and reconnect_required rows to actionable 409 errors", async () => {
+    configureResolvableEbayApp();
+    const disconnectedFake = makeConnectionSupabase(
+      makeConnectionRow({
+        status: "disconnected",
+        refresh_token_encrypted: null,
+        disconnected_at: "2026-12-28T01:00:00.000Z",
+      }),
+    );
+    await expect(
+      resolveEbaySellerConfigForUser(disconnectedFake.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbayNotConnectedError);
+    await expect(
+      resolveEbaySellerConfigForUser(disconnectedFake.client, USER_ID),
+    ).rejects.toMatchObject({ code: "EBAY_NOT_CONNECTED", status: 409 });
+
+    const reconnectFake = makeConnectionSupabase(
+      makeConnectionRow({ status: "reconnect_required" }),
+    );
+    await expect(
+      resolveEbaySellerConfigForUser(reconnectFake.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbayReconnectRequiredError);
+    await expect(
+      resolveEbaySellerConfigForUser(reconnectFake.client, USER_ID),
+    ).rejects.toMatchObject({
+      code: "EBAY_RECONNECT_REQUIRED",
+      status: 409,
+      message: expect.stringContaining("Reconnect your eBay seller account in Settings"),
+    });
+  });
+
+  it("marks reconnect_required when the stored token is missing or cannot be decrypted", async () => {
+    configureResolvableEbayApp();
+    const encryptedForOtherUser = encryptEbayRefreshToken("other-secret-token", {
+      userId: OTHER_USER_ID,
+      environment: "sandbox",
+      clientSecret: TEST_CLIENT_SECRET,
+    });
+    const fake = makeConnectionSupabase(
+      makeConnectionRow({ refresh_token_encrypted: encryptedForOtherUser }),
+    );
+    await expect(
+      resolveEbaySellerConfigForUser(fake.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbayReconnectRequiredError);
+    expect(fake.getRow()).toMatchObject({ status: "reconnect_required" });
+    const updateCall = fake.calls.find((call) => call.action === "update");
+    expect(updateCall?.payload).toMatchObject({ status: "reconnect_required" });
+    expect(updateCall?.payload).not.toHaveProperty("refresh_token_encrypted");
+    expect(updateCall?.filters).toContainEqual({
+      op: "neq",
+      column: "status",
+      value: "disconnected",
+    });
+
+    const missingTokenFake = makeConnectionSupabase(
+      makeConnectionRow({
+        refresh_token_encrypted: null,
+        status: "needs_setup",
+      }),
+    );
+    await expect(
+      resolveEbaySellerConfigForUser(missingTokenFake.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbayReconnectRequiredError);
+    expect(missingTokenFake.getRow()).toMatchObject({ status: "reconnect_required" });
+  });
+
+  it("uses legacy env fallback only for allowlisted users when no row exists", async () => {
+    configureResolvableEbayApp();
+    process.env.EBAY_SANDBOX_REFRESH_TOKEN = "legacy-refresh-token";
+    process.env.EBAY_SANDBOX_FULFILLMENT_POLICY_ID = "legacy-ful";
+    process.env.EBAY_SANDBOX_PAYMENT_POLICY_ID = "legacy-pay";
+    process.env.EBAY_SANDBOX_RETURN_POLICY_ID = "legacy-ret";
+    process.env.EBAY_SANDBOX_MERCHANT_LOCATION_KEY = "legacy-loc";
+    process.env.EBAY_SELLER_USER_IDS = USER_ID;
+    const fake = makeConnectionSupabase(null);
+    const legacy = await resolveEbaySellerConfigForUser(fake.client, USER_ID);
+    expect(legacy.source).toBe("legacy");
+    expect(legacy.config).toMatchObject({
+      refreshToken: "legacy-refresh-token",
+      fulfillmentPolicyId: "legacy-ful",
+      paymentPolicyId: "legacy-pay",
+      returnPolicyId: "legacy-ret",
+      merchantLocationKey: "legacy-loc",
+      publishConfigured: true,
+    });
+
+    await expect(
+      resolveEbaySellerConfigForUser(fake.client, OTHER_USER_ID),
+    ).rejects.toBeInstanceOf(EbayNotConnectedError);
+    await expect(
+      resolveEbaySellerConfigForUser(fake.client, OTHER_USER_ID),
+    ).rejects.toMatchObject({ code: "EBAY_NOT_CONNECTED", status: 409 });
+
+    delete process.env.EBAY_SANDBOX_REFRESH_TOKEN;
+    await expect(
+      resolveEbaySellerConfigForUser(fake.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbayNotConnectedError);
+  });
+
+  it("marks an active connection reconnect_required only for reconnect-required live call failures", async () => {
+    configureResolvableEbayApp();
+    const fake = makeConnectionSupabase(makeConnectionRow());
+    const reconnectError = new EbayReconnectRequiredError();
+    await markEbayReconnectRequiredIfNeeded(fake.client, USER_ID, reconnectError);
+    expect(fake.getRow()).toMatchObject({ status: "reconnect_required" });
+    const updateCall = fake.calls.find((call) => call.action === "update");
+    expect(updateCall?.payload).toMatchObject({ status: "reconnect_required" });
+    expect(updateCall?.payload).not.toHaveProperty("refresh_token_encrypted");
+
+    const unrelated = makeConnectionSupabase(makeConnectionRow());
+    await markEbayReconnectRequiredIfNeeded(
+      unrelated.client,
+      USER_ID,
+      new Error("network down"),
+    );
+    expect(unrelated.getRow()).toMatchObject({ status: "connected" });
+    expect(unrelated.calls).toHaveLength(0);
+
+    const legacy = makeConnectionSupabase(null);
+    await expect(
+      markEbayReconnectRequiredIfNeeded(legacy.client, USER_ID, reconnectError),
+    ).resolves.toBeUndefined();
+  });
+
+  it("resolves the marketplace adapter for a user and requires complete publish setup", async () => {
+    configureResolvableEbayApp();
+    const incompleteFake = makeConnectionSupabase(
+      makeConnectionRow({ payment_policy_id: null }),
+    );
+    await expect(
+      resolveMarketplaceAdapterForUser(incompleteFake.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbaySetupIncompleteError);
+    await expect(
+      resolveMarketplaceAdapterForUser(incompleteFake.client, USER_ID),
+    ).rejects.toMatchObject({
+      code: "EBAY_SETUP_INCOMPLETE",
+      status: 409,
+      message: expect.stringContaining("Finish eBay setup in Settings"),
+    });
+
+    const completeFake = makeConnectionSupabase(makeConnectionRow());
+    const adapter = await resolveMarketplaceAdapterForUser(completeFake.client, {
+      id: USER_ID,
+    });
+    expect(adapter.id).toBe("ebay");
+    expect(adapter.configured).toBe(true);
+
+    process.env.EBAY_SANDBOX_REFRESH_TOKEN = "legacy-refresh-token";
+    process.env.EBAY_SELLER_USER_IDS = USER_ID;
+    const legacyIncomplete = makeConnectionSupabase(null);
+    await expect(
+      resolveMarketplaceAdapterForUser(legacyIncomplete.client, USER_ID),
+    ).rejects.toBeInstanceOf(EbaySetupIncompleteError);
+    await expect(
+      resolveMarketplaceAdapterForUser(legacyIncomplete.client, USER_ID),
+    ).rejects.toThrow("EBAY_SANDBOX_PAYMENT_POLICY_ID");
   });
 });
 

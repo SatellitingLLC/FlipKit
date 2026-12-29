@@ -1,5 +1,3 @@
-import type { EnhancedPhoto } from "@/features/capture/capture-service";
-
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_IMAGE_DIMENSION = 1800;
 /** Kept below the 4.5 MB platform request-body limit for the enhancement upload. */
@@ -9,6 +7,13 @@ const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export type PreparedImage = {
   blob: Blob;
   fileName: string;
+  width: number;
+  height: number;
+  mimeType: string;
+};
+
+export type EnhancedPhoto = {
+  blob: Blob;
   width: number;
   height: number;
   mimeType: string;
@@ -110,15 +115,6 @@ export async function prepareImageFile(file: File): Promise<PreparedImage> {
   } finally {
     cleanup();
   }
-}
-
-export async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read the photo."));
-    reader.readAsDataURL(blob);
-  });
 }
 
 /**
