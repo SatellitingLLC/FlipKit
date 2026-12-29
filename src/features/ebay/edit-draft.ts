@@ -1,4 +1,4 @@
-import { conditionGradeMeta, type ConditionGrade } from "@/features/condition/types";
+import type { ConditionGrade } from "@/features/condition/types";
 import { truncateTitle } from "@/features/listings/generation";
 import type { ListingSpecific } from "@/features/listings/types";
 import type { MarketResearch, PricingRecommendation } from "@/features/research/types";
@@ -259,8 +259,4 @@ export function patchFromDraft(
     patch.itemSpecifics = draft.proposed.itemSpecifics;
   }
   return patch;
-}
-
-export function pricingGradeLabel(grade: ConditionGrade): string {
-  return conditionGradeMeta[grade].label;
 }

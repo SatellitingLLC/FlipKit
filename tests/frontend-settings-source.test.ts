@@ -41,4 +41,12 @@ describe("settings privacy UI contract", () => {
     expect(normalized).toContain("AI analysis sends item photos and notes");
     expect(normalized).toContain("sends listing details and photos to eBay");
   });
+
+  it("renders the in-app eBay connection card in an anchored Settings section", () => {
+    expect(settings).toContain(
+      'import { EbayConnectionCard } from "@/features/ebay/components/ebay-connection-card";',
+    );
+    expect(settings).toContain('<section id="ebay"');
+    expect(settings).toContain("<EbayConnectionCard />");
+  });
 });

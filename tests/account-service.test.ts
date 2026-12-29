@@ -91,7 +91,12 @@ describe("account erasure service", () => {
     });
     expect(result).toEqual({
       storageObjectsRemoved: 2,
-      rowsDeleted: { photos: true, items: true, settings: true },
+      rowsDeleted: {
+        photos: true,
+        items: true,
+        settings: true,
+        ebayConnections: true,
+      },
       authUserDeleted: true,
     });
     expect(calls).toEqual([
@@ -101,6 +106,7 @@ describe("account erasure service", () => {
       "delete:photos:user_id=user-1",
       "delete:items:user_id=user-1",
       "delete:app_settings:user_id=user-1",
+      "delete:ebay_connections:user_id=user-1",
       "auth.deleteUser:user-1",
     ]);
     expect(calls.every((call) => !call.includes("user-2"))).toBe(true);
@@ -141,6 +147,17 @@ describe("account erasure service", () => {
     );
   });
 
+  it("stops before auth deletion if eBay connection cleanup fails", async () => {
+    const { supabase, admin, calls } = makeFakeClient({
+      deleteErrorTable: "ebay_connections",
+    });
+    await expect(
+      eraseAccountData({ supabase, admin, user: { id: "user-1" } }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_ROWS_DELETE_FAILED", status: 502 });
+    expect(calls).toContain("delete:ebay_connections:user_id=user-1");
+    expect(calls.some((call) => call.startsWith("auth.deleteUser"))).toBe(false);
+  });
+
   it("surfaces auth user deletion failures after data cleanup", async () => {
     const { supabase, admin, calls } = makeFakeClient({
       authDeleteError: { message: "admin failure" },
@@ -157,6 +174,6 @@ describe("account erasure service", () => {
     expect(removed).toBe(0);
     await eraseAccountData({ supabase, admin, user: { id: "user-1" } });
     expect(calls.some((call) => call.startsWith("remove:"))).toBe(false);
-    expect(calls.filter((call) => call.startsWith("delete:")).length).toBe(3);
+    expect(calls.filter((call) => call.startsWith("delete:")).length).toBe(4);
   });
 });

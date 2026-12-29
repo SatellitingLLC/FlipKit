@@ -29,14 +29,73 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { EbayListingsResult, EbayListingSummary } from "../types";
+import { EbayCallbackNoticeBanner, useEbayCallbackNotice } from "./ebay-callback-notice";
+import { EbayConnectionCard, EbayEnvVarList } from "./ebay-connection-card";
 import { EbayListingDialog } from "./ebay-listing-dialog";
 
 type OriginFilter = "all" | "external" | "flipkit";
 type SortKey = "newest" | "price-desc" | "price-asc" | "ending";
 type GatewayError = { message: string; code: string | null; status: number };
+type ConnectionIssueCode =
+  "EBAY_NOT_CONNECTED" | "EBAY_RECONNECT_REQUIRED" | "EBAY_SETUP_INCOMPLETE";
+
+const CONNECTION_ISSUE_COPY: Record<
+  ConnectionIssueCode,
+  { tone: "info" | "warning"; title: string; message: string; action: string }
+> = {
+  EBAY_NOT_CONNECTED: {
+    tone: "info",
+    title: "Connect your eBay account",
+    message: "Connect your eBay account in Settings to view and manage your listings.",
+    action: "Connect your eBay account in Settings",
+  },
+  EBAY_RECONNECT_REQUIRED: {
+    tone: "warning",
+    title: "Reconnect your eBay account",
+    message: "Reconnect your eBay account in Settings to keep managing your listings.",
+    action: "Reconnect eBay in Settings",
+  },
+  EBAY_SETUP_INCOMPLETE: {
+    tone: "info",
+    title: "Finish eBay setup",
+    message: "Finish eBay setup in Settings to continue managing your listings.",
+    action: "Finish eBay setup in Settings",
+  },
+};
+
+function isConnectionIssueCode(code: string | null): code is ConnectionIssueCode {
+  return (
+    code === "EBAY_NOT_CONNECTED" ||
+    code === "EBAY_RECONNECT_REQUIRED" ||
+    code === "EBAY_SETUP_INCOMPLETE"
+  );
+}
+
+function gatewayErrorFrom(err: unknown): GatewayError {
+  const typed = err as { message?: string; code?: string; status?: number } | null;
+  return {
+    message: typed?.message || "Could not load your eBay listings.",
+    code: typed?.code ?? null,
+    status: typeof typed?.status === "number" ? typed.status : 0,
+  };
+}
+
+type ListingsFetch =
+  { ok: true; data: EbayListingsResult } | { ok: false; error: GatewayError };
+
+async function fetchListings(gateway: {
+  list: () => Promise<EbayListingsResult>;
+}): Promise<ListingsFetch> {
+  try {
+    return { ok: true, data: await gateway.list() };
+  } catch (err) {
+    return { ok: false, error: gatewayErrorFrom(err) };
+  }
+}
 
 export function EbayWorkspace() {
   const { ebay, config } = useFlipKit();
+  const callbackNotice = useEbayCallbackNotice();
   const [data, setData] = useState<EbayListingsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<GatewayError | null>(null);
@@ -52,18 +111,14 @@ export function EbayWorkspace() {
     async (options?: { silent?: boolean }): Promise<boolean> => {
       if (!options?.silent) setLoading(true);
       try {
-        const result = await ebay.list();
-        setData(result);
+        const fetched = await fetchListings(ebay);
+        if (!fetched.ok) {
+          setError(fetched.error);
+          return false;
+        }
+        setData(fetched.data);
         setError(null);
         return true;
-      } catch (err) {
-        const typed = err as { message?: string; code?: string; status?: number };
-        setError({
-          message: typed?.message || "Could not load your eBay listings.",
-          code: typed?.code ?? null,
-          status: typeof typed?.status === "number" ? typed.status : 0,
-        });
-        return false;
       } finally {
         if (!options?.silent) setLoading(false);
       }
@@ -74,30 +129,27 @@ export function EbayWorkspace() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      try {
-        const result = await ebay.list();
-        if (cancelled) return;
-        setData(result);
+      const fetched = await fetchListings(ebay);
+      if (cancelled) return;
+      if (fetched.ok) {
+        setData(fetched.data);
         setError(null);
-      } catch (err) {
-        if (cancelled) return;
-        const typed = err as { message?: string; code?: string; status?: number };
-        setError({
-          message: typed?.message || "Could not load your eBay listings.",
-          code: typed?.code ?? null,
-          status: typeof typed?.status === "number" ? typed.status : 0,
-        });
-      } finally {
-        if (!cancelled) setLoading(false);
+      } else {
+        setError(fetched.error);
       }
+      setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
   }, [ebay]);
 
+  const connectionIssueCode =
+    error && isConnectionIssueCode(error.code) ? error.code : null;
   const setupRequired =
-    error !== null && (error.code === "PROVIDER_NOT_CONFIGURED" || error.status === 503);
+    error !== null &&
+    connectionIssueCode === null &&
+    (error.code === "PROVIDER_NOT_CONFIGURED" || error.status === 503);
 
   async function refresh(silent = false) {
     const ok = await load({ silent });
@@ -159,13 +211,15 @@ export function EbayWorkspace() {
       >
         {loading
           ? "Loading eBay listings…"
-          : error
-            ? data
-              ? "Could not refresh eBay listings. Showing the last loaded listings."
-              : "Could not load eBay listings."
-            : data
-              ? `Loaded ${listings.length} eBay listing${listings.length === 1 ? "" : "s"} from eBay.`
-              : ""}
+          : connectionIssueCode
+            ? "Connect your eBay account in Settings to load eBay listings."
+            : error
+              ? data
+                ? "Could not refresh eBay listings. Showing the last loaded listings."
+                : "Could not load eBay listings."
+              : data
+                ? `Loaded ${listings.length} eBay listing${listings.length === 1 ? "" : "s"} from eBay.`
+                : ""}
       </p>
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
@@ -208,9 +262,15 @@ export function EbayWorkspace() {
         </div>
       </div>
 
-      {setupRequired ? (
+      {callbackNotice ? (
+        <EbayCallbackNoticeBanner notice={callbackNotice} className="mt-4" />
+      ) : null}
+
+      {connectionIssueCode ? (
+        <ConnectionRequired code={connectionIssueCode} message={error?.message ?? ""} />
+      ) : setupRequired ? (
         <SetupRequired
-          message={error?.message ?? "eBay listing sync is not configured."}
+          message={error?.message ?? "eBay app setup is incomplete."}
           envVars={config.providers.marketplace.envVars}
         />
       ) : error && !data ? (
@@ -578,6 +638,32 @@ export function EbayListingCard({
   );
 }
 
+function ConnectionRequired({
+  code,
+  message,
+}: {
+  code: ConnectionIssueCode;
+  message: string;
+}) {
+  const copy = CONNECTION_ISSUE_COPY[code];
+  return (
+    <div className="mt-6 space-y-4" data-testid="ebay-connection-required">
+      <Notice
+        tone={copy.tone}
+        title={copy.title}
+        action={
+          <Button variant="secondary" size="sm" asChild>
+            <Link href="/settings#ebay">{copy.action}</Link>
+          </Button>
+        }
+      >
+        {message || copy.message}
+      </Notice>
+      <EbayConnectionCard />
+    </div>
+  );
+}
+
 function SetupRequired({ message, envVars }: { message: string; envVars: string[] }) {
   return (
     <div className="mt-6">
@@ -591,47 +677,39 @@ function SetupRequired({ message, envVars }: { message: string; envVars: string[
           </h2>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-paper/70">
             Live eBay inventory sync, AI refresh drafts, revisions, ending listings, and
-            publishing are available once your eBay API credentials are configured on the
-            server. FlipKit reads all active listings through the eBay Trading API —
-            including listings you created directly on eBay — not only listings created
-            here.
+            publishing are available once the eBay app is configured on this deployment
+            and you connect your eBay seller account in Settings. FlipKit reads all active
+            listings through the eBay Trading API — including listings you created
+            directly on eBay — not only listings created here.
           </p>
         </div>
         <div className="space-y-4 p-5 sm:p-6">
-          <Notice tone="warning" title="eBay listing management is not configured">
+          <Notice tone="warning" title="eBay app setup is incomplete on this deployment">
             {message}
           </Notice>
           <div>
             <p className="text-[11px] font-extrabold tracking-[0.14em] text-muted uppercase">
-              eBay server settings
+              eBay app settings
             </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {envVars.map((name) => (
-                <code
-                  key={name}
-                  className="rounded-md border border-line bg-canvas px-2 py-1 text-[11px] font-semibold text-forest"
-                >
-                  {name}
-                </code>
-              ))}
-            </div>
+            <EbayEnvVarList envVars={envVars} />
             <p className="mt-2 text-xs leading-relaxed text-muted">
-              Add these variables in your Vercel project (or other deployment) settings,
-              then redeploy. The{" "}
+              Add these eBay app variables (client ID, client secret, and RuName) in your
+              Vercel project (or other deployment) settings, then redeploy. After the app
+              is configured,{" "}
               <Link
-                href="/settings"
+                href="/settings#ebay"
                 className="font-bold text-forest underline underline-offset-4"
               >
-                Settings page
+                connect your eBay seller account in Settings
               </Link>{" "}
-              shows live integration status. Ensure your eBay refresh token includes Sell
-              Inventory and Trading API scopes. Start with{" "}
+              — FlipKit finds your selling policies and warehouse location automatically.
+              Start with{" "}
               <code className="rounded bg-canvas px-1 py-0.5">EBAY_API_ENV=sandbox</code>.
             </p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button asChild variant="default">
-              <Link href="/settings">Open settings &amp; integration status</Link>
+              <Link href="/settings#ebay">Open settings &amp; integration status</Link>
             </Button>
           </div>
         </div>

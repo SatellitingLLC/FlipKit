@@ -69,6 +69,7 @@ describe("GET /api/account/export", () => {
       settings: { displayName: "Seller" },
       items: [{ id: "item-1" }],
       photos: [{ id: "photo-1", signedUrlExpiresInSeconds: 3600 }],
+      ebayConnections: [],
     });
     const response = await exportGET(
       new NextRequest("https://app.example/api/account/export", {
@@ -82,6 +83,7 @@ describe("GET /api/account/export", () => {
       formatVersion: 1,
       user: { id: USER.id },
       items: [{ id: "item-1" }],
+      ebayConnections: [],
     });
     expect(mocks.exportAccountData).toHaveBeenCalledWith(SUPABASE, USER);
     const logged = infoSpy.mock.calls.at(-1)?.[0] as string;
@@ -139,7 +141,12 @@ describe("DELETE /api/account", () => {
   it("erases only the authenticated user's account and writes an audit log", async () => {
     mocks.eraseAccountData.mockResolvedValue({
       storageObjectsRemoved: 2,
-      rowsDeleted: { photos: true, items: true, settings: true },
+      rowsDeleted: {
+        photos: true,
+        items: true,
+        settings: true,
+        ebayConnections: true,
+      },
       authUserDeleted: true,
     });
     const response = await accountDELETE(requestWithBody({ confirmation: "DELETE" }));

@@ -48,6 +48,7 @@ import { Field, Input } from "@/components/ui/input";
 import { LoadingStatus } from "@/components/ui/loading-status";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EbayConnectionCard } from "@/features/ebay/components/ebay-connection-card";
 import { useSettings } from "@/features/settings/hooks";
 import { formatRelativeDate } from "@/lib/format";
 import type { ProviderStatus } from "@/lib/config/types";
@@ -454,6 +455,10 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <section id="ebay" aria-label="eBay connection" className="mt-6 scroll-mt-24">
+        <EbayConnectionCard />
+      </section>
 
       <Card className="mt-6">
         <CardHeader>

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { captureFlows, conditionPreferences } from "@/features/capture/capture-flow";
 import { conditionGrades } from "@/features/condition/types";
+import type { EbayConnectionSetupPatch } from "@/features/ebay/connection-types";
 import { inventoryStatuses, type InventoryStatus } from "@/features/inventory/types";
 import { listingStatuses, type ListingGenerationInput } from "@/features/listings/types";
 import type { AppSettings } from "@/features/settings/types";
@@ -496,6 +497,70 @@ export const ebayAiEditDraftSchema = z.object({
   warnings: z.array(z.string()),
   disclaimer: z.string(),
 });
+
+// ---- eBay seller connection setup ----------------------------------------
+
+/** Strict patch for saved eBay business policy and merchant location selections. */
+export const ebayConnectionSetupPatchSchema = z
+  .object({
+    fulfillmentPolicyId: z.string().trim().max(128).nullable().optional(),
+    freeShippingFulfillmentPolicyId: z.string().trim().max(128).nullable().optional(),
+    paymentPolicyId: z.string().trim().max(128).nullable().optional(),
+    returnPolicyId: z.string().trim().max(128).nullable().optional(),
+    merchantLocationKey: z.string().trim().max(128).nullable().optional(),
+    merchantLocationName: z.string().trim().max(256).nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => Object.keys(value).length > 0,
+    "Provide at least one eBay connection setting to update.",
+  ) satisfies z.ZodType<EbayConnectionSetupPatch>;
+
+/** Strict address payload for creating an eBay inventory merchant location. */
+export const ebayMerchantLocationAddressSchema = z
+  .object({
+    name: z.string().trim().max(256, "Location name is too long.").nullable().optional(),
+    merchantLocationKey: z
+      .string()
+      .trim()
+      .max(36, "Merchant location key is too long.")
+      .nullable()
+      .optional(),
+    phone: z
+      .string()
+      .trim()
+      .min(1, "Phone number is required.")
+      .max(40, "Phone number is too long."),
+    addressLine1: z
+      .string()
+      .trim()
+      .min(1, "Address line 1 is required.")
+      .max(180, "Address line 1 is too long."),
+    addressLine2: z
+      .string()
+      .trim()
+      .max(180, "Address line 2 is too long.")
+      .nullable()
+      .optional(),
+    city: z.string().trim().min(1, "City is required.").max(128, "City is too long."),
+    stateOrProvince: z
+      .string()
+      .trim()
+      .min(1, "State or province is required.")
+      .max(128, "State or province is too long."),
+    postalCode: z
+      .string()
+      .trim()
+      .min(1, "Postal code is required.")
+      .max(32, "Postal code is too long."),
+    country: z
+      .string()
+      .trim()
+      .min(1, "Country is required.")
+      .max(64, "Country is too long.")
+      .default("US"),
+  })
+  .strict();
 
 export const itemDetailsPatchSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(200, "Title is too long"),

@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/card";
 import { Field, InputAffix } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
-import { formatDate, formatMoney, formatPercent } from "@/lib/format";
+import { centsToInput, formatDate, formatMoney, formatPercent } from "@/lib/format";
 import { validatePricingInputs } from "./form-validation";
 import {
   DEFAULT_FIXED_FEE_CENTS,
@@ -34,11 +34,6 @@ import {
 } from "@/features/research/pricing";
 import { cn } from "@/lib/utils";
 import type { InventoryItem } from "../types";
-
-function centsToInput(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return "";
-  return (cents / 100).toFixed(2);
-}
 
 export function PricingTab({
   item,

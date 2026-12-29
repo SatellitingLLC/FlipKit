@@ -368,6 +368,7 @@ export type EbayEnvironment = "production" | "sandbox";
 export const EBAY_API_ENV_SCOPED_KEYS = [
   "CLIENT_ID",
   "CLIENT_SECRET",
+  "RUNAME",
   "REFRESH_TOKEN",
   "FULFILLMENT_POLICY_ID",
   "FREE_SHIPPING_FULFILLMENT_POLICY_ID",
@@ -405,6 +406,21 @@ export function getAuthorizedEbaySellerUserIds(): string[] {
     .filter(Boolean);
 }
 
+export type EbayAppConfig = {
+  environment: EbayEnvironment;
+  environmentConfigured: boolean;
+  environmentIssue: string | null;
+  clientId: string | null;
+  clientSecret: string | null;
+  ruName: string | null;
+  marketplaceId: string;
+  tradingCompatibilityLevel: string;
+  /** Browse app token readiness: active environment + client ID + client secret. */
+  researchConfigured: boolean;
+  /** In-app seller OAuth readiness: active environment + client ID + client secret + RuName. */
+  oauthConfigured: boolean;
+};
+
 export type EbayConfig = {
   environment: EbayEnvironment;
   environmentConfigured?: boolean;
@@ -424,7 +440,32 @@ export type EbayConfig = {
   publishConfigured: boolean;
 };
 
-export function getEbayConfig(): EbayConfig {
+export function missingEbayAppEnvVars(
+  appConfig: EbayAppConfig,
+  options: { requireRuName?: boolean } = {},
+): string[] {
+  if (!appConfig.environmentConfigured) return ["EBAY_API_ENV"];
+  const missing: string[] = [];
+  if (!appConfig.clientId) {
+    missing.push(ebayEnvVarName(appConfig.environment, "CLIENT_ID"));
+  }
+  if (!appConfig.clientSecret) {
+    missing.push(ebayEnvVarName(appConfig.environment, "CLIENT_SECRET"));
+  }
+  if (options.requireRuName && !appConfig.ruName) {
+    missing.push(ebayEnvVarName(appConfig.environment, "RUNAME"));
+  }
+  return missing;
+}
+
+type EbayEnvironmentContext = {
+  environment: EbayEnvironment;
+  environmentConfigured: boolean;
+  environmentIssue: string | null;
+  scopedEnv: (key: EbayEnvironmentScopedKey) => string | undefined;
+};
+
+function readEbayEnvironmentContext(): EbayEnvironmentContext {
   const environmentParsed = parseEbayEnvironment();
   const environmentConfigured = environmentParsed.ok;
   // Compatibility placeholder for adapters; live flags are always false when unset/invalid,
@@ -432,10 +473,53 @@ export function getEbayConfig(): EbayConfig {
   const environment: EbayEnvironment = environmentParsed.ok
     ? environmentParsed.value
     : "production";
-  const scopedEnv = (key: EbayEnvironmentScopedKey): string | undefined =>
-    environmentParsed.ok ? env(ebayEnvVarName(environment, key)) : undefined;
-  const clientId = scopedEnv("CLIENT_ID");
-  const clientSecret = scopedEnv("CLIENT_SECRET");
+  return {
+    environment,
+    environmentConfigured,
+    environmentIssue: environmentParsed.ok ? null : environmentParsed.issue,
+    scopedEnv: (key) =>
+      environmentParsed.ok ? env(ebayEnvVarName(environment, key)) : undefined,
+  };
+}
+
+function buildEbayAppConfig(context: EbayEnvironmentContext): EbayAppConfig {
+  const clientId = context.scopedEnv("CLIENT_ID") ?? null;
+  const clientSecret = context.scopedEnv("CLIENT_SECRET") ?? null;
+  const ruName = context.scopedEnv("RUNAME") ?? null;
+  const researchConfigured = Boolean(
+    context.environmentConfigured && clientId && clientSecret,
+  );
+  const oauthConfigured = Boolean(
+    context.environmentConfigured && clientId && clientSecret && ruName,
+  );
+  return {
+    environment: context.environment,
+    environmentConfigured: context.environmentConfigured,
+    environmentIssue: context.environmentIssue,
+    clientId,
+    clientSecret,
+    ruName,
+    marketplaceId: env("EBAY_MARKETPLACE_ID") ?? "EBAY_US",
+    tradingCompatibilityLevel: env("EBAY_TRADING_COMPATIBILITY_LEVEL") ?? "1323",
+    researchConfigured,
+    oauthConfigured,
+  };
+}
+
+/** App-level eBay configuration shared by research and in-app seller OAuth. */
+export function getEbayAppConfig(): EbayAppConfig {
+  return buildEbayAppConfig(readEbayEnvironmentContext());
+}
+
+/**
+ * Full eBay configuration including legacy deployment-wide seller credentials.
+ * Legacy seller fields remain readable for migration fallback, but new seller
+ * flows use per-user connections.
+ */
+export function getEbayConfig(): EbayConfig {
+  const context = readEbayEnvironmentContext();
+  const app = buildEbayAppConfig(context);
+  const scopedEnv = context.scopedEnv;
   const refreshToken = scopedEnv("REFRESH_TOKEN");
   const fulfillmentPolicyId = scopedEnv("FULFILLMENT_POLICY_ID");
   const freeShippingFulfillmentPolicyId = scopedEnv(
@@ -444,18 +528,20 @@ export function getEbayConfig(): EbayConfig {
   const paymentPolicyId = scopedEnv("PAYMENT_POLICY_ID");
   const returnPolicyId = scopedEnv("RETURN_POLICY_ID");
   const merchantLocationKey = scopedEnv("MERCHANT_LOCATION_KEY");
-  const marketplaceId = env("EBAY_MARKETPLACE_ID") ?? "EBAY_US";
   const sellerConfigured = getAuthorizedEbaySellerUserIds().length > 0;
-  const researchConfigured = Boolean(environmentConfigured && clientId && clientSecret);
-  // Every live action uses the deployment-wide eBay seller token, so an explicit
+  // Every legacy live action uses the deployment-wide eBay seller token, so an explicit
   // owner allowlist (Supabase user IDs) is required before enabling them.
   const listingManagementConfigured = Boolean(
-    environmentConfigured && clientId && clientSecret && refreshToken && sellerConfigured,
+    app.environmentConfigured &&
+    app.clientId &&
+    app.clientSecret &&
+    refreshToken &&
+    sellerConfigured,
   );
   const publishConfigured = Boolean(
-    environmentConfigured &&
-    clientId &&
-    clientSecret &&
+    app.environmentConfigured &&
+    app.clientId &&
+    app.clientSecret &&
     refreshToken &&
     fulfillmentPolicyId &&
     paymentPolicyId &&
@@ -464,20 +550,20 @@ export function getEbayConfig(): EbayConfig {
     sellerConfigured,
   );
   return {
-    environment,
-    environmentConfigured,
-    environmentIssue: environmentParsed.ok ? null : environmentParsed.issue,
-    clientId: clientId ?? null,
-    clientSecret: clientSecret ?? null,
+    environment: app.environment,
+    environmentConfigured: app.environmentConfigured,
+    environmentIssue: app.environmentIssue,
+    clientId: app.clientId,
+    clientSecret: app.clientSecret,
     refreshToken: refreshToken ?? null,
     fulfillmentPolicyId: fulfillmentPolicyId ?? null,
     freeShippingFulfillmentPolicyId: freeShippingFulfillmentPolicyId ?? null,
     paymentPolicyId: paymentPolicyId ?? null,
     returnPolicyId: returnPolicyId ?? null,
     merchantLocationKey: merchantLocationKey ?? null,
-    marketplaceId,
-    tradingCompatibilityLevel: env("EBAY_TRADING_COMPATIBILITY_LEVEL") ?? "1323",
-    researchConfigured,
+    marketplaceId: app.marketplaceId,
+    tradingCompatibilityLevel: app.tradingCompatibilityLevel,
+    researchConfigured: app.researchConfigured,
     listingManagementConfigured,
     publishConfigured,
   };
@@ -516,7 +602,7 @@ function getResearchProviderStatus(): ProviderStatus {
 }
 
 function getMarketplaceProviderStatus(): ProviderStatus {
-  const ebay = getEbayConfig();
+  const ebay = getEbayAppConfig();
   if (!ebay.environmentConfigured) {
     return {
       id: "ebay",
@@ -534,33 +620,22 @@ function getMarketplaceProviderStatus(): ProviderStatus {
     "EBAY_API_ENV",
     envName("CLIENT_ID"),
     envName("CLIENT_SECRET"),
-    envName("REFRESH_TOKEN"),
-    envName("FULFILLMENT_POLICY_ID"),
-    envName("FREE_SHIPPING_FULFILLMENT_POLICY_ID"),
-    envName("PAYMENT_POLICY_ID"),
-    envName("RETURN_POLICY_ID"),
-    envName("MERCHANT_LOCATION_KEY"),
+    envName("RUNAME"),
     "EBAY_MARKETPLACE_ID",
     "EBAY_TRADING_COMPATIBILITY_LEVEL",
-    "EBAY_SELLER_USER_IDS",
   ];
   const missing = [
     envName("CLIENT_ID"),
     envName("CLIENT_SECRET"),
-    envName("REFRESH_TOKEN"),
-    envName("FULFILLMENT_POLICY_ID"),
-    envName("PAYMENT_POLICY_ID"),
-    envName("RETURN_POLICY_ID"),
-    envName("MERCHANT_LOCATION_KEY"),
-    "EBAY_SELLER_USER_IDS",
+    envName("RUNAME"),
   ].filter((name) => !env(name));
   return {
     id: "ebay",
     label: "eBay Sell + Trading APIs",
-    configured: ebay.publishConfigured,
-    note: ebay.publishConfigured
-      ? `eBay ${ebay.environment} credentials detected. Live actions are restricted to the seller user IDs in EBAY_SELLER_USER_IDS. Importing all active listings, AI refresh drafts, revisions, ending listings, and publishing use real eBay APIs. Publishing uses the configured eBay business policies; free-shipping drafts require ${envName("FREE_SHIPPING_FULFILLMENT_POLICY_ID")}. Not verified until your first live call — test in sandbox with a low-risk listing first.`
-      : `Add the missing eBay Sell settings for the ${ebay.environment} environment on the server: ${missing.join(", ")}. Live eBay actions are also restricted to Supabase user IDs listed in EBAY_SELLER_USER_IDS.`,
+    configured: ebay.oauthConfigured,
+    note: ebay.oauthConfigured
+      ? `eBay ${ebay.environment} app configured. Connect your seller account in Settings.`
+      : `Add the missing eBay app settings for the ${ebay.environment} environment on the server: ${missing.join(", ")}. Sellers connect their own eBay accounts in Settings.`,
     envVars,
   };
 }

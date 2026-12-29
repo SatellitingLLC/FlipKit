@@ -5,10 +5,12 @@ import type {
   MarketplaceAdapter,
   MarketplacePublishRequest,
 } from "@/features/marketplace/types";
-import { ebayEnvVarName } from "@/lib/config/server";
-import { AppError, ProviderRequestError } from "@/lib/errors";
+import { AppError, EbaySetupIncompleteError, ProviderRequestError } from "@/lib/errors";
 import type { EbayServerConfig } from "./client";
 import { ebayApiError, ebayFetch, ebayHosts } from "./client";
+
+export const EBAY_PUBLISH_SETUP_INCOMPLETE_MESSAGE =
+  "Finish eBay setup in Settings before publishing to eBay. Choose shipping, payment, and return policies and a merchant location.";
 
 const CONDITION_MAP: Record<ConditionGrade, string> = {
   new: "NEW",
@@ -91,10 +93,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
     const { item, listing, imageUrls } = request;
     const config = this.config;
     if (!config.publishConfigured) {
-      throw new ProviderRequestError(
-        "eBay publishing credentials are incomplete on the server.",
-        503,
-      );
+      throw new EbaySetupIncompleteError(EBAY_PUBLISH_SETUP_INCOMPLETE_MESSAGE);
     }
     if (!/^\d+$/.test(listing.categoryId)) {
       throw new AppError(
@@ -132,10 +131,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       !returnPolicyId ||
       !merchantLocationKey
     ) {
-      throw new ProviderRequestError(
-        `eBay publishing credentials are incomplete on the server for the ${config.environment} environment. Add ${ebayEnvVarName(config.environment, "FULFILLMENT_POLICY_ID")}, ${ebayEnvVarName(config.environment, "PAYMENT_POLICY_ID")}, ${ebayEnvVarName(config.environment, "RETURN_POLICY_ID")}, and ${ebayEnvVarName(config.environment, "MERCHANT_LOCATION_KEY")}.`,
-        503,
-      );
+      throw new EbaySetupIncompleteError(EBAY_PUBLISH_SETUP_INCOMPLETE_MESSAGE);
     }
     const usesFreeShipping = listing.shippingStrategy === "free_shipping";
     const fulfillmentPolicyId = usesFreeShipping
@@ -143,7 +139,7 @@ export class EbayMarketplaceAdapter implements MarketplaceAdapter {
       : baseFulfillmentPolicyId;
     if (!fulfillmentPolicyId) {
       throw new AppError(
-        `This draft uses free shipping, but no free-shipping eBay fulfillment policy is configured on the server for the ${config.environment} environment. Add ${ebayEnvVarName(config.environment, "FREE_SHIPPING_FULFILLMENT_POLICY_ID")} with a fulfillment policy that offers free shipping, or change the draft to buyer-pays shipping.`,
+        "This draft uses free shipping, but no free-shipping eBay fulfillment policy is selected. Choose a free-shipping fulfillment policy in Settings for free-shipping drafts, or change the draft to buyer-pays shipping.",
         { code: "EBAY_FULFILLMENT_POLICY_UNSUPPORTED", status: 409 },
       );
     }

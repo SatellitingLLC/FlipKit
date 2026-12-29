@@ -1,344 +1,227 @@
-# FlipKit Deployment Setup (Vercel + Supabase)
+# FlipKit Setup Guide
 
-FlipKit is a deployed Next.js app. Configure environment variables in Vercel and test
-on preview deployments — there is no local setup path. Secrets stay server-side;
-never commit `.env*` files (only `.env.example` is tracked) or real credentials.
+FlipKit is a deployed Next.js 16 app (Vercel, Node 24) backed by Supabase. This guide sets up the hosted services; there is no local runtime `.env` setup path. Environment variables live in Vercel, and changes require a redeploy. Keep secrets server-side and never commit `.env*` files or real credentials — only `.env.example` is tracked.
 
-## Environment matrix (keep credentials isolated)
+> **Two different jobs**
+>
+> - **App owner (one-time):** create the Supabase project, run the SQL migrations, configure Vercel environment variables, get an OpenCode key, set up an eBay developer app/RuName, and configure production account-deletion notifications.
+> - **Each seller (after deploy):** sign in, open **Settings → eBay connection** (or the eBay page), click **Connect eBay**, approve on eBay, and save the auto-discovered policies and location. No manual refresh-token copying.
 
-| Set             | Production (`VERCEL_ENV=production`)                                                                                          | Preview (`VERCEL_ENV=preview`)                                          | Development (`VERCEL_ENV=development`) |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- |
-| Supabase        | Production project URL + publishable key; optional secret key only if account erasure is enabled                              | Use a **separate** Supabase project/branch, never production secret key | Optional separate dev project          |
-| AI              | OpenCode Console (`OPENCODE_API_KEY`; explicit `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`)                           | Separate OpenCode key for preview with the same explicit providers      | OpenCode key with explicit providers   |
-| eBay            | Active `EBAY_PRODUCTION_*` block only after sandbox verification                                                              | Active `EBAY_SANDBOX_*` block only, never production refresh token      | Sandbox block                          |
-| Required config | `AI_PROVIDER`, `LISTING_PROVIDER`, `EBAY_API_ENV` (`sandbox` or `production`) for live eBay; research/marketplace always eBay | Same strict values                                                      | Same strict values                     |
+## Fast path
 
-Never share production Supabase/OpenCode/eBay credentials with Preview deployments.
-Provider selections are strict after trim/case-normalization; unset/invalid values fail
-closed as unconfigured. Vercel Preview runs `NODE_ENV=production`, but the app is
-live-only: configure explicit `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode`
-with isolated credentials. Missing credentials return unconfigured status and fail
-closed — there are no synthetic or fake provider fallbacks. Environment variable
-changes require a redeploy.
+1. **[Supabase](#1-supabase-app-owner):** create a project, run the migrations in order in SQL Editor, set Auth URLs, disable public signups.
+2. **[Vercel + env](#2-vercel-and-environment-variables-app-owner):** import the repo and add environment variables for Production, Preview, and Development.
+3. **[AI](#3-ai-setup):** add `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`, and `OPENCODE_API_KEY`.
+4. **[eBay](#4-ebay-connect-and-notifications):** add the active sandbox or production keyset (`CLIENT_ID`, `CLIENT_SECRET`, `RUNAME`), point the RuName's Auth Accepted/Declined URLs at `/ebay/callback`, and for production keysets configure Marketplace Account Deletion notifications.
+5. **[Deploy and verify](#5-deploy-and-verify):** redeploy, check health/readiness, sign in, click **Connect eBay**, and test a capture with a sandbox seller before production.
 
-eBay credentials are environment-scoped: both `EBAY_SANDBOX_*` and
-`EBAY_PRODUCTION_*` blocks can sit in the environment at once, and the single string
-`EBAY_API_ENV=sandbox|production` selects which block is active. There is no legacy
-unsuffixed key fallback; research and marketplace are always live eBay APIs.
-
-## 1. Supabase set (required)
+## 1. Supabase (app owner)
 
 1. Create a project in the [Supabase dashboard](https://supabase.com/dashboard).
 2. Open **Project Settings → API** (or **Data API**) and copy:
    - **Project URL** → `NEXT_PUBLIC_SUPABASE_URL`
-   - **Publishable key** → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-     Service-role JWTs and `sb_secret_` values are rejected from this public slot.
-3. Apply all five migrations **in order in the Supabase SQL Editor** — this project
-   uses the SQL Editor setup path only (no CLI config/link/push):
-   - Open **SQL Editor → New query**, paste and run
-     [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql).
-   - Run [`supabase/migrations/0002_audit_hardening.sql`](supabase/migrations/0002_audit_hardening.sql)
-     next (idempotent; tightens photo RLS, reasserts private bucket settings, enforces
-     SKU/title constraints, adds rate-limit table/RPC).
-   - Run [`supabase/migrations/0003_drop_photo_metadata.sql`](supabase/migrations/0003_drop_photo_metadata.sql)
-     next (drops the obsolete derived photo columns; safe to re-run).
-   - Run [`supabase/migrations/0004_normalize_legacy_live_only.sql`](supabase/migrations/0004_normalize_legacy_live_only.sql)
-     next (idempotent; rewrites legacy `demo_listed` statuses to `ready`, resets
-     demo-seeded weight/dimensions/fragility/shipping and demo-derived listing/target
-     prices, clears demo-tagged JSONB docs, and recreates the items status check with
-     live-only statuses).
-   - Run [`supabase/migrations/0005_capture_flows_public_sharing.sql`](supabase/migrations/0005_capture_flows_public_sharing.sql)
-     last (idempotent; adds capture-flow and async processing fields with the
-     `processing_warnings` array and `capture_hint` ≤240 / `processing_stage` ≤40 /
-     `processing_error` ≤1000 length constraints, the `stock` photo role, unique public
-     share tokens, and selected-gallery public-share SQL: internal
-     `public_share_gallery_photos`, sanitized `get_public_item_share` JSON RPC (finished
-     statuses `ready`/`listed`/`sold`, no storage paths), `get_public_share_photo_path`
-     path RPC, and the `item_photos_public_share_select` storage policy).
+   - **Publishable key** → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. This slot rejects service-role JWTs and `sb_secret_` keys.
+3. Run all six migrations **in order** using **SQL Editor → New query**. This project uses the SQL Editor path only (no Supabase CLI config/linking/pushing). Migrations are idempotent and there are no down migrations.
+   - [`supabase/migrations/0001_initial_schema.sql`](supabase/migrations/0001_initial_schema.sql) — base schema, RLS policies, and private photo storage.
+   - [`supabase/migrations/0002_audit_hardening.sql`](supabase/migrations/0002_audit_hardening.sql) — tightens photo RLS, reasserts private bucket settings, adds SKU/title constraints, and adds `api_rate_limits` plus the `consume_api_rate_limit` RPC.
+   - [`supabase/migrations/0003_drop_photo_metadata.sql`](supabase/migrations/0003_drop_photo_metadata.sql) — drops obsolete derived photo metadata columns.
+   - [`supabase/migrations/0004_normalize_legacy_live_only.sql`](supabase/migrations/0004_normalize_legacy_live_only.sql) — rewrites legacy `demo_listed` statuses to `ready`, resets demo-seeded weight/dimensions/fragility/shipping and demo-derived listing/target prices, clears demo-tagged JSONB docs, and tightens the item status check to live-only statuses (`draft`, `analyzing`, `ready`, `listed`, `sold`, `archived`).
+   - [`supabase/migrations/0005_capture_flows_public_sharing.sql`](supabase/migrations/0005_capture_flows_public_sharing.sql) — adds capture-flow and async-processing fields (`capture_flow`, `condition_preference`, `stock_photos_enabled`, `auto_enhance`, `capture_hint`, `processing_stage`, `processing_error`, `processing_warnings`) with aligned constraints (`processing_warnings` array; hint ≤240, stage ≤40, error ≤1000; flow/preference enums), the `stock` photo role, unique public share tokens, and selected-gallery public-share SQL: internal `public_share_gallery_photos`, sanitized `get_public_item_share` JSON RPC for finished items (`ready`/`listed`/`sold`) with no storage paths, `get_public_share_photo_path`, and the `item_photos_public_share_select` storage policy.
+   - [`supabase/migrations/0006_ebay_seller_connections.sql`](supabase/migrations/0006_ebay_seller_connections.sql) — creates the per-user/per-environment `public.ebay_connections` table (encrypted refresh token, seller identity, policy/location selections, statuses `connected`/`pending_opt_in`/`needs_setup`/`reconnect_required`/`disconnected`, state and length constraints, a partial unique active-seller index on `(environment, ebay_user_id)` excluding disconnected rows, owner-only RLS policy `ebay_connections_owner_all` for authenticated users, `revoke all` from public/anon, and authenticated CRUD grants). The in-app **Connect eBay** flow, connection routes, account export, and account erasure depend on this table; apply it before deploying code that uses them.
 4. In **Authentication → URL Configuration**:
    - **Site URL:** `https://<your-vercel-production-domain>`
-   - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback`
-     and each preview callback `https://<your-preview-domain>/auth/callback`.
-   - Keep **Email** provider enabled; confirmation links go through `/auth/callback`.
-5. In **Authentication → Sign In / Providers** (or project Auth settings), **disable
-   public signups**. FlipKit's `AUTH_SIGNUP_ENABLED` defaults to `false` and controls
-   the app signup UI; Supabase Auth is the enforcement point.
-6. Find a user's Supabase UUID in **Authentication → Users** (select user → copy
-   User UID) for `EBAY_SELLER_USER_IDS`.
-7. **Optional server-only secret key (required only for account erasure):**
-   - In Supabase **Project Settings → API**, copy the secret key (or legacy
-     `service_role` secret) → `SUPABASE_SECRET_KEY`.
-   - Add it only to the Vercel environment where `DELETE /api/account` will be used;
-     never expose it to browser/public config, and never share it with previews.
-   - If absent/invalid, account deletion fails closed with HTTP 503 before touching
-     any data. The key is validated to be a secret key, not a publishable key.
+   - **Redirect URLs:** add `https://<your-vercel-production-domain>/auth/callback` and each preview domain's `/auth/callback`.
+   - Keep the **Email** provider enabled; confirmation links return through `/auth/callback`.
+5. In Supabase Auth settings, **disable public signups**. `AUTH_SIGNUP_ENABLED` defaults to `false` and only hides the app's signup UI; Supabase Auth is the enforcement point. Create users from the Supabase dashboard.
+6. **Optional — account erasure key:** copy the server-only secret key (or legacy `service_role` secret) from **Project Settings → API** into `SUPABASE_SECRET_KEY` only in the environment where `DELETE /api/account` will be used. Never expose it to the browser or previews; if missing or invalid, account deletion fails closed with HTTP 503 before touching any data.
+7. **Optional — legacy seller allowlist:** only if you need the legacy deployment-wide seller fallback, copy a user's Supabase UUID from **Authentication → Users** into `EBAY_SELLER_USER_IDS`. Normal **Connect eBay** users do not need an allowlist entry; see [Legacy deployment-wide fallback](#legacy-deployment-wide-fallback-optional).
 
-## 2. Vercel set
+## 2. Vercel and environment variables (app owner)
 
-1. Create a [Vercel](https://vercel.com) account and connect your GitHub account.
-2. **Add New → Project**, import the `FlipKit` repository, and keep the detected
-   **Next.js** framework defaults.
-3. In **Project Settings → Environment Variables**, add variables for **Production**,
-   **Preview**, and **Development** separately following the matrix above:
-   - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`,
-     `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`, `OPENCODE_API_KEY`, and
-     `EBAY_API_ENV` plus the active environment-scoped eBay block if using live eBay.
-     For live eBay production keysets, also set
-     `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` (32-80 chars, `[A-Za-z0-9_-]`) and
-     optionally `EBAY_ACCOUNT_DELETION_ENDPOINT` to the exact saved HTTPS endpoint
-     URL (for example `https://<your-production-domain>/api/ebay/account-deletion`).
-   - Optional: `SUPABASE_SECRET_KEY` (server-only, account deletion),
-     `AUTH_SIGNUP_ENABLED=false`, and OpenCode defaults (`OPENCODE_MODEL`,
-     `OPENCODE_SESSION_ID`), plus the shared eBay settings (`EBAY_SELLER_USER_IDS`,
-     `EBAY_MARKETPLACE_ID`, `EBAY_TRADING_COMPATIBILITY_LEVEL`).
-4. Deploy. Use **preview deployments** for testing before promoting to production;
-   add each preview domain to Supabase Authentication redirect URLs.
-5. **Vercel CLI automation (optional, not runtime config):** create a token under
-   **Account Settings → Tokens**, and find **Organization ID** / **Project ID** under
-   **Project Settings**. These are only needed if deploying from the Vercel CLI; do
-   not add them to the runtime environment. Environment changes take effect on the
-   next deployment/redeploy.
+1. In [Vercel](https://vercel.com), **Add New → Project**, import this repository, and keep the detected **Next.js** defaults (Node 24). Vercel CLI tokens/project IDs are optional deployment automation only, not runtime config.
+2. Add variables under **Project Settings → Environment Variables** for **Production**, **Preview**, and **Development** separately. Env changes apply only to new deployments — save, then redeploy.
 
-## 3. AI set
+### Core app and Supabase
 
-OpenCode Console is the only configured AI gateway. Set both provider variables
-explicitly to `opencode`:
+| Variable                               | Required? | What it is                                                                                                                            |
+| -------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_SUPABASE_URL`             | Yes       | Supabase Project URL (browser-safe).                                                                                                  |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes       | Supabase publishable key (browser-safe). Service-role JWTs and `sb_secret_` values are rejected here.                                 |
+| `SUPABASE_SECRET_KEY`                  | Optional  | Server-only Supabase secret key. Required only for account erasure (`DELETE /api/account`); never share with previews or the browser. |
+| `AUTH_SIGNUP_ENABLED`                  | Optional  | Defaults to `false`. Set `true` only if you want the signup UI; also disable public signups in Supabase Auth.                         |
 
-```text
-AI_PROVIDER=opencode
-LISTING_PROVIDER=opencode
-OPENCODE_API_KEY=<your key>
-```
+### AI
 
-1. Create an [OpenCode Console](https://opencode.ai) API key and set it as
-   `OPENCODE_API_KEY`.
-2. Optional OpenCode settings:
-   - `OPENCODE_MODEL` (default `gpt-6-luna`; shared by analysis vision and listing text).
-   - `OPENCODE_SESSION_ID` (sent as `x-opencode-session` only when explicitly set; no
-     shared static default).
-   - The OpenCode Console base URL is fixed at `https://opencode.ai/inference/openai/v1`.
-3. Keep `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode`. Unset/invalid values
-   fail closed as unconfigured. Providers are live-only.
-4. Request privacy/limits: `POST /api/ai/analyze` accepts only `{ itemId, photoIds
-(≤4), hint (≤240), photoCount }` (ids-only; images are loaded server-side by id);
-   `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput`
-   DTO. Photo enhancement accepts up to 3.5 MB per file within a 4 MB request body.
-   `POST /api/capture/process` accepts only `{ itemId }`, is rate limited via the
-   `capture_process` bucket, and runs the async worker via Next `after()`; the worker
-   loads up to four seller photos server-side (seller-first; stock photos are used
-   only when no seller originals exist) and enforces per-step quotas before AI
-   analysis, research, listing generation, Sharp enhancement, and stock photo search
-   (stock shares the `research` bucket).
+| Variable              | Required? | What it is                                                                             |
+| --------------------- | --------- | -------------------------------------------------------------------------------------- |
+| `AI_PROVIDER`         | Yes       | Set to `opencode` for analysis. Strict value; unset or invalid fails closed.           |
+| `LISTING_PROVIDER`    | Yes       | Set to `opencode` for listing generation. Strict value; unset or invalid fails closed. |
+| `OPENCODE_API_KEY`    | Yes       | API key from [OpenCode Console](https://opencode.ai). Server-only.                     |
+| `OPENCODE_MODEL`      | Optional  | Model for both vision analysis and listing text; default `gpt-6-luna`.                 |
+| `OPENCODE_SESSION_ID` | Optional  | Sent as `x-opencode-session` only when explicitly set; there is no shared default.     |
 
-## 4. eBay set (optional; start with sandbox)
+### eBay app credentials
 
-Live eBay actions are deployment-wide and restricted to `EBAY_SELLER_USER_IDS`.
-Research, listing management, AI refresh drafts, revisions, endings, and marketplace
-publishing all use live eBay APIs and fail closed when credentials are missing.
+Both sandbox and production blocks may sit in the environment at once. `EBAY_API_ENV` is the single switch; only the matching block is read, with no unsuffixed fallback.
 
-1. Join the [eBay Developers Program](https://developer.ebay.com) and create an
-   application with a **sandbox keyset**. Copy **App ID (Client ID)** and
-   **Cert ID (Client Secret)** into the sandbox block:
-   `EBAY_SANDBOX_CLIENT_ID` and `EBAY_SANDBOX_CLIENT_SECRET`.
-2. In the keyset's **User Tokens / Auth Accepted URL** configuration, set the
-   Auth Accepted URL and Auth Declined URL to FlipKit's callback page:
-   `https://<your-vercel-domain>/ebay/callback`, and set the Privacy Policy URL
-   to `https://<your-vercel-domain>/privacy`. Note the **RuName** (Redirect URI
-   alias). The RuName — not the raw callback URL — is passed as `redirect_uri` to
-   eBay OAuth. FlipKit's `/ebay/callback` page displays the short-lived authorization
-   code for the one-time token exchange; do not use `/auth/callback` for eBay, as
-   that route is reserved for Supabase Auth.
-3. Open the consent URL in a browser as the sandbox seller:
-   - Sandbox: `https://auth.sandbox.ebay.com/oauth2/authorize?client_id=<AppID>&redirect_uri=<RuName>&response_type=code&scope=<space-separated scopes>&state=<random>`
-   - Production (only after sandbox verification):
-     `https://auth.ebay.com/oauth2/authorize` with the same query parameters.
-   - Required scopes (URL-encode each):
-     - `https://api.ebay.com/oauth/api_scope` (Trading API base)
-     - `https://api.ebay.com/oauth/api_scope/sell.inventory` (Inventory/offer/publish)
-     - `https://api.ebay.com/oauth/api_scope/sell.account` (business policies/locations)
-4. Exchange the returned `code` for tokens (Basic auth `Base64(<AppID>:<CertID>)`,
-   `Content-Type: application/x-www-form-urlencoded`):
-   - Sandbox: `POST https://api.sandbox.ebay.com/identity/v1/oauth2/token`
-   - Production: `POST https://api.ebay.com/identity/v1/oauth2/token`
-   - Body: `grant_type=authorization_code&code=<code>&redirect_uri=<RuName>`.
-     Store the returned `refresh_token` as `EBAY_SANDBOX_REFRESH_TOKEN` (or
-     `EBAY_PRODUCTION_REFRESH_TOKEN`; server-only secret). The app refreshes access
-     tokens with `grant_type=refresh_token` at the same token endpoint; access tokens
-     are cached in server memory only.
-5. In eBay Seller Hub / Account API, create and copy the policy/location values into
-   the block for that environment (`EBAY_SANDBOX_*` and/or `EBAY_PRODUCTION_*`):
-   - Fulfillment policy → `<ENV>_FULFILLMENT_POLICY_ID`
-   - Payment policy → `<ENV>_PAYMENT_POLICY_ID`
-   - Return policy → `<ENV>_RETURN_POLICY_ID`
-   - Merchant location key → `<ENV>_MERCHANT_LOCATION_KEY`
-   - Optional free-shipping fulfillment policy →
-     `<ENV>_FREE_SHIPPING_FULFILLMENT_POLICY_ID` (required for `free_shipping` drafts;
-     fails closed before any eBay call if unset)
-     Here `<ENV>` is `EBAY_SANDBOX` or `EBAY_PRODUCTION`, so both complete blocks can sit
-     in Vercel env vars simultaneously. Shared settings are
-     `EBAY_MARKETPLACE_ID=EBAY_US` (default) and
-     `EBAY_TRADING_COMPATIBILITY_LEVEL=1323` (default). Set
-     `EBAY_API_ENV=sandbox` (or `production` only after verification) as the single
-     switch; there is no unsuffixed legacy fallback.
-6. Add allowed Supabase user UUID(s) (from Authentication → Users) as a
-   comma/whitespace-separated list in `EBAY_SELLER_USER_IDS`. Missing allowlist =
-   HTTP 503 unconfigured; authenticated users not listed = HTTP 403. Other invited
-   users can still use their own inventory, but live eBay actions remain fail-closed
-   until their UUID is allowlisted and the active environment block is configured.
-7. **Production keyset compliance — Marketplace Account Deletion/Closure
-   Notifications:** production keysets remain disabled by eBay until the app either
-   subscribes to these notifications or qualifies for an exemption. FlipKit provides
-   the subscription endpoint at `https://<your-production-domain>/api/ebay/account-deletion`
-   (for example `https://flip-kit-wheat.vercel.app/api/ebay/account-deletion`):
-   - In Vercel Production, set `EBAY_API_ENV=production` with the active
-     `EBAY_PRODUCTION_CLIENT_ID` / `EBAY_PRODUCTION_CLIENT_SECRET` (used for the
-     Notification API app token) and set `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN`
-     to a 32-80 character value using letters, digits, `_`, or `-`. Optionally set
-     `EBAY_ACCOUNT_DELETION_ENDPOINT` to the exact endpoint URL saved in the portal;
-     otherwise the route hashes the request origin + path.
-   - Deploy, then in eBay Developer Portal open **Application Keys → Production App
-     ID → Notifications**, choose **Marketplace Account Deletion**, and enter your
-     alert email, the endpoint URL, and the same verification token. Click **Save**
-     (eBay immediately sends `GET ?challenge_code=...`; FlipKit returns
-     `{ challengeResponse }` = SHA-256(`challengeCode + verificationToken + endpoint`)).
-   - Click **Send Test Notification**. `POST` notifications are verified using the
-     `X-EBAY-SIGNATURE` header and eBay's Notification API public key endpoint
-     (cached one hour); invalid signatures return 412, verified notifications return
-     204, and payload PII (username/userId/eiasToken) is never logged or retained.
-     FlipKit does not store marketplace buyer/user records keyed by those values, so
-     verified notices are acknowledged and discarded.
-   - Never reuse production credentials or the verification token in previews; do not
-     paste secrets into support tickets.
-8. **Configured does not equal verified:** all adapters are tested with mocked
-   HTTP/XML only in this repo. Start with `EBAY_API_ENV=sandbox` and one low-risk
-   listing before switching to production. Research and marketplace are live-only.
+| Variable                                                       | Required?                                    | What it is                                                                                                                                                                |
+| -------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EBAY_API_ENV`                                                 | Required for eBay                            | `sandbox` or `production`. Anything else leaves eBay unconfigured.                                                                                                        |
+| `EBAY_SANDBOX_CLIENT_ID` / `EBAY_PRODUCTION_CLIENT_ID`         | Yes for active block                         | eBay keyset **App ID (Client ID)**. Used by research and seller OAuth.                                                                                                    |
+| `EBAY_SANDBOX_CLIENT_SECRET` / `EBAY_PRODUCTION_CLIENT_SECRET` | Yes for active block                         | eBay keyset **Cert ID (Client Secret)**. Server-only.                                                                                                                     |
+| `EBAY_SANDBOX_RUNAME` / `EBAY_PRODUCTION_RUNAME`               | Yes for **Connect eBay**                     | eBay keyset **RuName** (Redirect URI alias). Research only needs client ID + secret; in-app seller OAuth and connected publishing also need RuName. RuName is not secret. |
+| `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN`                     | Required for production keyset notifications | 32–80 characters using letters, digits, `_`, or `-`. Must match the value entered in the eBay developer portal. Server-only.                                              |
+| `EBAY_ACCOUNT_DELETION_ENDPOINT`                               | Optional                                     | Exact HTTPS endpoint URL saved in the portal (no query/fragment). If omitted, FlipKit uses the request origin + path.                                                     |
+| `EBAY_MARKETPLACE_ID`                                          | Optional                                     | Default `EBAY_US`.                                                                                                                                                        |
+| `EBAY_TRADING_COMPATIBILITY_LEVEL`                             | Optional                                     | Default `1323`. Override only if your app requires another Trading API version.                                                                                           |
 
-## Third-party data flows
+Legacy deployment-wide seller variables (`EBAY_SELLER_USER_IDS`, `*_REFRESH_TOKEN`, policy IDs, `*_MERCHANT_LOCATION_KEY`) are optional migration helpers only; see [Legacy deployment-wide fallback](#legacy-deployment-wide-fallback-optional).
 
-- **Supabase** stores auth/email session data, inventory items (including capture-flow
-  fields, processing warnings/errors, and public share tokens), minimized settings,
-  private photos + metadata, and rate-limit counters; RLS scopes each user's rows.
-  Public share reads through the anon/publishable-key client only use the
-  migration-0005 RPCs/storage policy for finished items (`ready`/`listed`/`sold`);
-  JSON never includes storage paths.
-- **OpenCode Console** receives item hints, listing fields, requested analysis text,
-  and up to four compressed photo data URLs to generate analysis/drafts (including
-  from the async capture worker, seller photos first with stock only as fallback).
-- **eBay** receives OAuth credentials, listing fields (title, description, condition,
-  specifics, price/quantity, policy/location IDs, SKU, category ID), and signed photo
-  URLs for research/listing/publishing actions. Only the active
-  `EBAY_SANDBOX_*`/`EBAY_PRODUCTION_*` block selected by `EBAY_API_ENV` is used.
-  For the stock-photo capture flow, the server searches live eBay Browse for new
-  fixed-price listings and downloads matching product images only over HTTPS from
-  allowlisted eBay image hosts (`*.ebayimg.com`), with no redirects, a streamed 10 MiB
-  cap, JPEG/PNG/WebP validation, bounded attempts (12–30), and a 60s deadline before
-  storing them privately as `stock` photos. The public `/api/ebay/account-deletion`
-  endpoint receives eBay Marketplace Account Deletion/Closure notifications, verifies
-  eBay's signature using the active environment's app token and public key, returns a
-  challenge hash for endpoint validation, and acknowledges valid notices without
-  retaining or logging their payload.
-- No analytics, ads, or other third-party processors are included.
+**Credential isolation:** never reuse production Supabase keys, the production OpenCode key, or production eBay credentials/tokens in Preview. Use a separate Supabase project/branch, an isolated OpenCode key, and the sandbox eBay keyset for previews. Vercel Preview runs with `NODE_ENV=production`, so set explicit `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode` there too. Missing credentials show unconfigured status and fail closed — there are no synthetic or fake fallbacks.
+
+## 3. AI setup
+
+1. Create an [OpenCode Console](https://opencode.ai) API key and set `OPENCODE_API_KEY`.
+2. Set `AI_PROVIDER=opencode` and `LISTING_PROVIDER=opencode`. Values are trimmed/case-normalized and checked strictly; legacy or unknown values fail closed as unconfigured.
+3. Optional settings: `OPENCODE_MODEL` (default `gpt-6-luna`) and `OPENCODE_SESSION_ID` (no shared static default). The OpenCode base URL is fixed at `https://opencode.ai/inference/openai/v1`.
+4. Understand what is sent:
+   - `POST /api/ai/analyze` accepts only `{ itemId, photoIds (≤4), hint (≤240), photoCount }`. The server loads up to four private photos by id (seller originals first; stock photos only when the item has no seller originals), creates bounded thumbnails, and sends item hints plus those photo data URLs to OpenCode. Image data URLs are never accepted from the browser.
+   - `POST /api/listings/generate` accepts only the minimal `ListingGenerationInput` DTO (no costs, acquisition info, location, raw research, publication, SKU/user/status).
+   - `POST /api/images/enhance` accepts up to 3.5 MB per file within a 4 MB request body (below Vercel's ~4.5 MB limit).
+   - `POST /api/capture/process` accepts only `{ itemId }`, is rate limited via the `capture_process` bucket, and runs the background worker with per-step quotas before AI analysis, research, listing generation, Sharp enhancement, and stock photo search (stock shares the `research` bucket).
+
+## 4. eBay Connect and notifications
+
+**Connect eBay** is the primary seller path. Each signed-in FlipKit user links their own eBay seller account from **Settings → eBay connection**; FlipKit stores an encrypted per-user/per-environment connection. Research, listing management, AI refresh drafts, revisions, endings, and publishing use live eBay APIs and fail closed when app credentials or a seller connection are missing.
+
+### One-time app-owner setup
+
+1. Join the [eBay Developers Program](https://developer.ebay.com), create an application, and start with a **sandbox keyset**. Copy **App ID (Client ID)** and **Cert ID (Client Secret)** into `EBAY_SANDBOX_CLIENT_ID` and `EBAY_SANDBOX_CLIENT_SECRET` (production equivalents: `EBAY_PRODUCTION_CLIENT_ID` and `EBAY_PRODUCTION_CLIENT_SECRET`).
+2. In the keyset's **User Tokens / Auth Accepted URL** configuration:
+   - Set **Auth Accepted URL** and **Auth Declined URL** to `https://<your-vercel-domain>/ebay/callback`. Add preview domains while testing previews.
+   - Set **Privacy Policy URL** to `https://<your-vercel-domain>/privacy`.
+   - Copy the keyset's **RuName** (Redirect URI alias) into `EBAY_SANDBOX_RUNAME` (or `EBAY_PRODUCTION_RUNAME`). eBay receives the RuName as `redirect_uri`, never a raw FlipKit URL; the public `/ebay/callback` route completes the flow. Do not use `/auth/callback` for eBay — that route is for Supabase Auth.
+3. Set `EBAY_API_ENV=sandbox` (or `production` only after sandbox verification), save env vars, and redeploy.
+4. **Production keyset compliance — Marketplace Account Deletion/Closure Notifications:** production keysets remain disabled until the app subscribes to these notifications or qualifies for an exemption. FlipKit provides `/api/ebay/account-deletion`:
+   - In Vercel Production, set `EBAY_API_ENV=production` with the active `EBAY_PRODUCTION_CLIENT_ID` and `EBAY_PRODUCTION_CLIENT_SECRET` (used for the Notification API app token). Set `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` to a 32–80 character value using letters, digits, `_`, or `-`. Optionally set `EBAY_ACCOUNT_DELETION_ENDPOINT` to the exact endpoint URL saved in the portal; otherwise the route hashes the request origin + path.
+   - Deploy, then open eBay Developer Portal → **Application Keys → Production App ID → Notifications**, choose **Marketplace Account Deletion**, and enter your alert email, endpoint URL (`https://<your-production-domain>/api/ebay/account-deletion`), and the same verification token. Save. eBay sends `GET ?challenge_code=...`; FlipKit responds with `{ challengeResponse }` = SHA-256(`challengeCode + verificationToken + endpoint`).
+   - Click **Send Test Notification**. `POST` notifications require the `X-EBAY-SIGNATURE` header (base64 JSON with `kid` and `signature`) and are verified using eBay's Notification API public key fetched with the active environment's app token (cached one hour). Invalid/missing signatures return 412; verified notices return 204. FlipKit stores no marketplace buyer/user records keyed by username/userId/eiasToken, so valid notices are acknowledged and discarded without logging or retaining payload PII.
+   - Never reuse production credentials or the verification token in previews.
+
+### Seller flow: clicking Connect eBay
+
+1. A signed-in user clicks **Connect eBay** in Settings (or the not-connected card on `/ebay`), which calls `GET /api/ebay/oauth/start`. FlipKit creates a random `state` and signs it into an HMAC-SHA256 token bound to the user, active environment, safe return path, and a 10-minute expiry, stores it in a callback-path-scoped `HttpOnly`, `SameSite=Lax` cookie (`Secure` on HTTPS/production), and redirects to eBay's authorize URL with `redirect_uri=<RuName>`, `response_type=code`, `state`, and scopes:
+   - `https://api.ebay.com/oauth/api_scope`
+   - `https://api.ebay.com/oauth/api_scope/sell.inventory`
+   - `https://api.ebay.com/oauth/api_scope/sell.account`
+2. eBay redirects to `/ebay/callback`. The route requires a signed-in FlipKit user, verifies the state cookie (signature, expiry, user, environment, echoed state), clears the cookie on every outcome, and exchanges the code server-side at the environment token endpoint. It verifies seller identity with Trading `GetUser`, encrypts the refresh token, and upserts the row in `ebay_connections` (one active seller per environment, so a seller already linked to another FlipKit user is rejected). Access tokens are cached in server memory only and never persisted.
+3. Best-effort discovery runs automatically: it checks the `SELLING_POLICY_MANAGEMENT` opt-in program (requesting opt-in when absent and showing `pending_opt_in` with Re-check when pending/conflict), handles not-eligible responses such as `20403` with guidance, loads payment/return/fulfillment policies (including free-shipping detection) and merchant locations, and preselects defaults. The seller can adjust and click **Save setup**.
+4. If no merchant location exists, Settings shows a compact warehouse address form (name, phone, address line 1, city, state/province, postal code, country defaulting to `US`) that creates a `WAREHOUSE` location (`flipkit-<random>` key) via the Inventory API and saves it. Setup is complete when payment, return, and fulfillment policies plus a location are saved; publishing without them fails closed with 409 `EBAY_SETUP_INCOMPLETE`.
+5. Connection states are `connected`, `pending_opt_in`, `needs_setup`, `reconnect_required`, and `disconnected`. **Reconnect eBay** appears when the connection is marked `reconnect_required` (revoked refresh token such as `invalid_grant`, or an undecryptable token). **Disconnect** clears the encrypted token and saved policy/location selections, sets `disconnected_at`, and keeps a display-only tombstone so the last account/date can be shown and legacy fallback does not silently take over.
+
+### Security notes
+
+- Callback responses set `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow` (also configured in `next.config.ts`) and redirect only to allowlisted same-origin `/settings` or `/ebay` paths with a sanitized `?ebay=` notice. The state cookie is cleared on every path.
+- Refresh tokens are encrypted as `v1.<iv>.<tag>.<ciphertext>` using AES-256-GCM with a 32-byte HKDF-SHA256 key derived from the active environment's client secret (purpose/environment-specific info) and AAD binding format version, environment, and user ID. Tokens/ciphertexts cannot be reused across users or environments.
+- Tokens, ciphertexts, raw authorization codes, and seller PII never appear in connection API responses, audit logs, or account exports. Rotating the active `EBAY_<ENV>_CLIENT_SECRET` invalidates stored connections for that environment, marking them `reconnect_required` so users reconnect.
+- Misconfigured, not-connected, reconnect-required, or incomplete-setup routes return 409 with `EBAY_NOT_CONNECTED`, `EBAY_RECONNECT_REQUIRED`, or `EBAY_SETUP_INCOMPLETE` and render in-app connection guidance; missing app credentials fail closed with 503.
+
+### Configured is not verified
+
+All adapters and the **Connect eBay** flow are tested with mocked HTTP/XML/Supabase responses and migration source assertions only. No live eBay consent, token exchange, `GetUser`, or policy/location discovery round-trip has been run in this repo. Start with `EBAY_API_ENV=sandbox`, connect a sandbox seller from Settings, finish setup, and run one low-risk listing before switching to production.
+
+## 5. Deploy and verify
+
+1. Deploy from GitHub (merge to `main` for production) or promote a verified Preview deployment. Add each preview domain to Supabase Auth redirect URLs. Env changes require a redeploy.
+2. Check service health:
+
+   ```bash
+   curl -i https://<your-domain>/api/health
+   curl -i https://<your-domain>/api/ready
+   ```
+
+   `/api/health` is liveness (200). `/api/ready` checks Supabase with a short timeout and returns 200 or 503 when degraded, without exposing secrets or URLs.
+
+3. Check `GET https://<your-domain>/api/config`: it returns browser-safe status only (app version/environment, Supabase URL + publishable key when valid, storage status, `auth.signupEnabled`, provider statuses/notes/env var names). It must not expose secrets. For eBay, the marketplace provider status shows as configured once the active environment's client ID, client secret, and RuName are present — status only, never values.
+4. Confirm security headers include CSP and `Strict-Transport-Security` (`next.config.ts` sets CSP, `max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`).
+5. Sign in, open an inventory item, and run a sandbox flow:
+   - From `/inventory/new`, run an async capture and confirm the pending item moves from `analyzing` to a finished status. For a finished item, open its public share JSON and photo URLs and confirm `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`.
+   - Open **Settings → eBay connection**, click **Connect eBay** with a sandbox seller, and confirm `/ebay/callback` completes without an error notice. Confirm the card shows the connected seller, discovery runs, setup saves (create a location through the minimal address form if none exists), **Setup complete** appears, **Re-check eBay** works, and **Disconnect** asks for confirmation and leaves a disconnected state.
+   - Run one low-risk sandbox listing/publish before trusting production.
+6. For production eBay keysets, verify account-deletion setup: `GET https://<your-domain>/api/ebay/account-deletion?challenge_code=test` returns 200 JSON with `challengeResponse` once `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` is set, and the portal's **Send Test Notification** succeeds (FlipKit returns 204 for a valid signed notice).
+
+## 6. Privacy and data flows
+
+- **Supabase** stores auth/email session data, inventory items (including capture-flow fields, warnings/errors, and public share tokens), minimized settings, private photos and metadata, rate-limit counters, and per-user `ebay_connections` rows (encrypted eBay refresh token, seller identity, selected policy/location IDs, status) under owner-only RLS. Public share reads use the publishable-key client and only the migration-0005 RPCs/storage policy for finished items (`ready`/`listed`/`sold`); JSON never includes storage paths. Account export includes only client-safe eBay connection summaries; account erasure deletes `ebay_connections` rows before deleting the Auth user.
+- **OpenCode Console** receives item hints, listing fields, requested analysis text, and up to four compressed photo data URLs to generate analysis/drafts, including from the async capture worker (seller photos first; stock only as fallback).
+- **eBay** receives OAuth consent redirects, authorization-code/token exchange requests, refresh-token exchanges (for the signed-in seller's own connection or the optional legacy fallback), `GetUser` identity lookup, policy/location discovery and opt-in requests, location creation, listing fields (title, description, condition, item specifics, price/quantity, policy/location IDs, SKU, category ID), and signed photo URLs. Only the active `EBAY_SANDBOX_*` or `EBAY_PRODUCTION_*` block selected by `EBAY_API_ENV` is used. For stock photos, the server searches new fixed-price listings via live eBay Browse and downloads images only over HTTPS from allowlisted eBay hosts (`*.ebayimg.com`, default port, no credentials, no redirects), streams at most 10 MiB, validates JPEG/PNG/WebP content type and decoded format, caps attempts (12–30) with a 60s deadline, and stores ≤1600 px JPEGs privately as `stock` photos.
+- The unauthenticated `/api/ebay/account-deletion` endpoint handles eBay Marketplace Account Deletion/Closure challenges and notifications, verifies signatures with the active environment's app token/public key, returns 412 for invalid signatures and 204 for verified notices, and never logs or retains notification PII.
+- No analytics, advertisements, or other third-party processors are included.
+
+## Advanced: environments and credential isolation
+
+| Environment                            | Supabase                                                                                          | AI                                                                                                 | eBay                                                                                          | Notes                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Production (`VERCEL_ENV=production`)   | Production project; optional secret key only if account erasure is used                           | OpenCode Console with explicit `AI_PROVIDER=opencode`, `LISTING_PROVIDER=opencode`, production key | `EBAY_PRODUCTION_*` only after sandbox verification; sellers connect via **Connect eBay**     | Live customer data; restrict access.                                                                          |
+| Preview (`VERCEL_ENV=preview`)         | Separate Supabase project/branch or isolated preview data; never production `SUPABASE_SECRET_KEY` | Separate isolated OpenCode key; same explicit providers                                            | `EBAY_SANDBOX_*` block only (sandbox keyset + sandbox RuName); never production seller tokens | Vercel sets `NODE_ENV=production`; providers are still explicit OpenCode. Never reuse production credentials. |
+| Development (`VERCEL_ENV=development`) | Separate dev project if used                                                                      | OpenCode key with explicit providers                                                               | `EBAY_SANDBOX_*` if used                                                                      | Production remains Vercel + Supabase.                                                                         |
+
+- `AI_PROVIDER`, `LISTING_PROVIDER`, and `EBAY_API_ENV` are strict. Unset or invalid values fail closed and show unconfigured status in `/api/config`.
+- Research requires the active environment + client ID + client secret. In-app seller OAuth/listing/publishing requires the active environment + client ID + client secret + RuName.
+- Seller listing/publishing routes resolve the signed-in user's `ebay_connections` row first. Missing connections map to 409 `EBAY_NOT_CONNECTED`, `EBAY_RECONNECT_REQUIRED`, or `EBAY_SETUP_INCOMPLETE`.
+- Rate limits: `/api/ai/analyze`, `/api/capture/process`, `/api/listings/generate`, `/api/research`, and `/api/images/enhance` enforce atomic per-user hourly quotas via Supabase RPC `consume_api_rate_limit` (429 + `Retry-After`; fail closed 503 if unavailable). The async capture worker also enforces per-step quotas before AI analysis, research, listing generation, Sharp enhancement, and stock photo search (stock shares the `research` bucket).
+
+### Legacy deployment-wide fallback (optional)
+
+Existing single-seller deployments can keep using deployment-wide seller settings during migration. This is **not** required for **Connect eBay** and no normal user needs an allowlist entry. It works only for Supabase user UUIDs listed in `EBAY_SELLER_USER_IDS` (comma/whitespace-separated) who have **no** `ebay_connections` row for the active environment. A disconnected tombstone counts as a row and opts that user out of legacy fallback. Missing allowlist makes legacy seller actions unconfigured (503); authenticated users not on the allowlist are denied legacy access (403).
+
+`<ENV>` is `SANDBOX` or `PRODUCTION` selected by `EBAY_API_ENV`; there is no unsuffixed legacy key fallback.
+
+- `EBAY_<ENV>_REFRESH_TOKEN` — manually obtained seller OAuth refresh token with `api_scope`, `sell.inventory`, and `sell.account` scopes.
+- `EBAY_<ENV>_FULFILLMENT_POLICY_ID`, `EBAY_<ENV>_PAYMENT_POLICY_ID`, `EBAY_<ENV>_RETURN_POLICY_ID`, `EBAY_<ENV>_MERCHANT_LOCATION_KEY` — legacy policy/location IDs copied manually from eBay.
+- `EBAY_<ENV>_FREE_SHIPPING_FULFILLMENT_POLICY_ID` — optional for legacy, required for `free_shipping` drafts under legacy fallback.
+
+For per-user connections, the seller instead selects policies and location in Settings (auto-discovered, defaults preselected, missing warehouse location creatable). Drafts using `buyer_pays` use the selected fulfillment policy; `free_shipping` drafts require a selected free-shipping fulfillment policy (auto-selected when a discovered fulfillment policy offers domestic free shipping) and otherwise fail with 409 `EBAY_FULFILLMENT_POLICY_UNSUPPORTED`. Draft shipping cost/return notes are not sent separately; publication messages report applied policy IDs.
 
 ## Release and rollback
 
-### Environments and credentials
-
-| Environment | `VERCEL_ENV`                           | AI gateway       | Supabase                                                      | eBay                                   | Notes                                                                                                                                                                    |
-| ----------- | -------------------------------------- | ---------------- | ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Production  | `production`                           | OpenCode Console | Production project                                            | `EBAY_PRODUCTION_*` only after sandbox | Live customer data; restrict access.                                                                                                                                     |
-| Preview     | `preview` (Node `NODE_ENV=production`) | OpenCode Console | Separate staging/preview project **or** isolated preview data | `EBAY_SANDBOX_*` block only            | **Never reuse production Supabase secret keys, production OpenCode keys, or production eBay seller tokens in Preview.** Use isolated/budgeted keys and a sandbox seller. |
-| Development | `development`                          | OpenCode Console | Local/staging project if used                                 | `EBAY_SANDBOX_*` block if used         | Local CLI is optional; production remains Vercel + Supabase.                                                                                                             |
-
-- `AI_PROVIDER`/`LISTING_PROVIDER` and `EBAY_API_ENV` (`sandbox|production`) are
-  strict; unset or invalid values fail closed and show unconfigured status in
-  `/api/config`. Configure explicit `opencode` in every environment; providers are
-  live-only.
-- eBay environment-specific keys are read only from the active prefix:
-  `EBAY_SANDBOX_*` or `EBAY_PRODUCTION_*` for `CLIENT_ID`, `CLIENT_SECRET`,
-  `REFRESH_TOKEN`, `FULFILLMENT_POLICY_ID`, `FREE_SHIPPING_FULFILLMENT_POLICY_ID`,
-  `PAYMENT_POLICY_ID`, `RETURN_POLICY_ID`, and `MERCHANT_LOCATION_KEY`. Shared keys
-  are `EBAY_SELLER_USER_IDS`, `EBAY_MARKETPLACE_ID`, and
-  `EBAY_TRADING_COMPATIBILITY_LEVEL`. Both blocks can be present; switching
-  `EBAY_API_ENV` selects one. No unsuffixed fallback is read.
-- Research and marketplace always use live eBay and fail closed when the active block
-  or allowlist is missing.
-- Apply database migrations in the Supabase SQL Editor **before** deploying code
-  that depends on them, in order: `0001_initial_schema.sql`, then
-  `0002_audit_hardening.sql`, then `0003_drop_photo_metadata.sql`, then
-  `0004_normalize_legacy_live_only.sql`, then
-  `0005_capture_flows_public_sharing.sql`. Migrations are idempotent; `0003` drops
-  the obsolete derived photo columns; `0004` normalizes legacy demo statuses,
-  resets demo-seeded measurement/shipping and demo-derived price columns, clears
-  demo-tagged JSONB docs, and tightens the items status check to live-only statuses;
-  `0005` adds capture-flow/async processing fields (`processing_warnings` array; hint
-  ≤240, stage ≤40, error ≤1000 constraints), unique public share tokens, the `stock`
-  photo role, and selected-gallery public-share SQL (`public_share_gallery_photos`,
-  `get_public_item_share` for finished statuses `ready`/`listed`/`sold` with no
-  storage paths, `get_public_share_photo_path`, and the
-  `item_photos_public_share_select` storage policy); there are no down migrations.
-- Environment variable changes in Vercel do not apply to an existing deployment:
-  save the changes, then redeploy (or push a new commit).
-- Configure Supabase **Authentication → URL Configuration** with the production Site
-  URL and redirect URLs for both production and preview `/auth/callback` domains.
-  Disable public signups in Supabase Auth; `AUTH_SIGNUP_ENABLED` defaults to `false`
-  and only controls the app UI.
-
 ### Release procedure
 
-1. Run locally: `npm run format:check`, `npm run lint`, `npm run typecheck`,
-   `npm test`, `npm run build`.
-2. Apply any new Supabase migrations in the SQL Editor (production first if
-   additive; verify in preview before production when possible).
-3. Deploy via GitHub merge to `main` (Vercel production deployment) or promote a
-   verified Preview deployment to Production. Every PR must land as exactly one
-   commit via squash merge (single clean commit message; no merge commits or
-   rebase-multi-commit merges).
-4. Verify:
-   - `GET /api/health` → 200 liveness.
-   - `GET /api/ready` → 200 ready (Supabase reachable); 503 means degraded.
-   - Sign in, open an inventory item, and run a sandbox flow.
-   - Run an async capture from `/inventory/new` and confirm it moves from pending
-     (`analyzing`) to a finished status; open a finished item's public share JSON and
-     photo URL and confirm `Cache-Control: no-store` and
-     `X-Robots-Tag: noindex, nofollow`.
-   - Confirm response headers include CSP and `Strict-Transport-Security`.
-   - For production eBay keysets, verify the account-deletion endpoint challenge:
-     `GET /api/ebay/account-deletion?challenge_code=test` should return `200` JSON
-     with `challengeResponse` once `EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN` is set,
-     and the portal's **Send Test Notification** should succeed (204/200 accepted).
+1. Locally (Node 24), run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`. `npm run check` runs lint + typecheck + tests. CI runs format check, lint, typecheck, tests, and production build on pushes to `main` and PRs with read-only permissions.
+2. Apply any new Supabase migrations in order in SQL Editor (production first if additive; verify in preview before production when possible). Migrations are idempotent; there are no down migrations.
+3. Deploy by merging to `main` (Vercel production) or promoting a verified Preview deployment. **Every PR must land as exactly one commit via squash merge** with a clean commit message; merge commits and rebase-multi-commit merges are disabled.
+4. Run the [Deploy and verify](#5-deploy-and-verify) checks.
 5. Record the deployed commit SHA and deployment URL.
 
-### Rollback / recovery
+### Rollback and recovery
 
-- **Instant application rollback (Vercel):** Project → Deployments → select the last
-  known-good Production deployment → **Promote to Production** (or **Instant
-  Rollback** from the deployment menu). This switches the production alias without
-  rebuilding; environment variables stay as currently configured, so revert env
-  changes separately if needed and redeploy.
-- **Environment variable rollback:** restore the previous value in Vercel Project
-  Settings → Environment Variables and redeploy; values are captured at deploy time.
-  `EBAY_API_ENV` can be switched back to `sandbox` to stop production eBay actions.
-- **Database / storage recovery:** Supabase provides backups and Point-in-Time
-  Recovery (PITR) depending on plan. Prefer **forward-fix migrations** (additive,
-  idempotent) — never rely on destructive down migrations. If a bad migration or
-  data loss occurs, restore to a verified backup/PITR point in Supabase (coordinate
-  to avoid overwriting new writes) and keep Storage object metadata aligned.
-- **Secret exposure:** revoke/rotate the affected Supabase secret or publishable key,
-  OpenCode key, or environment-scoped eBay keyset/refresh token immediately in the
-  provider dashboard, update Vercel env vars for each environment, and redeploy.
-  If both eBay blocks are configured, rotate the affected block (or both if exposure
-  scope is uncertain).
-- **Account erasure failure:** if Storage cleanup fails, the erasure route aborts
-  before row deletion and logs `ACCOUNT_STORAGE_*` failure; investigate Storage
-  permissions/outage and retry. If auth deletion fails after data removal, records
-  are already erased and the audit log records `ACCOUNT_AUTH_DELETE_FAILED`; use the
-  Supabase dashboard to delete the remaining auth user and document it.
-- **Rate limiting outage:** routes fail closed with 503 (429 + `Retry-After` when
-  over quota); verify migration 0002 RPC `consume_api_rate_limit` exists and the
-  Supabase project is reachable. The async capture worker enforces per-step quotas
-  too: enhancement/stock quota failures skip with persisted warnings, while analysis
-  failures mark the item `draft` with a safe `processingError` so it is not locked.
-- **Pending capture recovery:** if a background capture is interrupted, open the
-  pending item and use **Retry processing** (reclaims claims older than 10 minutes) or
-  **Delete item**. Public share links stay hidden/404 until the item is finished
-  (`ready`, `listed`, or `sold`).
+- **Application rollback (Vercel):** Project → Deployments → select the last known-good Production deployment → **Promote to Production** (or **Instant Rollback**). This switches the production alias without rebuilding. Environment variables stay as configured, so revert env changes separately and redeploy.
+- **Environment rollback:** restore previous values in Vercel → Environment Variables and redeploy; values are captured at deploy time. Setting `EBAY_API_ENV=sandbox` stops production eBay actions.
+- **Database/storage recovery:** Supabase backups and Point-in-Time Recovery (PITR) depend on your plan. Prefer forward-fix, additive, idempotent migrations. If a bad migration or data loss occurs, restore to a verified backup/PITR point (coordinating to avoid overwriting new writes) and keep Storage object metadata aligned.
+- **Secret exposure:** immediately revoke/rotate the affected Supabase secret/publishable key, OpenCode key, or environment-scoped eBay keyset/legacy refresh token in the provider dashboard, update Vercel env vars for each environment, and redeploy. If both eBay blocks exist, rotate the affected block (or both if unsure). Rotating the active eBay client secret invalidates all encrypted per-user connections for that environment — users see `reconnect_required` and click **Reconnect eBay**. RuName changes must be updated in both Vercel and the developer portal.
+- **eBay connection recovery:** if migration `0006_ebay_seller_connections.sql` is missing, connection routes, account export, and account erasure fail closed when querying `ebay_connections`; apply it in SQL Editor and retry. Disconnected users can reconnect via **Connect eBay** (a new OAuth completion updates the row/tombstone). An `already_linked` callback means another FlipKit account holds that seller connection for the environment — disconnect it there first.
+- **Account erasure failure:** if Storage cleanup fails, erasure aborts before deleting rows and logs `ACCOUNT_STORAGE_*`; investigate Storage permissions/outage and retry. If auth deletion fails after data rows are removed, the audit log records `ACCOUNT_AUTH_DELETE_FAILED`; delete the remaining Auth user in the Supabase dashboard and document it.
+- **Rate limiting/capture recovery:** if the rate-limit RPC is missing or Supabase is unreachable, guarded routes return 503. Verify migration `0002_audit_hardening.sql` and Supabase reachability. For interrupted background captures, open the pending item and use **Retry processing** (reclaims claims older than 10 minutes) or **Delete item**. Enhancement/stock step-quota failures become persisted warnings where the pipeline can continue; analysis failures return the item to `draft` with a safe `processingError` so it is not locked. Public share links stay hidden/404 until the item is `ready`, `listed`, or `sold`.
+
+## Troubleshooting quick reference
+
+| Symptom                                                                             | What to check                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/config` shows AI or eBay unconfigured                                         | Missing or invalid env var for the active block. Check exact names, strict values (`opencode`, `sandbox`/`production`), then redeploy.                                                                                                                                                                                            |
+| Sign-in redirect fails or loops                                                     | Supabase **Authentication → URL Configuration** must include the exact production/preview domains with `/auth/callback`. Create users in Supabase Auth when public signups are disabled. `/ebay/callback` is only for eBay OAuth.                                                                                                 |
+| **Connect eBay** reports missing config                                             | Set the active environment's `CLIENT_ID`, `CLIENT_SECRET`, and `RUNAME`, then redeploy. Research alone does not need RuName.                                                                                                                                                                                                      |
+| Callback shows `invalid_state`, `session_expired`, or `declined`                    | Restart from **Connect eBay** in Settings, stay signed in, finish within 10 minutes, and allow the callback cookie. Sign in again if your session expired.                                                                                                                                                                        |
+| Callback shows `already_linked`                                                     | Another FlipKit user linked that eBay seller in the same environment. Disconnect it there first.                                                                                                                                                                                                                                  |
+| Connection shows `reconnect_required`                                               | Refresh token was revoked/invalid (`invalid_grant`), could not be decrypted, or the active client secret was rotated. Click **Reconnect eBay**.                                                                                                                                                                                   |
+| Connection, export, or erasure routes fail on `ebay_connections`                    | Apply `supabase/migrations/0006_ebay_seller_connections.sql` in SQL Editor, then retry.                                                                                                                                                                                                                                           |
+| Publishing returns `EBAY_SETUP_INCOMPLETE` or `EBAY_FULFILLMENT_POLICY_UNSUPPORTED` | Save payment, return, and fulfillment policies plus a merchant location in Settings. `free_shipping` drafts need a selected free-shipping fulfillment policy.                                                                                                                                                                     |
+| `DELETE /api/account` returns 503                                                   | A valid server-only `SUPABASE_SECRET_KEY` is missing/invalid for that environment. Add it, redeploy, and retry.                                                                                                                                                                                                                   |
+| Capture stays `analyzing`                                                           | Use **Retry processing** on the pending item (reclaims claims older than 10 minutes) or **Delete item**. Worker failure returns the item to `draft` with a safe error.                                                                                                                                                            |
+| AI/capture/research/enhance returns 429 or 503                                      | 429 means the per-user hourly quota is exhausted (honor `Retry-After`). 503 means rate limiting failed closed — verify migration `0002_audit_hardening.sql` created `consume_api_rate_limit` and Supabase is reachable.                                                                                                           |
+| Public share link returns 404 or 503                                                | Shares exist only for `ready`, `listed`, or `sold` items. Apply `0005_capture_flows_public_sharing.sql`; without its RPCs/storage policy these routes fail closed.                                                                                                                                                                |
+| Account-deletion endpoint challenge/signature fails                                 | Token must be 32–80 chars (`[A-Za-z0-9_-]`), match the portal value, and be paired with the exact saved HTTPS endpoint if `EBAY_ACCOUNT_DELETION_ENDPOINT` is set. Use the active production block and redeploy. Missing/invalid signature returns 412; verified notices return 204 and their payload PII is not logged/retained. |
+| A live call fails even though status says configured                                | "Configured" only means env vars are present; live provider calls have not been verified by this repo. Start with eBay sandbox and double-check keyset/app settings, Callback URLs, and provider account status.                                                                                                                  |
+
+---
+
+Built for [Satelliting LLC](https://github.com/SatellitingLLC) · FlipKit v0.2.0
